@@ -15,6 +15,47 @@ It stops for you only where you asked it to.
 
 ![The saga window: a CSV export saga in its second review, with the findings of the first round answered and the reviewer's output in the sidebar](assets/window.png)
 
+**And it's fast.** saga runs twenty steps in 119 ms, 3 to 35 times faster than [the runners we compared it with](#time).
+
+<img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
+
+- [What it looks like](#what-it-looks-like)
+- [Quick start](#quick-start)
+- [Why saga](#why-saga)
+- [Background](#background)
+- [Install](#install)
+- [Usage](#usage)
+- [What it does](#what-it-does)
+- [Compared with other runners](#compared-with-other-runners)
+- [Documentation](#documentation)
+
+## What it looks like
+
+You write what must be true, and how to check it:
+
+```toml
+[[step]]
+goal = "Write greet.sh, which prints hello"
+check = { gate = "command_succeed", run = "sh greet.sh", output = "hello" }
+```
+
+Your agent writes the script, makes a typo and says it's done. saga runs the script, and sends the agent back:
+
+```text
+Greeting: stopped at step 1 of 2, for the agent
+stop: check failed: `sh greet.sh` printed other output
+  expected output hello, got helo
+```
+
+The agent fixes it, saga checks again, and the work moves on:
+
+```text
+passed step 1
+Greeting: stopped at step 2 of 2, for the user
+```
+
+Between Begin and this sign-off, nobody had to ask you anything.
+
 ## Quick start
 
 **1. Install it.** Open a terminal, paste this and press Enter:
@@ -69,15 +110,6 @@ If the window doesn't open, [Install](#install) lists the four libraries it need
 - **It builds itself.** saga's own to-do list is a saga. In its first week it passed over 880 steps, and its reviewers raised over 540 findings that were answered on the way.
 
 Every number is measured, and [Compared with other runners](#compared-with-other-runners) says how, along with what the others do that saga doesn't.
-
-- [Quick start](#quick-start)
-- [Why saga](#why-saga)
-- [Background](#background)
-- [Install](#install)
-- [Usage](#usage)
-- [What it does](#what-it-does)
-- [Compared with other runners](#compared-with-other-runners)
-- [Documentation](#documentation)
 
 ## Background
 
@@ -329,9 +361,7 @@ Archon reports usage to its makers unless you opt out: workflow outcomes, models
 
 ### Time
 
-<img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
-
-Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
+The chart is at the top of this page. Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
 saga takes 119 ms, Fabro 406 ms, Archon 2,923 ms and Conductor 4,136 ms, each the median of 10 runs.
 The saga measured is built from this repository, 17 commits after 0.3.0, and quicker than that release, which waited up to 20 ms to notice that a check had ended.
 Next to the minutes an agent works on a step, all four are small.
@@ -355,6 +385,8 @@ The others are counted whole, each with its web page.
 
 ## Documentation
 
+**Use saga**
+
 | Read | For |
 | --- | --- |
 | [docs/sagas.md](docs/sagas.md) | writing a saga and its checks, making one chapter wait for another, and editing a saga that is running |
@@ -362,13 +394,23 @@ The others are counted whole, each with its web page.
 | [docs/config.md](docs/config.md) | a config to start from, the settings, and choosing reviewers, builders and other agents |
 | [docs/commands.md](docs/commands.md) | every command with its output and exit codes, and how stops, reviews and findings work |
 | [docs/window.md](docs/window.md) | the window, its dialogs, keys and notices |
+
+**Set it up somewhere**
+
+| Read | For |
+| --- | --- |
+| [docs/setup.md](docs/setup.md) | the setup we run on Linux, and what each tool in it does and does not stop an agent from doing |
 | [docs/windows.md](docs/windows.md) | the window on Windows, with saga inside WSL |
 | [docs/harness.md](docs/harness.md) | the hooks that drive saga from Claude Code or another program that runs an agent, called a harness |
 | [docs/ci.md](docs/ci.md) | running a saga in GitHub Actions or Azure DevOps |
-| [docs/setup.md](docs/setup.md) | the setup we run on Linux, and what each tool in it does and does not stop an agent from doing |
-| [docs/agent-interface.md](docs/agent-interface.md) | every block of text saga prints for an agent, byte for byte |
-| [docs/architecture.md](docs/architecture.md) | how the crates fit together |
+
+**Work on saga itself**
+
+| Read | For |
+| --- | --- |
 | [docs/development.md](docs/development.md) | what each file holds, building, testing, code style and releases |
+| [docs/architecture.md](docs/architecture.md) | how the crates fit together |
+| [docs/agent-interface.md](docs/agent-interface.md) | every block of text saga prints for an agent, byte for byte |
 
 Agents working on this repository start at [AGENTS.md](AGENTS.md).
 
