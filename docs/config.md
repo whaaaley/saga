@@ -5,7 +5,7 @@ This page has one to start from, then every setting, and how the global file and
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
+hooks.review = "via claude --read-only"
 ```
 
 That one line, in `~/.config/saga/config.toml`, is enough for most projects.
@@ -16,11 +16,11 @@ This global config has a reviewer and a builder, each a [via](https://github.com
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
-hooks.build = "via build"
+hooks.review = "via claude --read-only"
+hooks.build = "via codex --write"
 
 [saga.agents]
-fallback = "via review-codex"
+fallback = "via codex --read-only"
 ```
 
 A project's `.saga/config.toml` overrides any of it, as [Where saga finds its config](#where-saga-finds-its-config) states.
@@ -71,14 +71,14 @@ One global file can hold them all, a project's own included:
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
+hooks.review = "via claude --read-only"
 round_cap = 5
 
 [saga-window]
 sound_command = ["pw-play", "-"]
 
 [project."~/work/tooling/canon".saga]
-hooks.review = "via review-claude --model <other model>"
+hooks.review = "via claude --read-only --model <other model>"
 
 [project."~/work/clients/**".saga]
 round_cap = 3
@@ -145,8 +145,8 @@ A hook is a named point at which saga runs one project command from the saga con
 
 ```toml
 [saga.hooks]
-review = "via review-claude"
-build = "via build"
+review = "via claude --read-only"
+build = "via codex --write"
 issues = "sh scripts/issues.sh"
 ```
 
@@ -168,11 +168,11 @@ You can name as many agents as you like in `saga.agents`, and a review or build 
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
+hooks.review = "via claude --read-only"
 
 [saga.agents]
-panel = ["via review-claude", "via review-codex"]
-local = "via build"
+panel = ["via claude --read-only", "via codex --read-only"]
+local = "via codex --write"
 ```
 
 ```toml

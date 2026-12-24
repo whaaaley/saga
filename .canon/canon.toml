@@ -25,7 +25,7 @@ misses = ["read ~/.config/saga/config.toml\n"]
 [patterns.agnostic-of-any-harness-3]
 regex = '"(claude|codex|gemini|agy|opencode)"'
 hits = ["if name == \"claude\" {\n"]
-misses = ["such as via review-claude): \"\n"]
+misses = ["such as via claude --read-only): \"\n"]
 
 [patterns.agents-answer-in-one-form]
 regex = '\bif type\b|\bthen\b.*\belse\b'

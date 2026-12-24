@@ -1,24 +1,37 @@
 version = 1
 
-# Two read-only reviewers. via keeps each one's conversation for the project, so it remembers its earlier reviews.
-[target.review-claude]
-argv = ["claude", "-p", "--output-format", "json", "--settings", "{\"verbose\":false}", "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Bash"]
-keep.find = ["jq", "-r", ".session_id // empty"]
-keep.args = ["--resume", "{}"]
-output = ["jq", "-r", ".result // empty"]
+# The coding agents, each taking the same flags. The caller picks an agent and passes flags, so add no target for a job such as review or build.
+# via only starts the agent, and saga writes the prompt. keep holds one conversation for each agent in each project.
+
+[target.agy]
+argv = ["agy", "--output-format", "json"]
+keep.find = ["jq", "-r", ".conversation_id // empty"]
+keep.args = ["--conversation", "{}"]
+output = ["jq", "-r", ".response // .error // empty"]
 flags.model = ["--model", "{}"]
 flags.effort = ["--effort", "{}"]
+flags.add-dir = ["--add-dir", "{}"]
+flags.read-only = ["--mode", "plan"]
+flags.write = ["--mode", "accept-edits"]
 
-[target.review-codex]
-argv = ["codex", "exec", "--json", "--sandbox", "read-only"]
+[target.claude]
+argv = ["claude", "-p", "--output-format", "json", "--strict-mcp-config", "--settings", "{\"disableAllHooks\":true,\"verbose\":false}"]
+keep.find = ["jq", "-r", ".session_id // empty"]
+keep.args = ["--resume", "{}"]
+output = ["jq", "-r", ".result // .error // empty"]
+flags.model = ["--model", "{}"]
+flags.effort = ["--effort", "{}"]
+flags.add-dir = ["--add-dir", "{}"]
+flags.read-only = ["--restricted", "--tools", "Read,Grep,Glob,Bash"]
+flags.write = ["--tools", "Read,Grep,Glob,Edit,Write,Bash", "--permission-mode", "auto"]
+
+[target.codex]
+argv = ["codex", "exec", "--json", "-c", "approval_policy=\"never\""]
 keep.find = ["jq", "-r", "select(.type == \"thread.started\") | .thread_id"]
 keep.args = ["resume", "{}"]
 output = ["jq", "-r", "-s", "[.[] | select(.type == \"item.completed\" and .item.type == \"agent_message\") | .item.text] | last // empty"]
 flags.model = ["--model", "{}"]
 flags.effort = ["-c", "model_reasoning_effort=\"{}\""]
-
-# The reader chapter's reader. It keeps no conversation, since a newcomer must not remember the last reading.
-[target.reader]
-argv = ["claude", "-p", "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Bash"]
-flags.model = ["--model", "{}"]
-flags.effort = ["--effort", "{}"]
+flags.add-dir = ["-c", "sandbox_workspace_write.writable_roots=[\"{}\"]"]
+flags.read-only = ["-c", "sandbox_mode=\"read-only\""]
+flags.write = ["-c", "sandbox_mode=\"workspace-write\""]

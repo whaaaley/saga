@@ -817,7 +817,7 @@ mod tests {
   fn a_quoted_script_path_names_its_reviewer_by_the_bare_file_name() {
     assert_eq!(reviewer_named("sh '/state/scripts/review.sh' --model m"), (String::from("review.sh"), Some(String::from("m"))));
     assert_eq!(reviewer_named("sh '/my state/it'\\''s/review.sh'").0, String::from("review.sh"));
-    assert_eq!(reviewer_named("via review-claude --model m"), (String::from("review-claude"), Some(String::from("m"))));
+    assert_eq!(reviewer_named("via my-agent --model m"), (String::from("my-agent"), Some(String::from("m"))));
     assert_eq!(reviewer_named("reader -p").0, String::from("reader"));
     assert_eq!(reviewer_named("tool run \"$(cat)\"").0, String::from("run"));
     assert_eq!(reviewer_named("sh \"/a b/c\\\"d.sh\" --model x\\ y"), (String::from("c\"d.sh"), Some(String::from("x y"))));

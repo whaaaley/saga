@@ -215,7 +215,7 @@ Name the reviewer in that folder's `config.toml`. One entry there serves every p
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
+hooks.review = "via claude --read-only"
 ```
 
 Then any saga can hold a review step:

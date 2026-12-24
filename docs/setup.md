@@ -7,8 +7,8 @@ The whole of it, in `~/.config/saga/config.toml`:
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
-hooks.build = "via build"
+hooks.review = "via claude --read-only"
+hooks.build = "via codex --write"
 ```
 
 - The **reviewer** is an agent that reads a finished step and approves or rejects it.
@@ -17,47 +17,35 @@ hooks.build = "via build"
 
 ## Agents through via
 
-The reviewer and the builder are each a [via](https://github.com/whaaaley/via) target in `~/.config/via/via.toml`, so every project runs the same ones and no script is needed.
+The reviewer and the builder are each an agent run through [via](https://github.com/whaaaley/via), set up in `~/.config/via/via.toml`, so every project runs the same ones.
 
-### The starter set's reviewer
+### The starter set's agents
 
-Start here. `library/via.toml` in this repository holds two targets for [via](https://github.com/whaaaley/via), and no script is needed. Each runs a reviewer who can only read:
+Start here. `library/via.toml` in this repository maps `agy`, `claude` and `codex` to one set of flags, and no script is needed. The hook picks the agent and says what it may do:
 
-- `via review-claude` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`. `--restricted` ignores the settings files that could allow more. A command that is not read-only asks for an approval, and nobody is there to give it, so it is refused.
-- `via review-codex` runs `codex exec --sandbox read-only`. Its sandbox mounts the disk read-only for every command.
+- `via claude --read-only` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`. `--restricted` ignores the settings files that could allow more. A command that is not read-only asks for an approval, and nobody is there to give it, so it is refused.
+- `via codex --read-only` runs `codex exec` with its sandbox set to `read-only`, which mounts the disk read-only for every command.
+- `via agy --read-only` runs `agy` in its plan mode, which refuses a write that nobody is there to approve.
 
 Checked by running each with Claude Code 2.1.357 and Codex 0.178.0. Each read a file and was refused `touch` on a new one.
 
 ### One conversation for each project
 
-via keeps each target's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
+via keeps each agent's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
 
 - A target's `keep.find` reads the conversation's id out of what the agent printed, and `keep.args` hands it back on the next run.
 - The ids are in `~/.local/state/via/keep.toml`. Delete a project's line there to start a new conversation.
 
 ### The builder
 
-saga ships no builder. Ours is a target beside the reviewer's:
+The builder is `via codex --write`. Its sandbox lets a command write only in the project and the temporary folders.
 
-```toml
-[target.build]
-argv = [
-  "claude", "-p", "--output-format", "json", "--strict-mcp-config",
-  "--settings", "{\"disableAllHooks\":true,\"verbose\":false}",
-  "--tools", "Read,Grep,Glob,Edit,Write,Bash", "--permission-mode", "auto",
-]
-keep.find = ["jq", "-r", ".session_id // empty"]
-keep.args = ["--resume", "{}"]
-output = ["jq", "-r", ".result // empty"]
-flags.model = ["--model", "{}"]
-flags.effort = ["--effort", "{}"]
-```
+`via claude --write` works too, with two things to know:
 
-`disableAllHooks` matters: with the hooks on, the builder would run saga inside the step saga is running.
+- Give the reviewer another agent, or the two share one conversation.
+- Claude Code's auto mode alone holds its commands, which is why the next section matters. The target turns Claude Code's hooks off with `disableAllHooks`, or the builder would run saga inside the step saga is running.
 
-The builder can edit the project and run commands, held only by Claude Code's auto mode, which is why the next section matters.
-
-Checked by having it write a file and run a command on it, then asking about that file in a second run, which resumed the conversation.
+Checked by having each write a file, then asking about that file in a second run, which resumed the conversation.
 Unverified: whether a builder told to stay inside its folders leaves every other file as it found it.
 
 ## bubblewrap around every agent

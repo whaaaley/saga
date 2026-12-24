@@ -5326,7 +5326,7 @@ mod other_tools {
 mod init {
   use super::*;
 
-  const PROMPT: &str = "agent review command (the reviewer a run hands each review step to, such as via review-claude): ";
+  const PROMPT: &str = "agent review command (the reviewer a run hands each review step to, such as via claude --read-only): ";
   const UNSET_HINT: &str = "hint: set saga.hooks.review in .saga/config.toml or the global config before a run reaches a review";
 
   fn init_answering(project: &Project, answer: &str) -> Run {

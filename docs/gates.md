@@ -76,7 +76,7 @@ A run hands the work to the reviewer the user names in their saga config, so the
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
+hooks.review = "via claude --read-only"
 ```
 
 [Recommended config](config.md#recommended-config) holds a whole config to start from.
@@ -111,10 +111,10 @@ When no reviewer can be named, a run reaching the step stops before issuing any 
 
 ```toml
 [saga]
-hooks.review = ["via review-claude", "via review-codex"]
+hooks.review = ["via claude --read-only", "via codex --read-only"]
 ```
 
-- A run starts them all at once on the same brief, each with its own one-time unlock id and its own `SAGA_REVIEW_DIR`, `review/<saga>/<k>/`, so a reviewer that keeps its session there never resumes another's thread. Two that run the same via target would share one, so give each a target of its own. With a single string it stays `review/<saga>/`.
+- A run starts them all at once on the same brief, each with its own one-time unlock id and its own `SAGA_REVIEW_DIR`, `review/<saga>/<k>/`, so a reviewer that keeps its session there never resumes another's thread. Two that run the same agent through via would share one, so give each a different agent. With a single string it stays `review/<saga>/`.
 - Each reviewer's answer records its own verdict and changes nothing else. Once the last has answered or given none, saga applies one outcome in one state write.
 - A reviewer that gives no answer counts as `escalate` with `the reviewer gave no answer`, so one silent reviewer never lets a step pass.
 
@@ -126,7 +126,7 @@ The outcome is the first of these that applies:
 | any finding of a rejecting reviewer stands, as [Which findings stand](#which-findings-stand) states | is rejected with those, each opened by `[<reviewer>] `, numbered from 1 across the list in list order |
 | nothing stands against it | passes |
 
-- `<reviewer>` is the name its round is headed with: the word after `--agent` in its command, else the last word before the command's first flag, a path cut to its file name. Its `--model` follows in parentheses, as `review-codex (gpt-6.2-sol)`.
+- `<reviewer>` is the name its round is headed with: the word after `--agent` in its command, else the last word before the command's first flag, a path cut to its file name. Its `--model` follows in parentheses, as `codex (gpt-6.2-sol)`.
 - A reviewer whose last line is no answer gets its follow-up as soon as it exits, while the others still run, so a slow reviewer never delays another's follow-up.
 - `REVIEW_TIMEOUT` bounds the whole review, from the first reviewer's start to the last one's answer. When it passes it stops every reviewer still running, each rejecting with `review timed out` as a single reviewer does.
 - A review cancelled while a list runs stops every reviewer's process group. A run whose process dies leaves its reviewers running, and the next command that takes the lock takes the review over, as [Reviews](commands.md#reviews) states.
@@ -145,7 +145,7 @@ A configured command can pass the folder it is given as an argument:
 
 ```toml
 [saga]
-hooks.review = "via review-claude --dir {review_dir}"
+hooks.review = "via claude --read-only --add-dir {review_dir}"
 ```
 
 - Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces. `hooks.review` takes `{review_dir}`, `hooks.build` takes `{build_dir}`, each command of `saga.agents`, single or in a list, takes either, and `hooks.issues` takes none.
@@ -218,12 +218,12 @@ Each of these reads the brief on standard input and prints its reply:
 
 | Reviewer | `hooks.review` |
 | --- | --- |
-| Claude Code or Codex, read-only, through the starter set's via targets | `via review-claude` or `via review-codex` |
+| Claude Code or Codex, read-only, through the starter set's via targets | `via claude --read-only` or `via codex --read-only` |
 | Claude Code by itself | `claude -p` |
 | Gemini CLI, which answers once and exits when its input is piped | `gemini` |
 | opencode, handed the brief as its message | `opencode run "$(cat)"`, or `sh <script>` naming a project script that holds it |
 
-The two targets are in `library/via.toml`. [via](https://github.com/whaaaley/via) is a separate tool that runs a command under one shared set of flags, so install it first, along with `jq`, then copy the targets into `~/.config/via/via.toml`. Either agent is held read-only, its shell included.
+Both targets are in `library/via.toml`. [via](https://github.com/whaaaley/via) is a separate tool that runs a command under one shared set of flags, so install it first, along with `jq`, then copy the targets into `~/.config/via/via.toml`. `--read-only` holds either agent read-only, its shell included.
 
 - Each keeps one conversation for the project, so the reviewer remembers its earlier reviews in every step, round and saga. via keeps its id in `~/.local/state/via/keep.toml`, and deleting its line there starts a new one.
 - A list of reviewers names a different target for each, since two that share a target would share its conversation.
@@ -299,7 +299,7 @@ Its work goes to a builder agent the user names beside the reviewer. The agent w
 
 ```toml
 [saga]
-hooks.review = "via review-claude"
+hooks.review = "via claude --read-only"
 hooks.build = 'opencode run "$(cat)"'
 ```
 
@@ -371,7 +371,7 @@ When it is emptied:
 
 The `run: started` line names more for some runs:
 
-- A reviewer is written `reviewer <name>`, and each of a list `reviewer <k> <name>`. Its name is the word after `--agent` in its command, else the last word before the command's first flag, a path cut to its file name, as `review-claude` for `via review-claude`.
+- A reviewer is written `reviewer <name>`, and each of a list `reviewer <k> <name>`. Its name is the word after `--agent` in its command, else the last word before the command's first flag, a path cut to its file name, as `claude` for `via claude --read-only`.
 - ` model <m>` is added when the command holds `--model <m>`.
 - The round comes from the state. A follow-up writes the round of the review it follows up, and a check or builder of a step with no review `round 1`.
 
