@@ -9061,6 +9061,81 @@ mod token_counts {
     assert_eq!(run.text, "2 1 1500 20000\n2 2 2500 80000\n");
   }
 
+  fn so_far(session: &str, new: u64, cached: u64) -> String {
+    format!("echo 'session: {}'; echo 'tokens so far in this session: {} new, {} cached'", session, new, cached)
+  }
+
+  fn rounds_spent(project: &Project, rounds: &[String]) -> String {
+    for (at, round) in rounds.iter().enumerate() {
+      project.write(".during", round);
+      if at + 1 == rounds.len() {
+        project.write(".answer", "approve");
+        project.advance(&[]);
+      } else {
+        project.review("reject\n1. a.rs:1 is wrong");
+      }
+    }
+    project.saga(&["status", "--saga", "plan", "--tokens"]).text
+  }
+
+  #[test]
+  fn a_round_of_a_kept_session_counts_what_it_added_to_the_sessions_total() {
+    let project = reviewing();
+
+    let spent = rounds_spent(&project, &[so_far("a1", 1571, 9472), so_far("a1", 1590, 20512), so_far("a1", 1609, 31568)]);
+
+    assert_eq!(spent, "2 2 19 11040\n2 3 19 11056\n");
+  }
+
+  #[test]
+  fn a_session_kept_past_its_saga_counts_on_from_its_last_total() {
+    let project = reviewing();
+    rounds_spent(&project, &[so_far("a1", 1571, 9472)]);
+    assert_eq!(project.end_yes("plan").code, 0);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+
+    assert_eq!(rounds_spent(&project, &[so_far("a1", 1590, 20512)]), "2 1 19 11040\n");
+  }
+
+  #[test]
+  fn each_session_counts_on_from_its_own_total() {
+    let project = reviewing();
+
+    let spent = rounds_spent(&project, &[so_far("a1", 1571, 9472), so_far("b2", 1600, 9500), so_far("a1", 1590, 20512)]);
+
+    assert_eq!(spent, "2 3 19 11040\n");
+  }
+
+  #[test]
+  fn a_total_that_fell_counts_nothing_and_is_counted_on_from() {
+    let project = reviewing();
+
+    let spent = rounds_spent(&project, &[so_far("a1", 1571, 9472), so_far("a1", 1560, 9000), so_far("a1", 1579, 20040)]);
+
+    assert_eq!(spent, "2 3 19 11040\n");
+  }
+
+  #[test]
+  fn a_total_that_cannot_be_kept_warns_and_the_review_still_counts() {
+    let project = reviewing();
+    fs::create_dir_all(project.root.join(".saga/agents/totals.sessions")).unwrap();
+    project.write(".during", &so_far("a1", 1571, 9472));
+    project.write(".answer", "approve");
+
+    let run = project.advance(&[]);
+
+    assert!(run.text.contains("cannot write the token counts in .saga/agents: "), "{}", run.text);
+    assert!(project.read(".saga/history/plan.log").contains("Step 2 passed"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_total_that_names_no_session_counts_nothing() {
+    let project = reviewing();
+    let unnamed = String::from("echo 'tokens so far in this session: 1571 new, 9472 cached'");
+
+    assert_eq!(rounds_spent(&project, &[unnamed]), "");
+  }
+
   #[test]
   fn a_follow_up_adds_its_tokens_to_the_round_it_follows() {
     let project = reviewing();

@@ -47,6 +47,33 @@ pub(crate) fn token_line(text: &str) -> Option<(u64, u64)> {
   serde_json::from_str::<TokenLine>(text).ok().map(|line| (line.tokens.new, line.tokens.cached))
 }
 
+fn session_line(text: &str) -> Option<&str> {
+  text.trim_end().strip_prefix("session: ").filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+}
+
+fn total_line(text: &str) -> Option<(u64, u64)> {
+  let (new, cached) = text.trim_end().strip_prefix("tokens so far in this session: ")?.strip_suffix(" cached")?.split_once(" new, ")?;
+  Some((new.parse().ok()?, cached.parse().ok()?))
+}
+
+fn totals_path() -> PathBuf {
+  PathBuf::from(FOLDER).join("totals.sessions")
+}
+
+fn spent_since(session: &str, new: u64, cached: u64) -> std::io::Result<Option<(u64, u64)>> {
+  let _held = locked(&totals_path().with_extension("sessions.lock"))?;
+  let text = fs::read_to_string(totals_path()).unwrap_or_default();
+  let (own, others): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.split(' ').next() == Some(session));
+  let last = own.first().and_then(|line| {
+    let mut numbers = line.split(' ').skip(1).map(str::parse::<u64>);
+    Some((numbers.next()?.ok()?, numbers.next()?.ok()?))
+  });
+  let mut lines: Vec<String> = others.iter().map(|line| format!("{}\n", line)).collect();
+  lines.push(format!("{} {} {}\n", session, new, cached));
+  fs::write(totals_path(), lines.concat())?;
+  Ok(last.and_then(|(last_new, last_cached)| Some((new.checked_sub(last_new)?, cached.checked_sub(last_cached)?))))
+}
+
 pub(crate) type Count = (String, usize, usize, u64, u64);
 
 pub(crate) fn tokens(name: &str) -> Vec<Count> {
@@ -59,14 +86,14 @@ pub(crate) fn tokens(name: &str) -> Vec<Count> {
   text.lines().filter_map(read).collect()
 }
 
-fn counts_lock(name: &str) -> std::io::Result<fs::File> {
-  let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)))?;
+fn locked(path: &Path) -> std::io::Result<fs::File> {
+  let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
   file.lock()?;
   Ok(file)
 }
 
 fn add_tokens(name: &str, (entry, inner): &(String, usize), round: usize, new: u64, cached: u64) -> std::io::Result<()> {
-  let _held = counts_lock(name)?;
+  let _held = locked(&tokens_path(name).with_extension("tokens.lock"))?;
   let mut counts = tokens(name);
   match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner && count.2 == round) {
     Some(count) => {
@@ -91,7 +118,7 @@ pub(crate) struct Log {
   mask: Option<String>,
   warned: Arc<AtomicBool>,
   counted: Option<(String, (String, usize), usize)>,
-  counting: Arc<Mutex<()>>,
+  session: Arc<Mutex<Option<String>>>,
   kept: Option<(PathBuf, PathBuf)>,
   started: Option<u64>,
   scored: Arc<Mutex<Option<(String, usize)>>>,
@@ -159,7 +186,7 @@ impl Log {
       mask: mask.map(String::from),
       warned: Arc::new(AtomicBool::new(false)),
       counted: None,
-      counting: Arc::new(Mutex::new(())),
+      session: Arc::new(Mutex::new(None)),
       kept: None,
       started: None,
       scored: Arc::new(Mutex::new(None)),
@@ -175,15 +202,27 @@ impl Log {
     };
     let Ok(mut file) = self.file.lock() else { return None };
     let file = file.as_mut()?;
-    if let (Some((name, place, round)), Some((new, cached))) = (&self.counted, token_line(&text))
-      && let Ok(_held) = self.counting.lock()
-      && let Err(error) = add_tokens(name, place, *round, new, cached)
+    if let Some(counted) = &self.counted
+      && let Err(error) = self.count(counted, &text)
     {
-      warn::warn(format!("cannot write {}: {}", tokens_path(name).display(), error));
+      warn::warn(format!("cannot write the token counts in {}: {}", FOLDER, error));
     }
     let error = writeln!(file, "{}", text.trim_end_matches('\r')).err()?;
     let first = !self.warned.swap(true, Ordering::SeqCst);
     first.then(|| format!("cannot write {}: {}", self.path.display(), error))
+  }
+
+  fn count(&self, (name, place, round): &(String, (String, usize), usize), text: &str) -> std::io::Result<()> {
+    let Ok(mut session) = self.session.lock() else { return Ok(()) };
+    if let Some(id) = session_line(text) {
+      *session = Some(String::from(id));
+    }
+    let spent = match (token_line(text), total_line(text), session.as_ref()) {
+      (Some(spent), _, _) => Some(spent),
+      (None, Some((new, cached)), Some(id)) => spent_since(id, new, cached)?,
+      _ => None,
+    };
+    spent.map_or(Ok(()), |(new, cached)| add_tokens(name, place, *round, new, cached))
   }
 
   pub(crate) fn follow<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
