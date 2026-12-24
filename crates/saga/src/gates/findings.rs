@@ -94,7 +94,8 @@ fn blank(raised: &Raised) -> bool {
   [&raised.rule, &raised.at, &raised.lines, &raised.problem].iter().any(|part| part.trim().is_empty())
 }
 
-fn without_doubtful(found: Vec<Raised>) -> Vote {
+fn without_doubtful(mut found: Vec<Raised>) -> Vote {
+  found.sort_by_key(|raised| raised.harm);
   let (doubtful, findings): (Vec<Raised>, Vec<Raised>) = found.into_iter().partition(|raised| raised.level == Level::Doubtful);
   Vote::Reject {
     findings,
@@ -115,7 +116,7 @@ fn one_line(text: &str) -> String {
 }
 
 pub(crate) fn line_of(raised: &Raised) -> String {
-  format!("{}: {} (rule: {})", one_line(&raised.at), one_line(&raised.problem), one_line(&raised.rule))
+  format!("{}: {} (harm: {}, rule: {})", one_line(&raised.at), one_line(&raised.problem), raised.harm.name(), one_line(&raised.rule))
 }
 
 fn file_of(at: &str) -> &str {
@@ -196,17 +197,12 @@ mod tests {
   use std::fs;
 
   fn raised(problem: &str, level: Level) -> Raised {
-    Raised {
-      rule: String::from("it works"),
-      at: String::from("src/a.rs:3"),
-      lines: String::from("let a = 1;"),
-      problem: String::from(problem),
-      level,
-    }
+    let finding = serde_json::json!({ "rule": "it works", "at": "src/a.rs:3", "lines": "let a = 1;", "problem": problem, "level": level, "harm": "high" });
+    serde_json::from_value(finding).unwrap()
   }
 
   fn finding(change: impl FnOnce(&mut serde_json::Value)) -> serde_json::Value {
-    let mut finding = serde_json::json!({ "rule": "it works", "at": "src/a.rs:3", "lines": "let a = 1;", "problem": "one", "level": "certain" });
+    let mut finding = serde_json::json!({ "rule": "it works", "at": "src/a.rs:3", "lines": "let a = 1;", "problem": "one", "level": "certain", "harm": "high" });
     change(&mut finding);
     finding
   }
@@ -262,7 +258,7 @@ mod tests {
     let expected = Vote::Reject {
       findings: vec![raised("one", Level::Likely), raised("three", Level::Certain)],
       skipped: vec![Skipped {
-        finding: String::from("src/a.rs:3: two (rule: it works)"),
+        finding: String::from("src/a.rs:3: two (harm: high, rule: it works)"),
         reason: String::from("doubtful"),
       }],
     };
@@ -270,15 +266,42 @@ mod tests {
   }
 
   #[test]
+  fn the_worst_findings_come_first_and_equals_keep_the_reviewer_s_order() {
+    let harm = |harm: &'static str, level: &'static str, problem: &'static str| {
+      finding(|finding| {
+        finding["harm"] = harm.into();
+        finding["level"] = level.into();
+        finding["problem"] = problem.into();
+      })
+    };
+    let printed = rejecting(&[
+      harm("low", "certain", "one"),
+      harm("low", "doubtful", "two"),
+      harm("high", "likely", "three"),
+      harm("medium", "certain", "four"),
+      harm("high", "doubtful", "five"),
+      harm("high", "certain", "six"),
+    ]);
+
+    let (answer, judged) = settle(read(&printed, "k1").unwrap(), &[None]);
+
+    let listed = "reject 1. src/a.rs:3: three (harm: high, rule: it works)\n2. src/a.rs:3: six (harm: high, rule: it works)\n3. src/a.rs:3: four (harm: medium, rule: it works)\n4. src/a.rs:3: one (harm: low, rule: it works)";
+    assert_eq!(kind(&answer), listed);
+    assert_eq!(reasons(&judged), [("src/a.rs:3: five (harm: high, rule: it works)", "doubtful"), ("src/a.rs:3: two (harm: low, rule: it works)", "doubtful")]);
+  }
+
+  #[test]
   fn a_last_line_that_is_no_answer_is_not_read() {
     let approve = "{\"verdict\": \"approve\", \"id\": \"k1\"}";
     let bare = serde_json::json!({ "verdict": "reject", "id": "k1", "findings": ["src/a.rs:3: one"] }).to_string();
     let parts = ["rule", "at", "lines", "problem"].map(|part| rejecting(&[finding(|_| {}), finding(|finding| finding[part] = " \n".into())]));
-    let missing = rejecting(&[finding(|finding| drop(finding.as_object_mut().unwrap().remove("level")))]);
+    let missing = ["level", "harm"].map(|key| rejecting(&[finding(|finding| drop(finding.as_object_mut().unwrap().remove(key)))]));
     let extra = rejecting(&[finding(|finding| finding["note"] = "x".into())]);
-    let unknown = rejecting(&[finding(|finding| finding["level"] = "sure".into())]);
-    let mut lines = vec![String::new(), format!("{}\nmy closing thoughts", approve), bare, missing, extra, unknown];
+    let unknown = ["level", "harm"].map(|key| rejecting(&[finding(|finding| finding[key] = "sure".into())]));
+    let mut lines = vec![String::new(), format!("{}\nmy closing thoughts", approve), bare, extra];
     lines.extend(parts);
+    lines.extend(missing);
+    lines.extend(unknown);
     lines.extend(
       [
         "verdict k1: approve",
@@ -326,7 +349,7 @@ mod tests {
       ..raised("", Level::Certain)
     };
 
-    assert_eq!(line_of(&broken), "src/a.rs:3: one and more (rule: it works)");
+    assert_eq!(line_of(&broken), "src/a.rs:3: one and more (harm: high, rule: it works)");
   }
 
   #[test]
@@ -415,8 +438,8 @@ mod tests {
 
     let (answer, judged) = settle(vote, &[Some(String::from("no")), None]);
 
-    assert_eq!(kind(&answer), "reject 1. src/a.rs:3: two (rule: it works)\n2. src/a.rs:3: three (rule: it works)");
-    assert_eq!(reasons(&judged), [("src/a.rs:3: one (rule: it works)", "the second reviewer: no")]);
+    assert_eq!(kind(&answer), "reject 1. src/a.rs:3: two (harm: high, rule: it works)\n2. src/a.rs:3: three (harm: high, rule: it works)");
+    assert_eq!(reasons(&judged), [("src/a.rs:3: one (harm: high, rule: it works)", "the second reviewer: no")]);
   }
 
   #[test]
@@ -442,7 +465,7 @@ mod tests {
     let approve = "{\"verdict\": \"approve\", \"id\": \"k1\"}";
     let from = taught.find("{\"verdict\": \"reject\"").unwrap();
     let to = taught[from..].find("]}").unwrap() + from + 2;
-    let reject = taught[from..to].replace("certain, likely or doubtful", "certain");
+    let reject = taught[from..to].replace("certain, likely or doubtful", "certain").replace("high, medium or low", "low");
 
     assert!(taught.contains(approve), "{}", taught);
     assert!(matches!(read(&reject, "k1"), Some(Vote::Reject { .. })), "{}", reject);

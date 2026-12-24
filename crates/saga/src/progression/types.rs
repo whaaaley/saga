@@ -210,6 +210,7 @@ pub(crate) struct Raised {
   pub(crate) lines: String,
   pub(crate) problem: String,
   pub(crate) level: Level,
+  pub(crate) harm: Harm,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Copy, Debug)]
@@ -218,6 +219,24 @@ pub(crate) enum Level {
   Certain,
   Likely,
   Doubtful,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Harm {
+  High,
+  Medium,
+  Low,
+}
+
+impl Harm {
+  pub(crate) fn name(self) -> &'static str {
+    match self {
+      Harm::High => "high",
+      Harm::Medium => "medium",
+      Harm::Low => "low",
+    }
+  }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]

@@ -158,14 +158,14 @@ Before each review, saga writes what changed to a changes file, one for each rep
 The reviewer prints its reply on standard output and ends it with one JSON line, its only way to answer:
 
 ```json
-{"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain"}]}
+{"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain", "harm": "high"}]}
 ```
 
 | Key | Goes with | Holds |
 | --- | --- | --- |
 | `verdict` | every answer | `approve`, `reject` or `escalate` |
 | `id` | every answer | the unlock id the brief named |
-| `findings` | `reject` | a list, each finding an object holding the five strings `rule`, `at`, `lines`, `problem` and `level`, none of them blank, as [What a finding holds](#what-a-finding-holds) states |
+| `findings` | `reject` | a list, each finding an object holding the six strings `rule`, `at`, `lines`, `problem`, `level` and `harm`, none of them blank, as [What a finding holds](#what-a-finding-holds) states |
 | `reason` | `escalate` | a string, the reason only the user can decide |
 
 - Every key is required for its verdict and no other key is allowed.
@@ -173,7 +173,7 @@ The reviewer prints its reply on standard output and ends it with one JSON line,
 - The answer is the last line that is not blank, parsed with serde_json against one schema. JSON quoted earlier in the reply never counts.
 - When the reviewer exits, saga reads that line once its output ends, or `OUTPUT_GRACE`, set in `crates/saga/src/gates/check.rs`, after the exit when a child it left still holds the output open.
 
-Anything else is no answer: text, a JSON line that does not parse, one naming another id, a verdict or level saga does not know, a missing key or an extra one, or a finding with a blank part. saga then asks once more:
+Anything else is no answer: text, a JSON line that does not parse, one naming another id, a verdict, level or harm saga does not know, a missing key or an extra one, or a finding with a blank part. saga then asks once more:
 
 - It runs the same `hooks.read` command again, and standard input says the reply could not be read, then holds the whole brief again with the same id. So a reviewer that remembers nothing can answer as well as one that resumes its session. saga reads that reply's last line the same way.
 - Only when the follow-up also gives no answer, or `REVIEW_TIMEOUT`, in `crates/saga/src/gates/check.rs`, passes first, does saga present `escalate` with `the reviewer gave no answer`.
@@ -205,6 +205,7 @@ A reviewer shows its evidence, so a finding that cites a line that is not there,
 | `lines` | the lines of that file the finding rests on, copied as they stand |
 | `problem` | what is wrong with them |
 | `level` | how sure the reviewer is, never how much the finding matters |
+| `harm` | what the problem would do if the finding is right, never how sure the reviewer is |
 
 | Level | When the reviewer picks it |
 | --- | --- |
@@ -212,8 +213,17 @@ A reviewer shows its evidence, so a finding that cites a line that is not there,
 | `likely` | it follows from the quoted lines and something else the reviewer read or worked out |
 | `doubtful` | the reviewer could not confirm it: a guess, a question or a taste |
 
-- The brief states both tables in a few lines, so every reviewer learns them from saga. It says that a finding about something missing quotes the lines where it belongs and is `likely` at most.
-- saga writes a finding as one line wherever it shows one, `<at>: <problem> (rule: <rule>)`, a newline inside a part joined into a space.
+| Harm | What happens if the finding is right |
+| --- | --- |
+| `high` | work or data is lost, a result is wrong, the program crashes, or something is open to attack |
+| `medium` | some case misbehaves or misleads, or a promised test or document is missing |
+| `low` | nobody using it would notice: wording, style or tidiness |
+
+- The brief states these tables in a few lines, so every reviewer learns them from saga. It says that a finding about something missing quotes the lines where it belongs and is `likely` at most.
+- saga writes a finding as one line wherever it shows one, `<at>: <problem> (harm: <harm>, rule: <rule>)`, a newline inside a part joined into a space.
+- saga orders the findings that stand by harm, `high` first and `low` last, and keeps the reviewer's order within each. Numbers follow that order.
+- Skipped findings are listed in the order saga set them aside: the `doubtful` ones, then those whose quote was not found, then those the second opinion found wrong, each group by harm the same way.
+- The harm never decides whether a finding stands: a `low` one sends the step back like any other.
 
 ### Which findings stand
 

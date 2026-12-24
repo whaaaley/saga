@@ -736,15 +736,15 @@ mod tests {
 
   #[test]
   fn a_round_taken_over_skips_only_the_doubtful() {
-    let raised = |problem: &str, level: &str| serde_json::json!({ "rule": "it works", "at": "gone.rs:1", "lines": "let a;", "problem": problem, "level": level });
+    let raised = |problem: &str, level: &str| serde_json::json!({ "rule": "it works", "at": "gone.rs:1", "lines": "let a;", "problem": problem, "level": level, "harm": "high" });
     let answer = serde_json::json!({ "verdict": "reject", "id": "b", "findings": [raised("one", "likely"), raised("two", "doubtful"), raised("three", "certain")] });
 
     let settled = account(&attempt(None), false, &found(false, false, &answer.to_string()));
 
     let judged = settled.as_ref().map(|(_, judged)| judged.clone()).unwrap_or_default();
-    assert_eq!(told(settled).as_deref(), Some("reject 1. gone.rs:1: one (rule: it works)\n2. gone.rs:1: three (rule: it works)"));
+    assert_eq!(told(settled).as_deref(), Some("reject 1. gone.rs:1: one (harm: high, rule: it works)\n2. gone.rs:1: three (harm: high, rule: it works)"));
     assert_eq!(judged.skipped.len(), 1);
-    assert_eq!(judged.skipped[0].finding, "gone.rs:1: two (rule: it works)");
+    assert_eq!(judged.skipped[0].finding, "gone.rs:1: two (harm: high, rule: it works)");
     assert_eq!(judged.failed, None);
   }
 

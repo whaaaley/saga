@@ -450,6 +450,7 @@ What it shows:
 - Under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's title under it.
 - The agent's lines run from the sidebar's foot upward in JetBrains Mono, each wrapped to the sidebar's width but for a diff's rows, which never wrap.
 - A line starting `Read `, `Edit `, `Write ` or `Bash ` is in the text color. Every other line, the agent's prose and its commands' output, is muted.
+- A review's JSON answer is never shown as printed. A reject lists the findings the reviewer gave, the worst harm first and numbered in that order: the place, then the problem ending `(harm: <harm>)`. A finding the answer gives no harm, which saga refuses, shows its problem alone.
 - The newest line stays in view as lines arrive. Scrolling up holds the user's place, and scrolling back to the bottom follows the newest line again.
 - Once the run ends its lines stay until the next builder or reviewer run of that saga replaces them. A footer reads `Run ended: <outcome>. Kept until the next agent run.`, or `Run ended. Kept until the next agent run.` when the output names no outcome. It is as tall as the status bar, both `FOOT_HEIGHT` in `crates/saga_window/src/style.rs`, so their top lines meet.
 - With no log it reads `No agent has run yet. When a builder or reviewer works a step, its output streams here.` This is centered under its top bar in balanced lines of near equal width, as CSS's `text-wrap: balance` sets them. A tab that shows a refusal reads the same, so switching tabs never moves the list.

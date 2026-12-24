@@ -65,8 +65,8 @@ since your last answer:
 stop: review rejected
 prompt: Review the tests
 check: the reviewer approves
-finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none (rule: An empty query finds nothing)
-finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code (rule: A test covers what the step promises)
+finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none (harm: high, rule: An empty query finds nothing)
+finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code (harm: medium, rule: A test covers what the step promises)
 
 hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix
 skill: read saga's SKILL.md before acting on this output
@@ -99,7 +99,7 @@ Search: stopped at step 8 of 12, fix 1 of 2, round 2, for the agent
 stop: review rejected
 prompt: Reproduce each finding in a test
 check: command `! scripts/check test` must pass
-finding: 1. crates/saga/src/search.rs:71: the limit is off by one (rule: A search returns at most 20 steps)
+finding: 1. crates/saga/src/search.rs:71: the limit is off by one (harm: high, rule: A search returns at most 20 steps)
 
 hint: going runs this fix's check; the review runs again once every fix passes
 skill: read saga's SKILL.md before acting on this output
@@ -405,7 +405,7 @@ chapter 1: Search
     began 1797539398990
   passed  1. Write the contract for saga search (2 rounds)
     round 1 / codex (gpt-6)
-      answered 1. PLAN.md:12: says nothing of an empty query (rule: The contract covers every input)
+      answered 1. PLAN.md:12: says nothing of an empty query (harm: medium, rule: The contract covers every input)
   active  2. Show the user the results page
     stop     sign-off: Show the user the results page
     asks     sign-off 91b7c2d0e8a4f635
@@ -546,17 +546,18 @@ Opens the window, which is the user's, not the agent's. Prints nothing for the a
 ```text
 Review step 6 of the saga Search in /home/dustin/work/demo: Review the tests
 Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.
-Each finding holds five parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.
+Each finding holds six parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; level; and harm.
 The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.
+The harm says what happens if you are right, not how sure you are: high when work or data is lost, a result is wrong, it crashes or it is open to attack, medium when some case misbehaves or misleads or a promised test or document is missing, low when nobody using it would notice.
 Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:
 <each line of .saga/decisions.md>
-End your reply with one JSON line and nothing after it: {"verdict": "approve", "id": "<id>"} when nothing is wrong, {"verdict": "reject", "id": "<id>", "findings": [{"rule": "...", "at": "path:line", "lines": "...", "problem": "...", "level": "certain, likely or doubtful"}]} with one object for each finding, or {"verdict": "escalate", "id": "<id>", "reason": "..."} with the reason only the user can decide.
+End your reply with one JSON line and nothing after it: {"verdict": "approve", "id": "<id>"} when nothing is wrong, {"verdict": "reject", "id": "<id>", "findings": [{"rule": "...", "at": "path:line", "lines": "...", "problem": "...", "level": "certain, likely or doubtful", "harm": "high, medium or low"}]} with one object for each finding, or {"verdict": "escalate", "id": "<id>", "reason": "..."} with the reason only the user can decide.
 unlock id: <id>
 ```
 **Its answer:** the last line, one of
 ```json
 {"verdict": "approve", "id": "<id>"}
-{"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain"}]}
+{"verdict": "reject", "id": "<id>", "findings": [{"rule": "A second start never loses a project", "at": "src/a.rs:3", "lines": "let _ = sent;", "problem": "a failed send is dropped", "level": "certain", "harm": "high"}]}
 {"verdict": "escalate", "id": "<id>", "reason": "..."}
 ```
 Optionally one `{"tokens": {"new": 1200, "cached": 48000}}` line, which may hold `output` and `calls` too, as [Token counts](gates.md#token-counts) says.
@@ -569,7 +570,7 @@ unlock id: <id>
 **Follow-up when quoted lines are not in the file named:**
 ```text
 Your reply did not quote lines saga could find, so resend your whole review with these copied exactly as they stand in the file, or without a finding that was wrong.
-not found: src/a.rs:3: a failed send is dropped (rule: A second start never loses a project)
+not found: src/a.rs:3: a failed send is dropped (harm: high, rule: A second start never loses a project)
 <the expected JSON line with the same id>
 unlock id: <id>
 ```

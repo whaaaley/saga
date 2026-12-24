@@ -210,9 +210,11 @@ fn build_brief(brief: &BuildBrief) -> Vec<String> {
   lines
 }
 
-const HOLDS: &str = "Each finding holds five parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.";
+const HOLDS: &str = "Each finding holds six parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; level; and harm.";
 
 const LEVELS: &str = "The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.";
+
+const HARMS: &str = "The harm says what happens if you are right, not how sure you are: high when work or data is lost, a result is wrong, it crashes or it is open to attack, medium when some case misbehaves or misleads or a promised test or document is missing, low when nobody using it would notice.";
 
 fn unquoted(missing: &[String]) -> Vec<String> {
   let opening = "Your reply did not quote lines saga could find, so resend your whole review with these copied exactly as they stand in the file, or without a finding that was wrong.";
@@ -247,6 +249,7 @@ fn review_brief(brief: &ReviewBrief) -> Vec<String> {
     where_to_look(&brief.changes),
     String::from(HOLDS),
     String::from(LEVELS),
+    String::from(HARMS),
   ];
   lines.extend(brief.settled.iter().cloned());
   lines.push(verdict_instruction(&brief.id));
@@ -266,7 +269,7 @@ fn where_to_look(changes: &[String]) -> String {
 
 pub(crate) fn verdict_instruction(id: &str) -> String {
   format!(
-    "End your reply with one JSON line and nothing after it: {{\"verdict\": \"approve\", \"id\": \"{id}\"}} when nothing is wrong, {{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [{{\"rule\": \"...\", \"at\": \"path:line\", \"lines\": \"...\", \"problem\": \"...\", \"level\": \"certain, likely or doubtful\"}}]}} with one object for each finding, or {{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"...\"}} with the reason only the user can decide.",
+    "End your reply with one JSON line and nothing after it: {{\"verdict\": \"approve\", \"id\": \"{id}\"}} when nothing is wrong, {{\"verdict\": \"reject\", \"id\": \"{id}\", \"findings\": [{{\"rule\": \"...\", \"at\": \"path:line\", \"lines\": \"...\", \"problem\": \"...\", \"level\": \"certain, likely or doubtful\", \"harm\": \"high, medium or low\"}}]}} with one object for each finding, or {{\"verdict\": \"escalate\", \"id\": \"{id}\", \"reason\": \"...\"}} with the reason only the user can decide.",
     id = id
   )
 }
@@ -413,18 +416,19 @@ mod tests {
     let rendered = render(&message);
 
     assert_eq!(
-      rendered[..6],
+      rendered[..4],
       lines(&[
         "Review step 6 of the saga Search in /p: Review the tests",
         "Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.",
         HOLDS,
         LEVELS,
-        "Decisions:",
-        "- Searches match labels",
       ])[..]
     );
-    assert!(rendered[6].starts_with("End your reply with one JSON line and nothing after it: {\"verdict\": \"approve\", \"id\": \"abc\"}"));
-    assert_eq!(rendered[7], "unlock id: abc");
+    assert!(rendered[2].starts_with("Each finding holds six parts: ") && rendered[2].ends_with("; level; and harm."), "{}", rendered[2]);
+    assert!(rendered[4].starts_with("The harm says what happens if you are right, not how sure you are: high when "), "{}", rendered[4]);
+    assert_eq!(rendered[5..7], lines(&["Decisions:", "- Searches match labels"])[..]);
+    assert!(rendered[7].starts_with("End your reply with one JSON line and nothing after it: {\"verdict\": \"approve\", \"id\": \"abc\"}"));
+    assert_eq!(rendered[8], "unlock id: abc");
   }
 
   #[test]
