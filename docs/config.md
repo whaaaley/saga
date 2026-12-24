@@ -115,6 +115,7 @@ Each setting takes its whole value from the most specific place that sets it. Fr
 - A command, `hooks.review`, `hooks.build`, `hooks.issues` or a `saga.agents` command, runs through `sh -c` in the project folder.
 - A script it names by a relative path is run from the folder of the file that set the command: `$XDG_CONFIG_HOME/saga/` for the global file, top-level or a `[project]` table, and the project folder for `.saga/config.toml`.
 - So `sh scripts/review` set globally runs `~/.config/saga/scripts/review` in every project, with no copy in any tree.
+- A command named without a `/`, such as `via`, is looked up on `PATH`, as in any shell.
 
 ### Where a saga or chapter is looked for
 

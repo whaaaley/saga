@@ -475,7 +475,7 @@ fn script_word(words: &[Word]) -> Option<&Word> {
   let named = Path::new(&first.text).file_name().and_then(|name| name.to_str());
   match named {
     Some(name) if INTERPRETERS.contains(name) => rest.find(|word| !word.text.starts_with('-')),
-    _ => Some(first),
+    _ => first.text.contains('/').then_some(first),
   }
 }
 

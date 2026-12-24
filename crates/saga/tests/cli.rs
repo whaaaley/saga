@@ -14011,6 +14011,26 @@ mod config_search {
   }
 
   #[test]
+  fn a_bare_command_name_in_the_global_config_is_looked_up_on_the_path() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    global(&project, "[saga.hooks]\nissues = \"lister\"\n");
+    project.write("config-home/saga/lister", "#!/bin/sh\necho '{\"id\": \"beside\", \"title\": \"Beside\", \"status\": \"open\"}'\n");
+    project.write("bin/lister", "#!/bin/sh\necho '{\"id\": \"on-path\", \"title\": \"On the path\", \"status\": \"open\"}'\n");
+    let lister = project.root.join("bin/lister");
+    assert!(Command::new("chmod").arg("+x").arg(&lister).status().unwrap().success());
+    let path = format!("{}:{}", project.root.join("bin").display(), std::env::var("PATH").unwrap());
+    project.write("sagas/one.toml", ONE);
+    project.saga(&["start", "one"]);
+
+    let run = Run::from(project.command(&["issues"]).env("PATH", path).output().unwrap());
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("on-path"), "{}", run.text);
+    assert!(!run.text.contains("beside"), "{}", run.text);
+  }
+
+  #[test]
   fn a_global_reviewer_runs_its_script_from_the_global_folder() {
     let project = Project::new();
     project.remove(".saga/config.toml");
