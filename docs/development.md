@@ -24,14 +24,32 @@ It holds no code for any one agent harness. It keeps its own state, runs each ch
 
 ### Size
 
-<img src="../results-size.svg" width="100%" alt="Lines of code of saga">
+<img src="../results-size.svg" width="100%" alt="Lines of code of saga, Conductor, Archon and Fabro">
 
-`scripts/loc.sh` counts the lines of Rust in each program and writes the chart. It counts tests, but not blanks, comments or generated code.
+`scripts/loc.sh` counts the lines of code in each program and writes the chart. It counts tests, but not blanks, comments or generated code.
 
 - `saga` is `crates/saga` with `crates/saga_format`, which both programs use.
 - `saga-window` is `crates/saga_window`.
+- The other bars are the tools [the comparison](#the-comparison) names, each at its release's tag.
 
 `scripts/check lint` fails when `results-size.svg` shows different line counts from the tracked files. Run `scripts/loc.sh` to draw it again.
+
+### The comparison
+
+`scripts/compare.py` runs saga beside Conductor, Archon and Fabro for the README's table and charts:
+
+```sh
+scripts/compare.py get ~/compared    # download the pinned releases, and build saga
+scripts/compare.py table ~/compared  # try each row of the table
+scripts/compare.py bench ~/compared  # measure time and memory, and draw the charts
+```
+
+- Every step is a plain command, so no model is called and no key is needed. Each tool gets a home folder of its own inside the one you name.
+- `bench` runs each tool once to warm up, then `BENCH_RUNS` times, 10 by default, changing which goes first each round. It then measures memory in runs of their own, since looking at a run slows it.
+- Memory is the peak of every process a tool starts, a page several of them share counted once. Fabro's idle server counts as Fabro's, and is already up when its time is taken.
+- `bench` refuses to start while the one-minute load is above 1.5, unless `BENCH_ANY_LOAD=1` is set.
+- `table` ends with an error when a tool starts no step of its trial, so a broken trial never reads as `no`.
+- To move to newer releases, change `VERSIONS` there and the tags in `scripts/loc.sh`, run all three, and update the README's numbers.
 
 ## Project structure
 

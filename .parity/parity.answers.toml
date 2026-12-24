@@ -265,6 +265,12 @@ behavior = "aligning would drop the archive the release uploads"
 why = "only saga has a window that runs on Windows with its CLI inside WSL"
 verdict = "project"
 behavior = "Removing it would leave that pair unchecked before a release"
+[files."scripts/compare.py"]
+
+[[files."scripts/compare.py".file]]
+why = "it runs whole workflow runners side by side, some with a server, where a sibling times one short command"
+verdict = "project"
+behavior = "without it the README's comparison could not be run again"
 [files."scripts/compared"]
 
 [[files."scripts/compared".file]]
@@ -332,21 +338,6 @@ why = "saga is two programs, so its chart counts and draws a bar for each, where
 verdict = "project"
 behavior = "aligning would show one count for the CLI and the window together"
 
-[[files."scripts/loc.sh".1ffe7dc2162a]]
-why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
-verdict = "project"
-behavior = "aligning would show one count for the CLI and the window together"
-
-[[files."scripts/loc.sh".24fd9328f75e]]
-why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
-verdict = "project"
-behavior = "aligning would show one count for the CLI and the window together"
-
-[[files."scripts/loc.sh".455dca3e420a]]
-why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
-verdict = "project"
-behavior = "aligning would show one count for the CLI and the window together"
-
 [[files."scripts/loc.sh".4b26172292f7]]
 why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
 verdict = "project"
@@ -378,6 +369,11 @@ verdict = "project"
 behavior = "aligning would show one count for the CLI and the window together"
 
 [[files."scripts/loc.sh".a0546ae403bd]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
+[[files."scripts/loc.sh".ce16a982c636]]
 why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
 verdict = "project"
 behavior = "aligning would show one count for the CLI and the window together"

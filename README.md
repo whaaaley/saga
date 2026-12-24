@@ -17,6 +17,7 @@ It stops for you only where you asked it to.
 - [Install](#install)
 - [Usage](#usage)
 - [What it does](#what-it-does)
+- [Compared with other runners](#compared-with-other-runners)
 - [Documentation](#documentation)
 
 ## Background
@@ -258,6 +259,49 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 [docs/window.md](docs/window.md) describes all of it.
 
+## Compared with other runners
+
+[Conductor](https://github.com/microsoft/conductor), [Archon](https://github.com/coleam00/Archon) and [Fabro](https://github.com/fabro-sh/fabro) also take coding agents through a file of steps, with commands that check the work and questions for you.
+They start the agents themselves, one for each step that needs one. saga leads the agent you already talk to, and gives it one step at a time.
+
+| | saga | Conductor | Archon | Fabro |
+| --- | --- | --- | --- | --- |
+| Stops when a command step fails | yes | yes | yes | only when the workflow routes around it |
+| Takes up again at the step that failed | yes | yes | yes | not in its local sandbox |
+| Waits for your approval with nothing left running | yes | no | yes | no |
+| Runs command steps side by side | no | no | yes | yes |
+| Picks the next step by the last one's result | no | yes | yes | yes |
+
+Conductor runs agent steps side by side, but refuses command steps there.
+Choose one of the others when your work needs branches, or many agents at once.
+
+`scripts/compare.py table` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
+
+### Time
+
+<img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
+
+Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
+saga takes 108 ms, Fabro 395 ms, Archon 2,879 ms and Conductor 3,954 ms, each the median of 10 runs.
+Next to the minutes an agent works on a step, all four are small.
+
+### Memory
+
+<img src="results-memory.svg" width="100%" alt="Peak memory of saga, Conductor, Archon and Fabro while running twenty command steps">
+
+saga peaks at 3.2 MiB, against 172.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.1 MiB for Archon.
+saga's window is a separate program and is not in this figure.
+
+[docs/development.md](docs/development.md#the-comparison) says how to run both again.
+
+### Size
+
+<img src="results-size.svg" width="100%" alt="Lines of code of saga, Conductor, Archon and Fabro">
+
+In the chart, `saga` counts the CLI plus the small crate both programs share, and `saga-window` counts the window.
+The others are counted whole, each with its web page.
+`scripts/loc.sh` counts the lines of code, tests included, without blanks, comments or generated code, and draws the chart.
+
 ## Documentation
 
 | Read | For |
@@ -294,6 +338,7 @@ scripts/
   tests.py                    runs each test program, skipping any that passed before and has not changed since
   screens                     builds the window and takes pictures of it
   loc.sh                      draws results-size.svg
+  compare.py                  tries saga against other runners, and draws the time and memory charts
   ci/                         builds the release archives, and tries the window on Windows
   dev/                        previews the window's components, and makes its icons and sounds
 SKILL.md                      the agent skill for working a saga
@@ -306,6 +351,9 @@ Cargo.toml, Cargo.lock        the workspace and its dependencies
 rustfmt.toml                  the format settings
 tools.config.json             the target length of a file
 results-size.svg              the lines-of-code chart, written by scripts/loc.sh
+results.json                  the times and memory scripts/compare.py measured
+results-time.svg, results-memory.svg
+                              their charts
 ```
 
 ## Testing instructions
@@ -327,13 +375,6 @@ This section lists features that were asked for and turned down. There are none 
 
 - **The window does not start.** Install the four libraries [Install](#install) names, and take v0.2.1 or newer.
 - **The agent stops and nothing goes on.** The stop hook is missing: [docs/harness.md](docs/harness.md) has it.
-
-## Size
-
-<img src="results-size.svg" width="100%" alt="Lines of code of saga">
-
-In the chart, `saga` counts the CLI plus the small crate both programs share, and `saga-window` counts the window.
-`scripts/loc.sh` counts the lines of Rust, tests included, without blanks, comments or generated code, and draws the chart.
 
 ## License
 

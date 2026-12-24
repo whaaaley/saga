@@ -1,0 +1,66 @@
+{
+  "arch": "x86_64",
+  "load": "1.33",
+  "platform": "linux",
+  "processors": 12,
+  "rows": [
+    {
+      "tool": "saga",
+      "version": "0.3.0-17-gb9d8c86",
+      "time": {
+        "min": 103.284,
+        "median": 107.782,
+        "max": 114.512
+      },
+      "memory": {
+        "min": 3.192,
+        "median": 3.203,
+        "max": 3.204
+      }
+    },
+    {
+      "tool": "conductor",
+      "version": "v0.1.57",
+      "time": {
+        "min": 3887.195,
+        "median": 3953.841,
+        "max": 4094.598
+      },
+      "memory": {
+        "min": 242.062,
+        "median": 242.123,
+        "max": 242.143
+      }
+    },
+    {
+      "tool": "archon",
+      "version": "v0.20.2",
+      "time": {
+        "min": 2863.797,
+        "median": 2878.656,
+        "max": 3155.553
+      },
+      "memory": {
+        "min": 358.714,
+        "median": 359.144,
+        "max": 365.959
+      }
+    },
+    {
+      "tool": "fabro",
+      "version": "v0.254.0",
+      "time": {
+        "min": 387.546,
+        "median": 394.77,
+        "max": 411.051
+      },
+      "memory": {
+        "min": 167.32,
+        "median": 172.275,
+        "max": 176.952
+      }
+    }
+  ],
+  "runs": 10,
+  "steps": 20
+}

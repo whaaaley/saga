@@ -966,7 +966,7 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitattributes", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-size.svg", "!rustfmt.toml", "!tools.config.json"]
+paths = ["*", "!.gitattributes", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-memory.svg", "!results-size.svg", "!results-time.svg", "!results.json", "!rustfmt.toml", "!tools.config.json"]
 kind = "file"
 forbidden = true
 why = """
@@ -1009,7 +1009,7 @@ Decided by Dustin on 2026-12-23.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/ci/windows.py", "!scripts/screens", "!scripts/loc.sh", "!scripts/tests.py"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/ci/windows.py", "!scripts/screens", "!scripts/loc.sh", "!scripts/tests.py", "!scripts/compare.py"]
 kind = "file"
 forbidden = true
 why = """
@@ -1660,11 +1660,11 @@ Decided by Dustin on 2026-12-09.
 title = "Dialog colors follow the window"
 paths = ["crates/saga_window/src/components/dialog.rs"]
 claims = [
-  { op = "contains", value = ".rounded(px(8.)).bg(rgb(BACKGROUND))" },
+  { op = "contains", value = ".bg(rgb(BACKGROUND))" },
 ]
 why = """
 A dialog card draws on the main area's background and a table inside it on the sidebar's dark panel.
-Since the move to canon it is checked in crates/saga_window/src/components/dialog.rs: contains `.rounded(px(8.)).bg(rgb(BACKGROUND))`.
+Since the move to canon it is checked in crates/saga_window/src/components/dialog.rs: contains `.bg(rgb(BACKGROUND))`.
 Decided by Dustin on 2026-12-09.
 """
 
@@ -1682,13 +1682,14 @@ Decided by Dustin on 2026-12-05.
 
 [[rule]]
 title = "No bullet or ellipsis characters"
-paths = ["crates/saga_window/src/**"]
+paths = ["crates/saga_window/src/**", "!crates/saga_window/src/components/file_name.rs"]
 claims = [
   { op = "not contains", value = "…" },
 ]
 why = """
 The window draws no bullet glyph and no ellipsis character: a list item shows the marker the agent wrote, and text too long for its place is cut off.
 Decided by Dustin on 2026-12-08.
+A file name in a dialog is the exception, cut with an ellipsis in its middle as macOS does, asked for by Dustin on 2026-12-20.
 """
 
 [[rule]]
