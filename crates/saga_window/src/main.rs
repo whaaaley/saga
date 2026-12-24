@@ -158,7 +158,6 @@ struct SagaWindow {
   height: f32,
   focus: FocusHandle,
   showing_shortcuts: bool,
-  shortcuts_setting: String,
   dialog_shown: Option<std::time::Instant>,
   listing: Vec<(SagaTab, Lifecycle)>,
   switcher: Option<usize>,
@@ -306,7 +305,6 @@ impl SagaWindow {
       height: 0.,
       focus,
       showing_shortcuts: false,
-      shortcuts_setting: String::new(),
       dialog_shown: None,
       listing: Vec::new(),
       switcher: None,
@@ -1705,7 +1703,7 @@ impl Render for SagaWindow {
     let window_entity = cx.entity();
     let on_close: Close = Rc::new(move |_, cx| window_entity.update(cx, |this, cx| this.close_dialogs(cx)));
     if self.showing_shortcuts {
-      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), &self.shortcuts_setting, opacity, on_close.clone()));
+      shown = shown.child(shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), opacity, on_close.clone()));
     }
     if let Some(selected) = self.switcher {
       let rows = tabs::switcher_rows(&self.listing)
@@ -2146,8 +2144,6 @@ fn main() {
   if let Some(line) = warning {
     eprintln!("{}", line);
   }
-  let global_config = layout::config_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
-  let shortcuts_setting = global_config.map(|path| start_shortcuts::setting_line(&path, env::var_os("HOME").as_deref())).unwrap_or_default();
   let layout_file = layout::layout_path(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   let (layout_file, layout) = match layout_file {
     Some(path) => match layout::loaded_layout(fs::read_to_string(&path)) {
@@ -2394,7 +2390,6 @@ fn main() {
           layout: layout.clone(),
           player: player.clone(),
           showing_shortcuts: shortcuts_on_start && system::trouble().is_none(),
-          shortcuts_setting: shortcuts_setting.clone(),
           sagas: sagas.clone(),
           executable: executable.clone(),
           started_build,

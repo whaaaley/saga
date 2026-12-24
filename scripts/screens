@@ -24,8 +24,6 @@ cleanup() {
   rm -rf "$work" "$display"
 }
 trap cleanup EXIT
-mkdir -p "$work/config/saga"
-printf '[saga-window]\nshortcuts_on_start = false\n' > "$work/config/saga/config.toml"
 printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:-1920x1200}" > "$work/sway.cfg"
 XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
 pids+=($!)

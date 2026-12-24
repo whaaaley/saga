@@ -31,10 +31,10 @@ sound_command = ["pw-play", "-"]            # PipeWire alone
 sound_command = ["aplay", "-q"]             # ALSA
 ```
 
-The window opens with its keyboard shortcuts shown until the same table turns that off:
+The same table can open the window with its keyboard shortcuts shown:
 
 ```toml
-shortcuts_on_start = false
+shortcuts_on_start = true
 ```
 
 ## Every setting
@@ -56,7 +56,7 @@ In `[saga-window]`:
 | `sound` | whether it plays sounds for the project | `true` |
 | `sound_command` | the sound player; global file only | `["paplay"]` |
 | `subpixel_text` | whether text is drawn with subpixel smoothing; global file only | `true` |
-| `shortcuts_on_start` | whether the window opens with its shortcuts shown; global file only | `true` |
+| `shortcuts_on_start` | whether the window opens with its shortcuts shown; global file only | `false` |
 
 The window accepts nothing for you: only a `user_review` step asks, and only you answer it.
 

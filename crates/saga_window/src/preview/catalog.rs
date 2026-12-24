@@ -1124,13 +1124,7 @@ fn switchers() -> Vec<State> {
 
 fn shortcut_lists() -> Vec<State> {
   vec![state("Every shortcut and mark", DIALOG_FRAME, Some(900.), |_, _| {
-    shortcuts::shortcuts_dialog(
-      keybindings::shortcuts(),
-      shortcuts::legend(),
-      "Set shortcuts_on_start = false in [saga-window] of ~/.config/saga/config.toml to open without this",
-      1.,
-      unclosed(),
-    )
+    shortcuts::shortcuts_dialog(keybindings::shortcuts(), shortcuts::legend(), 1., unclosed())
   })]
 }
 

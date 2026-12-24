@@ -76,7 +76,7 @@ These go in the global `config.toml`, under `[saga-window]`. The window reads th
 | --- | --- | --- |
 | `sound_command` | `["paplay"]` | the program that plays the window's sounds |
 | `subpixel_text` | `true` | `false` draws text in grayscale |
-| `shortcuts_on_start` | `true` | `false` opens the window without the list of shortcuts |
+| `shortcuts_on_start` | `false` | `true` opens the window with the list of shortcuts shown |
 
 ## Reference
 
@@ -633,8 +633,7 @@ The shortcuts dialog, opened by Ctrl+?, lists the shortcuts over the dimmed wind
 - Esc closes it. Ctrl+P and Ctrl+Enter open their own dialog in its place. No other shortcut acts, so Tab and Enter never reach a button behind it.
 - It lists the shortcuts in two columns, read down the left one first, then a legend naming the three gates and what opens each, then `Esc closes this`.
 - Its rows include Ctrl+G, then `Up or K`, `Select the step above that ran`, then `Down or J`, `Select the step below that ran`, and Ctrl+J and Ctrl+P.
-- Its last line reads `Set shortcuts_on_start = false in [saga-window] of <global path> to open without this`, `<global path>` being the global `config.toml` with the home folder written `~`.
-- The window opens with it shown from its first frame, over the first read's bar and every tab that lands behind it, as `.saga/design/shortcuts-on-start.png` draws, unless `shortcuts_on_start = false`. Shown on start or by Ctrl+?, it is the same and closes the same way. Ctrl+? only opens it.
+- With `shortcuts_on_start = true` the window opens with it shown from its first frame, over the first read's bar and every tab that lands behind it. Shown on start or by Ctrl+?, it is the same and closes the same way. Ctrl+? only opens it.
 - A sign-off that starts waiting after the first read settles opens its dialog in the place of this one.
 
 The switcher, opened by Ctrl+P:
@@ -718,7 +717,7 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 - The window reads `sound_command`, `subpixel_text` and `shortcuts_on_start` itself from the top-level `[saga-window]` of the global `config.toml`, once as it opens and before any project is read. A change shows at its next start.
 - With no file or no `sound_command` it runs `paplay`. One that is not a nonempty list of nonempty strings runs `paplay` too, and adds one line to stderr starting `warning: ` naming the file. A `config.toml` that is not valid TOML plays through `paplay` as well.
 - A `subpixel_text` other than `true` or `false` keeps the platform's smoothing and adds one line to stderr: `warning: subpixel_text in <path> is not true or false; text keeps the platform's smoothing`.
-- A `shortcuts_on_start` other than `true` or `false` opens the window with the dialog shown and prints `warning: shortcuts_on_start in <path> is not true or false; the window opens with the shortcuts` on stderr.
+- A `shortcuts_on_start` other than `true` or `false` opens the window without the dialog and prints `warning: shortcuts_on_start in <path> is not true or false; the window opens without the shortcuts` on stderr.
 - So a typo never stops the window, while every saga command reading the config refuses it, as [Features](config.md#features) states.
 - `subpixel_text` is no feature flag, so `saga status --features` does not list it, since it is no per-project setting.
 

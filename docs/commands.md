@@ -710,7 +710,7 @@ Edits that break a run:
 
 `scripts/screens <name> --tab <saga> --show <row>` takes such a screenshot into `.saga/screens/<name>.png`:
 
-- It launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced. Its own config sets `shortcuts_on_start = false`, so no shortcuts dialog covers the capture.
+- It launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced. It reads none of the user's config, so `shortcuts_on_start` never covers the capture with the shortcuts dialog.
 - It captures the output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws. Then it closes the test window and its display, pressing no key and moving no focus or workspace.
 - It exits 2 with the window's refusal when the flags are refused. It exits 2 with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute. It captures nothing either way.
 

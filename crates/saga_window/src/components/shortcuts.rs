@@ -26,7 +26,7 @@ fn halves<T>(mut listed: Vec<T>) -> (Vec<T>, Vec<T>) {
   (listed, rest)
 }
 
-pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, String)>, setting: &str, opacity: f32, on_close: Close) -> AnyElement {
+pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, String)>, opacity: f32, on_close: Close) -> AnyElement {
   let row = |shortcut: Shortcut| {
     let keys = div().flex_none().w(px(KEYS_WIDTH)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child(shortcut.keys);
     div().flex().gap_4().child(keys).child(div().flex_1().min_w(px(0.)).text_color(rgb(MUTED)).child(shortcut.action))
@@ -42,9 +42,7 @@ pub fn shortcuts_dialog(shortcuts: Vec<Shortcut>, legend: Vec<(AnyElement, Strin
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Keyboard shortcuts");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Esc closes this");
   let legend_title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Marks");
-  let setting = (!setting.is_empty()).then(|| div().text_size(px(12.)).text_color(rgb(MUTED)).child(String::from(setting)).into_any_element());
-  let hints = div().flex().flex_col().gap_1().child(hint).children(setting);
-  let content = vec![title.into_any_element(), rows.into_any_element(), legend_title.into_any_element(), marks.into_any_element(), hints.into_any_element()];
+  let content = vec![title.into_any_element(), rows.into_any_element(), legend_title.into_any_element(), marks.into_any_element(), hint.into_any_element()];
   dialog::dialog("shortcuts", SHORTCUTS_WIDTH, opacity, on_close, content)
 }
 

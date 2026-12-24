@@ -33,8 +33,6 @@ echo "Welcome back"
 export XDG_RUNTIME_DIR=/run/user/0
 PATH="$HOME/bin of mine:$PATH"
 END
-mkdir -p "$HOME/.config/saga"
-printf '[saga-window]\nshortcuts_on_start = false\n' > "$HOME/.config/saga/config.toml"
 : > /tmp/saga-calls
 for name in one two; do
   mkdir -p "$HOME/my work/$name/sagas"
