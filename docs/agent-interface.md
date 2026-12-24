@@ -520,7 +520,6 @@ Review step 6 of the saga Search in /home/dustin/work/demo: Review the tests
 Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.
 Each finding holds five parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; and level.
 The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.
-<the step's brief template, if any>
 Decisions the working agent copied from PLAN.md, which you check against PLAN.md before relying on them:
 <each line of .saga/decisions.md>
 End your reply with one JSON line and nothing after it: {"verdict": "approve", "id": "<id>"} when nothing is wrong, {"verdict": "reject", "id": "<id>", "findings": [{"rule": "...", "at": "path:line", "lines": "...", "problem": "...", "level": "certain, likely or doubtful"}]} with one object for each finding, or {"verdict": "escalate", "id": "<id>", "reason": "..."} with the reason only the user can decide.

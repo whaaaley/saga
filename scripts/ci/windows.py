@@ -44,11 +44,11 @@ version = 1
 name = "Saga $name"
 
 [[step]]
-goal = "Write the first file"
+prompt = "Write the first file"
 check = { gate = "command_succeed", run = "test -e first" }
 
 [[step]]
-goal = "Write the second file"
+prompt = "Write the second file"
 check = { gate = "command_succeed", run = "test -e second" }
 END
   /opt/saga/saga start "sagas/$name.toml"

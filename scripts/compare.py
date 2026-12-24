@@ -109,7 +109,7 @@ def write_chain(project, name, commands):
     ids = [f"s{number}" for number in range(1, len(commands) + 1)]
     pairs = list(zip(ids, commands))
     path = project.path
-    (path / f"sagas/{name}.toml").write_text(f'version = 1\nname = "{name}"\n' + "".join(f'\n[[step]]\ngoal = "{step}"\ncheck = {{ gate = "command_succeed", run = {json.dumps(run)} }}\n' for step, run in pairs))
+    (path / f"sagas/{name}.toml").write_text(f'version = 1\nname = "{name}"\n' + "".join(f'\n[[step]]\nprompt = "{step}"\ncheck = {{ gate = "command_succeed", run = {json.dumps(run)} }}\n' for step, run in pairs))
     nodes = "".join(f"  - {{id: {step}, depends_on: [{ids[at - 1] if at else ''}], bash: {json.dumps(run)}}}\n" for at, (step, run) in enumerate(pairs))
     (path / f".archon/workflows/{name}.yaml").write_text(f"name: {name}\ndescription: d\nmutates_checkout: false\nnodes:\n{nodes}")
     after = [*ids[1:], "$end"]
@@ -293,12 +293,12 @@ def table(folder):
     write_fabro(project, "side", [("a", slow[0]), ("b", slow[1])], "start -> f\nf -> a\nf -> b\na -> m\nb -> m\nm -> exit", "f [shape=component]\nm [shape=tripleoctagon]")
 
     pick = [("s1", "false"), ("yes", say("yes")), ("no", say("no"))]
-    (project.path / "sagas/pick.toml").write_text('version = 1\nname = "pick"\n\n[[step]]\ngoal = "yes"\nwhen = "s1 passed"\ncheck = { gate = "command_succeed", run = "true" }\n')
+    (project.path / "sagas/pick.toml").write_text('version = 1\nname = "pick"\n\n[[step]]\nprompt = "yes"\nwhen = "s1 passed"\ncheck = { gate = "command_succeed", run = "true" }\n')
     (project.path / ".archon/workflows/pick.yaml").write_text(f"name: pick\ndescription: d\nmutates_checkout: false\nnodes:\n  - {{id: s1, bash: 'echo x'}}\n  - {{id: yes_, depends_on: [s1], when: \"$s1.output == 'y'\", bash: {json.dumps(pick[1][1])}}}\n  - {{id: no_, depends_on: [s1], when: \"$s1.output == 'x'\", bash: {json.dumps(pick[2][1])}}}\n")
     (project.path / "pick.conductor.yaml").write_text("workflow: {name: pick, description: d, version: '1.0.0', entry_point: s1}\nagents:\n  - {name: s1, type: script, command: 'false', routes: [{to: yes_, when: '{{ s1.output.exit_code == 0 }}'}, {to: no_}]}\n" + "".join(f"  - {{name: {word}_, type: script, command: sh, args: ['-c', {json.dumps(run)}], routes: [{{to: $end}}]}}\n" for word, run in pick[1:]))
     write_fabro(project, "pick", pick, 'start -> s1\ns1 -> yes [condition="outcome=succeeded"]\ns1 -> no\nyes -> exit\nno -> exit')
 
-    (project.path / "sagas/ask.toml").write_text('version = 1\nname = "ask"\n\n[[step]]\ngoal = "ok?"\ncheck = { gate = "user_review" }\n')
+    (project.path / "sagas/ask.toml").write_text('version = 1\nname = "ask"\n\n[[step]]\nprompt = "ok?"\ncheck = { gate = "user_review" }\n')
     (project.path / ".archon/workflows/ask.yaml").write_text("name: ask\ndescription: d\nmutates_checkout: false\nnodes:\n  - {id: q, wait: {attention: 'ok?', form: approval}}\n")
     (project.path / "ask.conductor.yaml").write_text("workflow: {name: ask, description: d, version: '1.0.0', entry_point: q}\nagents:\n  - {name: q, type: human_gate, prompt: 'ok?', options: [{label: Yes, value: 'yes', route: $end}]}\n")
     write_fabro(project, "ask", [], 'start -> q\nq -> exit [label="[A] Approve"]', 'q [shape=hexagon, label="ok?"]')

@@ -204,16 +204,14 @@ The next command that takes saga's lock after that run has gone takes the review
 - While a reviewer still runs it leaves the review in flight, so a run meeting it waits on it as on any running gate.
 - Once the reviewer has exited it reads the verdict line from the output file and applies it as if the reviewer had answered the run that started it.
 - A rejection applied this way has been shown to nobody, so the next `saga go` shows its findings and stops, whichever command applied it. The `saga go` after that answers it. A round rejected with `review interrupted` has no findings to show, so it is reviewed again at once.
-- A reviewer still running stays running. One gone with a verdict line has that answer recorded. One gone without one records `escalate` with `the reviewer gave no answer`, sending no follow-up.
-- The round applies one combined outcome, by the same rules as a live list, only once every reviewer is accounted for.
-- `review interrupted` is kept for a round whose reviewer is gone with no answer recorded: that command rejects the round with it, counting one failure.
+- A reviewer gone with no verdict line, and no answer recorded before, has the round rejected with `review interrupted`, counting one failure.
 - It never stops a process group it found in saga's state. It reads only leases and files.
 
 Timeouts hold without the run too:
 
-- Each reviewer runs under a wrapper of saga's own that stops its process group at `REVIEW_TIMEOUT`. The wrapper first writes its own record, `<attempt>.<k>.timeout`, beside the reviewer's output file, which the reviewer never writes.
+- The reviewer runs under a wrapper of saga's own that stops its process group at `REVIEW_TIMEOUT`. The wrapper first writes its own record, `review.timeout`, beside the reviewer's output file, which the reviewer never writes.
 - Takeover reads that record before the output. It counts as a `reject` with the finding `review timed out`.
-- A reviewer's lease still held past `REVIEW_TIMEOUT` plus `OUTPUT_GRACE` means its wrapper failed to stop it. Takeover then records that reviewer's `reject` with `review timed out` without signaling it, so a held lease never waits forever.
+- A reviewer's lease still held past `REVIEW_TIMEOUT` plus `OUTPUT_GRACE` means its wrapper failed to stop it. Takeover then records a `reject` with `review timed out` without signaling it, so a held lease never waits forever.
 
 ### When a check's run dies
 

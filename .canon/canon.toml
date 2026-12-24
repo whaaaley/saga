@@ -452,7 +452,7 @@ claims = [
 ]
 why = """
 A state records passed and active work by entry id, never by position, so adding or moving entries never shifts the agent onto other work or counts unworked work as passed. The agent edits the TOML freely and the next command that writes the run keeps the edit, asking no one, since a saga prompts the user only at an explicit user gate; start and the command that keeps an edit stamp an id on each top-level entry lacking one through toml_edit, which keeps the file's comments, spacing and order; included and shared files are never written.
-It rejects ids hashed from goals, which a typo fix would change, ids stamped into shared included files, editing commands, which left saga for the trial/saga-editing branch, and an accept for an edited saga, which left for the trial/saga-edit-accept branch; a file that needs a sign-off is protected with countersign.
+It rejects ids hashed from prompts, which a typo fix would change, ids stamped into shared included files, editing commands, which left saga for the trial/saga-editing branch, and an accept for an edited saga, which left for the trial/saga-edit-accept branch; a file that needs a sign-off is protected with countersign.
 Decided by Dustin on 2026-12-03, and revised on 2026-12-21 and 2026-12-23.
 """
 
@@ -704,7 +704,7 @@ claims = [
 ]
 why = """
 A labeled top-level entry starts a chapter running to the next label, the entries before any label forming none, and an include without a label stays in the chapter around it, so chapters never nest. saga status heads each chapter with an unindented chapter line the window parses, and the window heads the list and splits the progress bar by chapter.
-It rejects labels taken from comments, which never reach the parsed saga, and labels guessed from goals.
+It rejects labels taken from comments, which never reach the parsed saga, and labels guessed from prompts.
 Decided by Dustin on 2026-12-03.
 """
 

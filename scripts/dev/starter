@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the starter set in library/, which is only ever copied, so nothing else would notice a chapter saga cannot read:
-# it copies the set as a user does, has saga lint every chapter, and runs its check script and its agents.
+# it copies the set as a user does, has saga lint every chapter, and runs its check script and its via targets.
 # usage: scripts/dev/starter
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -12,8 +12,6 @@ trap 'rm -rf "$work"' EXIT
 unset SAGA_CHECK
 export XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state
 mkdir -p "$work/config/saga" "$work/project/sagas" "$work/project/scripts"
-# The reader chapter names an agent, which a user adds to the config as docs/sagas.md shows.
-printf '[saga.agents]\nreader = "claude -p"\n' > "$work/config/saga/config.toml"
 cp -r library/. "$work/config/saga/"
 cd "$work/project"
 fail() {
