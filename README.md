@@ -63,13 +63,13 @@ The first step passes when the script really prints `hello`. The second passes w
 
 **2. Start it.** In that folder, run `saga start greeting`, then `saga window`.
 
-**3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
+**3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Repeat until the saga is complete."
 
 **4. Click the amber line** the window shows once a step waits for you, and press Accept. That finishes the saga. It keeps its place and its tab, so your agent adds your next piece of work at its end and carries on.
 
 ### Build from source
 
-To build saga from source, for example because your system's glibc is older than 2.36, you need a Rust toolchain with Cargo:
+To build saga from source, such as when your system's glibc is older than 2.36, you need Rust with Cargo:
 
 1. Run `cargo install --path crates/saga` from a clone's root for the CLI alone.
 2. Run `cargo install --path crates/saga_window` as well to add `saga-window`, which on Linux links the same four libraries.
@@ -87,12 +87,12 @@ The window opens showing every saga you have started in WSL. If WSL or `saga` is
 ## Background
 
 A to-do list trusts whoever works it to decide when an item is done.
-An agent working a list checks off its own items, so a test that never ran, a review that never happened, or a step skipped to finish sooner all look the same as finished work.
+An agent working a list checks off its own items, so a test that never ran, a review that never happened, or a step skipped to finish sooner all look like finished work.
 
 saga changes who decides:
 
 - **A check decides, not the agent.** A step passes only when a command succeeds, a file holds what it must, a reviewer approves, or you press Accept.
-- **The agent sees one step.** It cannot reorder the work, skip ahead to an easier item, or start building before the tests exist.
+- **The agent sees one step.** It cannot reorder the work, skip ahead to an easier item, or build before the tests exist.
 - **Reviews loop until clean.** Every finding quotes the lines it means, and says how much harm the problem would do. It comes back to the agent as its next work, the worst first. saga checks that the lines are in the file, and asks a second reviewer about anything the first one only thought likely.
 - **saga moves itself.** It goes on through every check that passes, and wakes the agent only when there is something to fix.
 - **It waits as long as you need.** A question is kept in a file, so you can close your agent, answer tomorrow, and go on from the same step.
@@ -103,7 +103,7 @@ saga builds itself: its own to-do list is a saga, and its own changes go through
 
 ## Usage
 
-Say your agent makes a typo in the [first run](#first-run)'s script and reports it done. saga runs the script, and sends the agent back:
+Say your agent makes a typo in the [first run](#first-run)'s script and reports it done. saga runs the script, finds the typo, and sends the agent back to fix it:
 
 ```text
 Greeting: stopped at step 1 of 2, for the agent
@@ -129,7 +129,7 @@ saga = "bench"
 when = "find src -newer \"$SAGA_STATE\""
 ```
 
-saga runs it on reaching the chapter. If it prints something, the chapter runs. If it prints nothing, saga says so and goes on:
+saga runs it on reaching the chapter. If it prints something, the chapter runs. If it prints nothing, saga says so, skips the chapter and goes on:
 
 ```text
 skipped steps 12 to 15: nothing from: find src -newer "$SAGA_STATE"
@@ -173,7 +173,7 @@ The starter set, this repository's `library/` folder, holds a config for [via](h
 [docs/setup.md](docs/setup.md#the-starter-sets-agents) says how `--read-only` holds each one.
 saga does nothing to keep a reviewer read-only, so a reviewer command of your own must do it.
 
-Install via and `jq` first. Then, from a clone of this repository, copy the set. This never overwrites a file you already have:
+Install via and `jq` first. Then, from a clone of this repository, copy the set. This overwrites none of your files:
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/saga"
@@ -231,7 +231,7 @@ The agent moves to the next step only once the gate opens.
 
 ### Gates
 
-A gate opens only when its condition holds. A check that fails or cannot run leaves it shut, and the agent cannot open one itself:
+A gate opens only when its condition holds. A check that fails or cannot run leaves it shut, and the agent has no way to open one by itself:
 
 | Gate | Opens when |
 | --- | --- |
@@ -303,7 +303,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 ### The window
 
-`saga window` shows the sagas of the project you are in, and `saga window --all` those of every project on your machine.
+`saga window` shows the sagas of the project you are in, and `saga window --all` those of all your projects.
 
 - It opens on a log of every saga in it: each step and chapter as it passes, what a review found, and what waits for you, newest first. Click a line to go to that step.
 - Each saga has a tab, where every step is listed under its chapter with its gate, and with each round of findings a review gave.
@@ -442,6 +442,7 @@ AGENTS.md, CLAUDE.md          where a coding agent working on saga starts
 .canon/                       saga's rules, checked by canon, a separate tool that tests a repository against written rules
 .hooks/                       the maintainer's Git hooks
 .parity/                      which files match our other projects, checked by parity, a separate tool that compares them
+countersign.toml              the checks, hooks, workflows and rules only the maintainer may approve changes to
 .github/workflows/            check.yaml runs the checks, and release.yaml releases main once they pass
 Cargo.toml, Cargo.lock        the workspace and its dependencies
 rustfmt.toml                  the format settings
