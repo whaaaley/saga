@@ -1,5 +1,5 @@
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(crate) struct Day {
+pub struct Day {
   year: i32,
   month: i32,
   day: i32,
@@ -8,21 +8,21 @@ pub(crate) struct Day {
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 impl Day {
-  pub(crate) fn short(self) -> String {
+  pub fn short(self) -> String {
     format!("{} {}", MONTHS[self.month.rem_euclid(12) as usize], self.day)
   }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
-pub(crate) struct Moment {
-  pub(crate) day: Day,
-  pub(crate) hour: i32,
+pub struct Moment {
+  pub day: Day,
+  pub hour: i32,
   minute: i32,
   second: i32,
 }
 
 impl Moment {
-  pub(crate) fn at(millis: u64) -> Moment {
+  pub fn at(millis: u64) -> Moment {
     let seconds = (millis / 1000) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     #[cfg(unix)]
@@ -46,15 +46,15 @@ impl Moment {
     }
   }
 
-  pub(crate) fn now() -> Moment {
+  pub fn now() -> Moment {
     Moment::at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default())
   }
 
-  pub(crate) fn to_minute(self) -> String {
+  pub fn to_minute(self) -> String {
     format!("{:02}:{:02}", self.hour, self.minute)
   }
 
-  pub(crate) fn to_second(self) -> String {
+  pub fn to_second(self) -> String {
     format!("{}:{:02}", self.to_minute(), self.second)
   }
 }

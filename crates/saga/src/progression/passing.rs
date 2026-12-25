@@ -20,11 +20,7 @@ pub(crate) fn pass_answered(saga: &Saga, state: State) -> Passing {
   let (id, inner) = (state.entry().unwrap_or_default(), state.inner().unwrap_or_default());
   let mut worked = progress::record_rounds(progress::keep_findings(state));
   worked.signed.retain(|signed| signed.id != id || signed.inner != inner);
-  worked.signed.push(Signed {
-    id,
-    inner,
-    at: crate::gates::process::now_millis(),
-  });
+  worked.signed.push(Signed { id, inner, at: lib::process::now_millis() });
   passed(saga, worked, index)
 }
 

@@ -1,7 +1,8 @@
 use crate::format::saga::{Chapter, Entry, Saga, When};
 use crate::progression::editing;
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
+use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
 use crate::requests::pin;
+use lib::process::Identity;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
@@ -200,7 +201,7 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
   let id = &saga.entries[entry].id;
   let mut began = state.began.clone();
   if inner == 0 && !began.iter().any(|found| &found.id == id) {
-    let at = crate::gates::process::now_millis();
+    let at = lib::process::now_millis();
     began.push(Began {
       id: id.clone(),
       at,

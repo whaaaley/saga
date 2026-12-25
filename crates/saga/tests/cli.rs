@@ -11083,8 +11083,8 @@ mod agent_log {
 
   #[test]
   fn a_follow_up_log_takes_no_line_the_first_reviewer_run_left_behind() {
-    // The first run answers nothing and leaves a descendant that prints once the follow-up has begun, which answers only after that.
-    let first = "cat > /dev/null; touch first; setsid sh -c 'for _ in $(seq 200); do [ -f begun ] && break; sleep 0.05; done; echo stale line; touch stale' & :";
+    // The first run answers nothing and leaves a descendant that prints once the follow-up has begun, which answers only after that. It ends once the descendant has left its process group, which saga stops.
+    let first = "cat > /dev/null; touch first; setsid sh -c 'touch away; for _ in $(seq 200); do [ -f begun ] && break; sleep 0.05; done; echo stale line; touch stale' & until [ -f away ]; do sleep 0.01; done";
     let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); touch begun; for _ in $(seq 200); do [ -f stale ] && break; sleep 0.05; done; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
     let project = Project::new();

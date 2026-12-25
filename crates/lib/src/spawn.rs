@@ -6,13 +6,13 @@ const RELEASED_THEN: &str = "IFS= read -r released && [ \"$released\" = go ] || 
 const QUICKEST_LOOK: std::time::Duration = std::time::Duration::from_micros(500);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Start {
+pub enum Start {
   Now,
   Released,
   ReleasedWithNoInput,
 }
 
-pub(crate) fn command(run: &str, start: Start, env: &[(&str, &OsStr)], cwd: Option<&str>) -> Command {
+pub fn command(run: &str, start: Start, env: &[(&str, &OsStr)], cwd: Option<&str>) -> Command {
   use std::os::unix::process::CommandExt;
   let mut command = Command::new("sh");
   match start {
@@ -29,38 +29,38 @@ pub(crate) fn command(run: &str, start: Start, env: &[(&str, &OsStr)], cwd: Opti
 }
 
 #[derive(Debug)]
-pub(crate) struct Waited {
-  pub(crate) exit: Option<std::process::ExitStatus>,
-  pub(crate) used: crate::gates::process::Used,
+pub struct Waited {
+  pub exit: Option<std::process::ExitStatus>,
+  pub used: crate::process::Used,
 }
 
-pub(crate) fn past_deadline(started: u64, now: u64, limit: std::time::Duration) -> bool {
+pub fn past_deadline(started: u64, now: u64, limit: std::time::Duration) -> bool {
   now.saturating_sub(started) >= limit.as_millis() as u64
 }
 
-pub(crate) struct Watch {
+pub struct Watch {
   started: u64,
   limit: std::time::Duration,
   grace: std::time::Duration,
 }
 
 impl Watch {
-  pub(crate) fn new(started: u64, limit: std::time::Duration, grace: std::time::Duration) -> Watch {
+  pub fn new(started: u64, limit: std::time::Duration, grace: std::time::Duration) -> Watch {
     Watch { started, limit, grace }
   }
 
-  pub(crate) fn newly_exited(&self, exited_at: Option<u64>, child: &std::process::Child) -> bool {
-    exited_at.is_none() && crate::gates::process::exited_unreaped(child.id())
+  pub fn newly_exited(&self, exited_at: Option<u64>, child: &std::process::Child) -> bool {
+    exited_at.is_none() && crate::process::exited_unreaped(child.id())
   }
 
-  pub(crate) fn drained(&self, exited_at: Option<u64>, output_ended: bool) -> bool {
-    output_ended || exited_at.is_some_and(|at| past_deadline(at, crate::gates::process::now_millis(), self.grace))
+  pub fn drained(&self, exited_at: Option<u64>, output_ended: bool) -> bool {
+    output_ended || exited_at.is_some_and(|at| past_deadline(at, crate::process::now_millis(), self.grace))
   }
 
-  pub(crate) fn stop_if_timed_out(&self, child: &std::process::Child) -> bool {
-    let timed_out = past_deadline(self.started, crate::gates::process::now_millis(), self.limit);
+  pub fn stop_if_timed_out(&self, child: &std::process::Child) -> bool {
+    let timed_out = past_deadline(self.started, crate::process::now_millis(), self.limit);
     if timed_out {
-      crate::gates::process::stop_group(child.id());
+      crate::process::stop_group(child.id());
     }
     timed_out
   }
@@ -70,12 +70,12 @@ fn next_look(waited: std::time::Duration, slowest: std::time::Duration) -> std::
   (waited / 10).clamp(QUICKEST_LOOK.min(slowest), slowest)
 }
 
-pub(crate) fn wait(child: &mut std::process::Child, limit: std::time::Duration, poll: std::time::Duration) -> std::io::Result<Waited> {
+pub fn wait(child: &mut std::process::Child, limit: std::time::Duration, poll: std::time::Duration) -> std::io::Result<Waited> {
   wait_for(child, &[], limit, poll)
 }
 
-pub(crate) fn wait_for(child: &mut std::process::Child, readers: &[std::thread::JoinHandle<()>], limit: std::time::Duration, poll: std::time::Duration) -> std::io::Result<Waited> {
-  use crate::gates::process;
+pub fn wait_for(child: &mut std::process::Child, readers: &[std::thread::JoinHandle<()>], limit: std::time::Duration, poll: std::time::Duration) -> std::io::Result<Waited> {
+  use crate::process;
   let started = process::now_millis();
   let since = std::time::Instant::now();
   loop {
@@ -93,7 +93,7 @@ pub(crate) fn wait_for(child: &mut std::process::Child, readers: &[std::thread::
   }
 }
 
-pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: std::time::Duration) -> bool {
+pub fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: std::time::Duration) -> bool {
   let since = std::time::Instant::now();
   let deadline = since + grace;
   let mut whole = true;
@@ -113,7 +113,7 @@ pub(crate) fn drain(readers: Vec<std::thread::JoinHandle<()>>, grace: std::time:
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::io::Write;
+  use std::io::{Read, Write};
   use std::sync::{Arc, Mutex};
 
   #[test]
@@ -170,7 +170,7 @@ mod tests {
 
   const BUSY: &str = "perl -e '$held = q(x) x 80_000_000; 1 while times < 0.3'";
 
-  fn assert_worked(used: crate::gates::process::Used) {
+  fn assert_worked(used: crate::process::Used) {
     assert!((300..5_000).contains(&used.cpu), "{:?}", used);
     assert!((78_000..400_000).contains(&used.memory), "{:?}", used);
   }
@@ -186,7 +186,7 @@ mod tests {
 
   #[test]
   fn a_process_that_is_not_a_child_cannot_be_reaped() {
-    assert!(crate::gates::process::reap(std::process::id()).is_err());
+    assert!(crate::process::reap(std::process::id()).is_err());
   }
 
   #[test]
@@ -219,60 +219,6 @@ mod tests {
     assert!(!marker.exists());
   }
 
-  type Streamed = (std::process::Child, Arc<Mutex<Vec<u8>>>, Vec<std::thread::JoinHandle<()>>);
-
-  fn streamed(run: &str) -> Streamed {
-    streamed_into(run, &crate::state::agents::Log::none())
-  }
-
-  fn streamed_into(run: &str, log: &crate::state::agents::Log) -> Streamed {
-    let mut child = command(run, Start::Now, &[], None).stdout(Stdio::piped()).spawn().unwrap();
-    let gathered = Arc::new(Mutex::new(Vec::new()));
-    let reader = log.follow(child.stdout.take().unwrap(), Some(Arc::clone(&gathered)));
-    (child, gathered, vec![reader])
-  }
-
-  #[test]
-  fn each_line_reaches_the_log_as_the_command_prints_it() {
-    let path = std::env::temp_dir().join(format!("spawn-log-{}", std::process::id()));
-    let log = crate::state::agents::Log::into_file(path.clone());
-    let (mut child, _, readers) = streamed_into("echo one; sleep 1; echo two", &log);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let early = std::fs::read_to_string(&path).unwrap();
-
-    wait(&mut child, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
-    assert!(drain(readers, std::time::Duration::from_secs(1)));
-    let whole = std::fs::read_to_string(&path).unwrap();
-    let _ = std::fs::remove_file(&path);
-
-    assert!(early.contains("one") && !early.contains("two"), "{}", early);
-    assert!(whole.contains("one") && whole.contains("two"), "{}", whole);
-  }
-
-  #[test]
-  fn a_child_left_holding_the_output_never_holds_the_drain_past_its_grace() {
-    let (mut child, gathered, readers) = streamed("perl -e '$|=1; setpgrp; print \"$$\\n\"; close STDIN; sleep 3; print \"late\\n\"' & writer=$!; until [ \"$(ps -o pgid= -p $writer | tr -d ' ')\" = $writer ]; do sleep 0.01; done; exit 0");
-
-    wait(&mut child, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
-    let began = std::time::Instant::now();
-    let reader_ended = readers.iter().all(std::thread::JoinHandle::is_finished);
-    let whole = drain(readers, std::time::Duration::from_millis(200));
-    let took = began.elapsed();
-    let printed = String::from_utf8(gathered.lock().unwrap().clone()).unwrap();
-    let writer: i32 = printed.trim().parse().unwrap();
-    let still_held = unsafe { libc::kill(writer, 0) } == 0;
-    let own_group = unsafe { libc::getpgid(writer) } == writer;
-    unsafe {
-      libc::kill(-writer, libc::SIGKILL);
-    }
-
-    assert!(own_group, "the writer shares the launcher's group");
-    assert!(!reader_ended && still_held, "the writer let go of the output before the drain");
-    assert!(!whole);
-    assert!(took < std::time::Duration::from_secs(1), "{:?}", took);
-    assert!(!printed.contains("late"), "{}", printed);
-  }
-
   #[test]
   fn a_deadline_is_past_once_the_limit_has_elapsed() {
     assert!(past_deadline(1_000, 2_000, std::time::Duration::from_millis(1_000)));
@@ -289,32 +235,12 @@ mod tests {
   }
 
   #[test]
-  fn a_wait_for_output_lets_a_helper_finish_printing_after_the_command_exits() {
-    let (mut child, gathered, readers) = streamed("(sleep 0.3; echo late) & exit 0");
-
-    let waited = wait_for(&mut child, &readers, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
-    drain(readers, std::time::Duration::from_secs(1));
-
-    assert!(waited.exit.is_some_and(|status| status.success()));
-    assert_eq!(*gathered.lock().unwrap(), b"late\n");
-  }
-
-  #[test]
-  fn a_wait_for_output_still_stops_at_its_limit() {
-    let (mut child, _, readers) = streamed("(sleep 5; echo late) & exit 0");
-
-    let waited = wait_for(&mut child, &readers, std::time::Duration::from_millis(200), std::time::Duration::from_millis(10)).unwrap();
-
-    assert!(waited.exit.is_none());
-  }
-
-  #[test]
   fn a_watch_reads_exit_grace_and_deadline_without_blocking() {
     let mut child = command("exit 0", Start::Now, &[], None).spawn().unwrap();
-    let watch = Watch::new(crate::gates::process::now_millis(), std::time::Duration::from_secs(60), std::time::Duration::from_millis(100));
+    let watch = Watch::new(crate::process::now_millis(), std::time::Duration::from_secs(60), std::time::Duration::from_millis(100));
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(watch.newly_exited(None, &child));
-    let exited_at = Some(crate::gates::process::now_millis());
+    let exited_at = Some(crate::process::now_millis());
     let _ = child.wait();
 
     assert!(!watch.newly_exited(exited_at, &child));
@@ -377,5 +303,65 @@ mod tests {
     assert_eq!(code, Some(0));
     assert_eq!(ids.len(), 2, "{}", printed);
     assert!(ids[0] > 0 && ids[0] == ids[1], "{}", printed);
+  }
+
+  type Streamed = (std::process::Child, Arc<Mutex<Vec<u8>>>, Vec<std::thread::JoinHandle<()>>);
+
+  fn streamed(run: &str) -> Streamed {
+    let mut child = command(run, Start::Now, &[], None).stdout(Stdio::piped()).spawn().unwrap();
+    let mut output = child.stdout.take().unwrap();
+    let gathered = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&gathered);
+    let reader = std::thread::spawn(move || {
+      let mut read = [0; 1024];
+      while let Ok(length @ 1..) = output.read(&mut read) {
+        into.lock().unwrap().extend_from_slice(&read[..length]);
+      }
+    });
+    (child, gathered, vec![reader])
+  }
+
+  #[test]
+  fn a_child_left_holding_the_output_never_holds_the_drain_past_its_grace() {
+    let (mut child, gathered, readers) = streamed("perl -e '$|=1; setpgrp; print \"$$\\n\"; close STDIN; sleep 3; print \"late\\n\"' & writer=$!; until [ \"$(ps -o pgid= -p $writer | tr -d ' ')\" = $writer ]; do sleep 0.01; done; exit 0");
+
+    wait(&mut child, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
+    let began = std::time::Instant::now();
+    let reader_ended = readers.iter().all(std::thread::JoinHandle::is_finished);
+    let whole = drain(readers, std::time::Duration::from_millis(200));
+    let took = began.elapsed();
+    let printed = String::from_utf8(gathered.lock().unwrap().clone()).unwrap();
+    let writer: i32 = printed.trim().parse().unwrap();
+    let still_held = unsafe { libc::kill(writer, 0) } == 0;
+    let own_group = unsafe { libc::getpgid(writer) } == writer;
+    unsafe {
+      libc::kill(-writer, libc::SIGKILL);
+    }
+
+    assert!(own_group, "the writer shares the launcher's group");
+    assert!(!reader_ended && still_held, "the writer let go of the output before the drain");
+    assert!(!whole);
+    assert!(took < std::time::Duration::from_secs(1), "{:?}", took);
+    assert!(!printed.contains("late"), "{}", printed);
+  }
+
+  #[test]
+  fn a_wait_for_output_lets_a_helper_finish_printing_after_the_command_exits() {
+    let (mut child, gathered, readers) = streamed("(sleep 0.3; echo late) & exit 0");
+
+    let waited = wait_for(&mut child, &readers, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
+    drain(readers, std::time::Duration::from_secs(1));
+
+    assert!(waited.exit.is_some_and(|status| status.success()));
+    assert_eq!(*gathered.lock().unwrap(), b"late\n");
+  }
+
+  #[test]
+  fn a_wait_for_output_still_stops_at_its_limit() {
+    let (mut child, _, readers) = streamed("(sleep 5; echo late) & exit 0");
+
+    let waited = wait_for(&mut child, &readers, std::time::Duration::from_millis(200), std::time::Duration::from_millis(10)).unwrap();
+
+    assert!(waited.exit.is_none());
   }
 }

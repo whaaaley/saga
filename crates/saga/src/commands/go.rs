@@ -3,7 +3,7 @@ use crate::commands::edit;
 use crate::format::saga::{Check, Saga};
 use crate::gates::drive::{Gates, Live, Manner};
 use crate::gates::outcome::Answer;
-use crate::gates::{attempt, build, check, outcome, process, review};
+use crate::gates::{attempt, build, check, outcome, review};
 use crate::output::message::{self, Block, Message};
 use crate::output::print::{self, Shown};
 use crate::output::{texts, warn};
@@ -16,6 +16,7 @@ use crate::requests::{question, request};
 use crate::state::agents::Log;
 use crate::state::{history, owners, runners, store};
 use anyhow::Context;
+use lib::process;
 use saga_format::stream::{EventLog, Press};
 use std::collections::HashMap;
 use std::fs;
@@ -484,7 +485,7 @@ impl Owned {
 fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
   let folder = state.join("waits");
   fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let own = process::own_identity()?;
+  let own = process::identity(std::process::id()).context("cannot read this process's start time from /proc")?;
   let mine = format!("{} {} {}", own.pid, own.start, own.boot);
   let owner = folder.join(format!("{}.owner", session));
   let partial = folder.join(format!("{}.owner.{}.partial", session, own.pid));

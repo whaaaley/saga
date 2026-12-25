@@ -1,3 +1,4 @@
+use lib::process::Identity;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const STATE_FOLDER: &str = ".saga";
@@ -169,13 +170,6 @@ pub(crate) struct Refused {
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) about: String,
   pub(crate) reason: String,
-}
-
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
-pub(crate) struct Identity {
-  pub(crate) pid: u32,
-  pub(crate) start: u64,
-  pub(crate) boot: String,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

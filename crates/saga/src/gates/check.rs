@@ -1,6 +1,5 @@
 use crate::format::include::folder_of;
 use crate::format::saga::Check;
-use crate::gates;
 use crate::gates::outcome::Answer;
 use crate::state::agents::Log;
 use crate::state::store;
@@ -40,7 +39,7 @@ pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Re
     return Ok(Launched::Path { checkpoint: checkpoint.to_string() });
   }
   let checkpoint = std::path::absolute(checkpoint).unwrap_or_else(|_| Path::new(checkpoint).to_path_buf());
-  let mut command = gates::spawn::command(run, gates::spawn::Start::ReleasedWithNoInput, &[("SAGA_CHECK", OsStr::new("1")), ("SAGA_STATE", checkpoint.as_os_str())], cwd.as_deref());
+  let mut command = lib::spawn::command(run, lib::spawn::Start::ReleasedWithNoInput, &[("SAGA_CHECK", OsStr::new("1")), ("SAGA_STATE", checkpoint.as_os_str())], cwd.as_deref());
   if quiet {
     command.stdout(if output.is_some() { Stdio::piped() } else { Stdio::null() }).stderr(Stdio::null());
   } else {
@@ -52,7 +51,7 @@ pub(crate) fn launch(check: &Check, checkpoint: &str, quiet: bool) -> anyhow::Re
 
 pub(crate) fn discard(launched: Launched) {
   if let Launched::Command { mut child } = launched {
-    gates::process::stop_group(child.id());
+    lib::process::stop_group(child.id());
     let _ = child.wait();
   }
 }
@@ -142,9 +141,9 @@ fn ran(child: &mut std::process::Child, log: &Log, (out, err): (&Printed, &Print
   let output = child.stdout.take().map(|stream| log.follow_tool(stream, Some(Arc::clone(out))));
   let error_output = child.stderr.take().map(|stream| log.follow_tool(stream, Some(Arc::clone(err))));
   let _ = child.stdin.take().map(|mut released| released.write_all(RELEASE));
-  let waited = gates::spawn::wait(child, CHECK_TIMEOUT, std::time::Duration::from_millis(20))?;
+  let waited = lib::spawn::wait(child, CHECK_TIMEOUT, std::time::Duration::from_millis(20))?;
   log.used(waited.used);
-  gates::spawn::drain(output.into_iter().chain(error_output).collect(), OUTPUT_GRACE);
+  lib::spawn::drain(output.into_iter().chain(error_output).collect(), OUTPUT_GRACE);
   Ok(waited.exit)
 }
 
@@ -212,6 +211,23 @@ pub(crate) fn check_run(name: &str, run: Option<&str>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_discarded_check_is_stopped_before_its_command_runs() {
+    let marker = std::env::temp_dir().join(format!("check-discarded-{}", std::process::id()));
+    let check = Check::Command {
+      run: format!("touch '{}'", marker.display()),
+      output: None,
+      cwd: None,
+    };
+    let launched = launch(&check, "checkpoint", false).unwrap();
+    let started = lib::process::identity(launched.pid().unwrap()).unwrap();
+
+    discard(launched);
+
+    assert!(!lib::process::alive(&started));
+    assert!(!marker.exists());
+  }
 
   #[test]
   fn a_failure_keeps_its_reason_first_and_the_last_lines_printed() {

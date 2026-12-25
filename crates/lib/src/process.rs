@@ -1,22 +1,29 @@
-use crate::progression::types::Identity;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) fn now_millis() -> u64 {
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub struct Identity {
+  pub pid: u32,
+  pub start: u64,
+  pub boot: String,
+}
+
+pub fn now_millis() -> u64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
 
-pub(crate) fn boot_id() -> String {
+pub fn boot_id() -> String {
   fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default()
 }
 
-pub(crate) fn start_time(pid: u32) -> Option<u64> {
+pub fn start_time(pid: u32) -> Option<u64> {
   let stat = fs::read_to_string(format!("/proc/{}/stat", pid)).ok()?;
   let (_, after) = stat.rsplit_once(')')?;
   after.split_whitespace().nth(19)?.parse().ok()
 }
 
-pub(crate) fn identity(pid: u32) -> Option<Identity> {
+pub fn identity(pid: u32) -> Option<Identity> {
   Some(Identity {
     pid,
     start: start_time(pid)?,
@@ -24,15 +31,11 @@ pub(crate) fn identity(pid: u32) -> Option<Identity> {
   })
 }
 
-pub(crate) fn own_identity() -> anyhow::Result<Identity> {
-  identity(std::process::id()).ok_or_else(|| String::from("cannot read this process's start time from /proc")).map_err(anyhow::Error::msg)
-}
-
-pub(crate) fn alive(identity: &Identity) -> bool {
+pub fn alive(identity: &Identity) -> bool {
   identity.boot == boot_id() && start_time(identity.pid) == Some(identity.start)
 }
 
-pub(crate) fn exited_unreaped(pid: u32) -> bool {
+pub fn exited_unreaped(pid: u32) -> bool {
   let id: libc::id_t = pid;
   unsafe {
     let mut info: libc::siginfo_t = std::mem::zeroed();
@@ -41,12 +44,12 @@ pub(crate) fn exited_unreaped(pid: u32) -> bool {
 }
 
 #[derive(Clone, Copy, Default, Debug)]
-pub(crate) struct Used {
-  pub(crate) cpu: u64,
-  pub(crate) memory: u64,
+pub struct Used {
+  pub cpu: u64,
+  pub memory: u64,
 }
 
-pub(crate) fn reap(pid: u32) -> std::io::Result<(std::process::ExitStatus, Used)> {
+pub fn reap(pid: u32) -> std::io::Result<(std::process::ExitStatus, Used)> {
   use std::os::unix::process::ExitStatusExt;
   let id = i32::try_from(pid).map_err(std::io::Error::other)?;
   let mut status = 0;
@@ -62,7 +65,7 @@ pub(crate) fn reap(pid: u32) -> std::io::Result<(std::process::ExitStatus, Used)
   Ok((std::process::ExitStatus::from_raw(status), used))
 }
 
-pub(crate) fn stop_group(pid: u32) {
+pub fn stop_group(pid: u32) {
   let Ok(group) = i32::try_from(pid) else { return };
   unsafe {
     libc::kill(-group, libc::SIGKILL);

@@ -20,7 +20,6 @@ mod keybindings;
 mod keymap;
 mod layout;
 mod list_rows;
-mod local_time;
 mod log;
 mod notices;
 mod parse;

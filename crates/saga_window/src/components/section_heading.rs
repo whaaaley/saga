@@ -36,7 +36,7 @@ pub fn section_heading(title: &str, aside: Option<Aside>, after_rule: Option<Any
       .flex_none()
       .pl_3()
       .text_color(time_color)
-      .child(crate::local_time::Moment::at(began).to_minute())
+      .child(lib::local_time::Moment::at(began).to_minute())
   });
   let named = div().flex().pr_3().child(label).children(kind);
   div().flex().items_center().font_family(SANS_FAMILY).text_size(px(HEADING_SIZE)).child(named).child(rule).children(after_rule).children(time)

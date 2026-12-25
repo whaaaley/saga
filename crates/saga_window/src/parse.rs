@@ -1,6 +1,6 @@
 use crate::system;
 use crate::tabs::Lifecycle;
-pub(crate) use saga_format::counts::compact;
+pub(crate) use lib::counts::compact;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

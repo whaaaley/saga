@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-code='saga|crates/saga/*.rs,crates/saga_format/*.rs saga-window|crates/saga_window/*.rs'; others='conductor|*.py,*.ts,*.tsx|https://github.com/microsoft/conductor|v0.1.57 archon|*.ts,*.tsx|https://github.com/coleam00/Archon|v0.20.2 fabro|*.rs,*.ts,*.tsx|https://github.com/fabro-sh/fabro|v0.254.0' # this project's programs as name|files, the files split by commas, then any projects to compare as name|files|repository|tag, split by spaces
+code='saga|crates/saga/*.rs,crates/saga_format/*.rs,crates/lib/*.rs saga-window|crates/saga_window/*.rs'; others='conductor|*.py,*.ts,*.tsx|https://github.com/microsoft/conductor|v0.1.57 archon|*.ts,*.tsx|https://github.com/coleam00/Archon|v0.20.2 fabro|*.rs,*.ts,*.tsx|https://github.com/fabro-sh/fabro|v0.254.0' # this project's programs as name|files, the files split by commas, then any projects to compare as name|files|repository|tag, split by spaces
 check=; [ "${1:-}" != --check ] || { check=1; shift; }
 out=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 cd "$(dirname "$0")/.."

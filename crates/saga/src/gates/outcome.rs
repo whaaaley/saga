@@ -1,12 +1,13 @@
 use crate::format::include;
 use crate::format::saga::{Check, Saga};
 use crate::gates::check::Launched;
-use crate::gates::{check, end, keys, process, review};
+use crate::gates::{check, end, keys, review};
 use crate::output::warn;
 use crate::progression::machine::{self, Event, Progression};
 use crate::progression::types::{Attempt, Gate, Judged, Receipt, State};
 use crate::requests::pin;
 use crate::state::{history, runners, store};
+use lib::process;
 
 pub(crate) enum Answer {
   Approve,

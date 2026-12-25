@@ -6,13 +6,15 @@ How saga's code is divided, and where a new piece goes.
 crates/saga         the saga command
 crates/saga_window  the window
 crates/saga_format  what the two must agree on
+crates/lib          what knows nothing of saga
 ```
 
-saga is one Cargo workspace of these three crates, laid out as Zed lays out its own.
+saga is one Cargo workspace of these four crates, laid out as Zed lays out its own.
 
 - `crates/saga` builds the `saga` CLI: every command, the saga file format, the state, the gates and the requests the user answers.
 - `crates/saga_window` builds `saga-window`, the window, and `saga-window-preview`, which draws each of its components in every state from the same modules. Both draw with gpui, with fonts and icons from `assets/` and sounds from the crate's own `assets/sounds/`.
 - `crates/saga_format` holds what both programs must agree on: where the project registry lives, which saga format version a saga file must declare, how a file change is heard, how a start reaches the window already open, and the lines of `saga watch`.
+- `crates/lib` holds code that would serve another program as it stands, as [Code that knows nothing of saga](#code-that-knows-nothing-of-saga) lists.
 
 ## The window and the CLI
 
@@ -21,6 +23,21 @@ The window never links the CLI's code. It runs the `saga` executable beside its 
 A change to what those commands print is a change to the window's contract, so both sides change in the same commit.
 
 The window's crate alone depends on gpui, so `cargo install --path crates/saga` builds the CLI without compiling a UI framework.
+
+## Code that knows nothing of saga
+
+Each module of `crates/lib` has one subject. None names a saga, a step or a file of saga's, and none depends on another crate of this workspace or on gpui, so the CLI still builds without a UI framework.
+
+| Module | What it is for | What it leaves out |
+| --- | --- | --- |
+| `process` | telling one process from a later one with the same id, seeing that a child has exited, reaping it with the CPU time and memory it used, and stopping its group | which processes to keep track of, and where that is written down |
+| `spawn` | running a shell command in a process group of its own, at once or only when released, and waiting for it within a time limit | what the command prints, and what its exit means |
+| `local_time` | a moment as a local time and day, on Linux and Windows | other time zones, and reading a time from text |
+| `counts` | a large number in short, such as `48k` or `1.8M` | units, and numbers below zero |
+
+`process` and `spawn` are for Unix alone, and `process` reads `/proc`, so it answers only on Linux.
+
+Code moves here once it has a subject of its own and nothing of saga in it. `watcher.rs` stays in `crates/saga_format`, since it knows where saga keeps its agent logs.
 
 ## Linux and Windows
 

@@ -46,7 +46,6 @@ mod keybindings;
 mod keymap;
 mod layout;
 mod list_rows;
-mod local_time;
 mod log;
 #[cfg(test)]
 mod log_window;
@@ -1621,7 +1620,7 @@ impl SagaWindow {
     if self.log.is_empty() || self.trouble.is_some() {
       return self.nothing_drawn();
     }
-    self.log_list.borrow_mut().sync(&mut self.log, local_time::Moment::now().day);
+    self.log_list.borrow_mut().sync(&mut self.log, lib::local_time::Moment::now().day);
     let started: HashSet<notices::RunKey> = self.listing.iter().filter_map(|(tab, _)| Some(notices::RunKey { tab: tab.clone(), run: *self.runs.get(tab)? })).collect();
     let window = cx.entity();
     let input = log_view::LogInput {

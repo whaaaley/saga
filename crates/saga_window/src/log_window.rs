@@ -525,7 +525,7 @@ fn a_line_in_a_small_window_puts_its_text_at_full_width_under_its_name(cx: &mut 
 
 #[gpui::test]
 fn a_line_lights_and_takes_clicks_from_edge_to_edge_with_its_text_inside_the_margins(cx: &mut TestAppContext) {
-  let time = format!("log-time-1 {}", crate::local_time::Moment::at(MORNING).to_second());
+  let time = format!("log-time-1 {}", lib::local_time::Moment::at(MORNING).to_second());
   for (width, margin) in [(420., 12.), (719., 12.), (720., 48.), (1600., 48.)] {
     let (window, cx) = opened(width, SETTLED, cx);
     for edge in [1., width - 1.] {

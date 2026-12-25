@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 138" role="img" aria-label="Lines of code: saga 25979, saga-window 25434, conductor v0.1.57 415142, archon v0.20.2 760160, fabro v0.254.0 405235">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 138" role="img" aria-label="Lines of code: saga 26074, saga-window 25359, conductor v0.1.57 415142, archon v0.20.2 760160, fabro v0.254.0 405235">
 <style>.label, .value, .title { font: 13px ui-sans-serif, system-ui, sans-serif; fill: #6e7781 } .title { font-size: 14px; font-weight: 600 } .value { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px } .theirs { fill: #8c959f; fill-opacity: 0.6 } .ours { fill: #2f81f7 }</style>
 <text x="0" y="16" class="title">Lines of code, tests included, without blanks, comments or generated code</text>
 <text x="0" y="44" class="label">saga</text>
-<rect x="130" y="33" width="16.4" height="14" rx="3" class="ours"/>
-<text x="720" y="44" text-anchor="end" class="value">25979 lines</text>
+<rect x="130" y="33" width="16.5" height="14" rx="3" class="ours"/>
+<text x="720" y="44" text-anchor="end" class="value">26074 lines</text>
 <text x="0" y="66" class="label">saga-window</text>
-<rect x="130" y="55" width="16.1" height="14" rx="3" class="ours"/>
-<text x="720" y="66" text-anchor="end" class="value">25434 lines</text>
+<rect x="130" y="55" width="16.0" height="14" rx="3" class="ours"/>
+<text x="720" y="66" text-anchor="end" class="value">25359 lines</text>
 <text x="0" y="88" class="label">conductor v0.1.57</text>
 <rect x="130" y="77" width="262.1" height="14" rx="3" class="theirs"/>
 <text x="720" y="88" text-anchor="end" class="value">415142 lines</text>

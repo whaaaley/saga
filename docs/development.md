@@ -28,7 +28,7 @@ It holds no code for any one agent harness. It keeps its own state, runs each ch
 
 `scripts/loc.sh` counts the lines of code in each program and writes the chart. It counts tests, but not blanks, comments or generated code.
 
-- `saga` is `crates/saga` with `crates/saga_format`, which both programs use.
+- `saga` is `crates/saga` with `crates/saga_format` and `crates/lib`, which both programs use.
 - `saga-window` is `crates/saga_window`.
 - The other bars are the tools [the comparison](#the-comparison) names, each at its release's tag.
 
@@ -55,7 +55,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 
 | Path | Holds |
 | --- | --- |
-| `Cargo.toml` | the workspace: its three crates and the dependencies, edition and version they share |
+| `Cargo.toml` | the workspace: its four crates and the dependencies, edition and version they share |
 | `crates/saga/src/main.rs` | the CLI's entry, routing each command to its module |
 | `crates/saga/src/commands/` | one module per command, such as `start`, `go`, `stop`, `accept` and `init` |
 | `crates/saga/src/format/` | the saga file: reading it, splicing its includes and linting it |
@@ -66,6 +66,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 | `crates/saga_window/src/` | the window, built as `saga-window`, with its reusable pieces in `crates/saga_window/src/components/` |
 | `crates/saga_window/src/preview/` | the window preview, built as `saga-window-preview` from `window_preview.rs`: its component list, each component's states, and the made-up sagas they draw |
 | `crates/saga_format/src/` | the facts both binaries read about files on disk: the project registry's path and the saga format version |
+| `crates/lib/src/` | the parts that know nothing of saga, as [the architecture](architecture.md#code-that-knows-nothing-of-saga) lists |
 | `assets/` | the window's bundled files: the Inter and JetBrains Mono fonts in `fonts/`, and Phosphor's icons in `icons/`, some moved by a fraction of a pixel to draw sharp, beside the spinner |
 | `crates/saga_window/assets/sounds/` | the window's sounds |
 | `library/` | the starter set of chapters and scripts a user copies, as [The starter set](sagas.md#the-starter-set) states, which saga itself never reads |

@@ -1,6 +1,6 @@
-use crate::gates::process::Used;
 use crate::output::warn;
 use crate::state::history;
+use lib::process::Used;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -420,6 +420,8 @@ fn printed(log: &Path, record_path: &Path) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use lib::spawn::{Start, command, drain, wait};
+  use std::process::Stdio;
 
   fn full() -> Log {
     let file = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
@@ -449,5 +451,23 @@ mod tests {
     log.end("approved");
 
     assert_eq!(log.append(b"a late line"), None);
+  }
+
+  #[test]
+  fn each_line_reaches_the_log_as_the_command_prints_it() {
+    let path = std::env::temp_dir().join(format!("spawn-log-{}", std::process::id()));
+    let log = Log::into_file(path.clone());
+    let mut child = command("echo one; sleep 1; echo two", Start::Now, &[], None).stdout(Stdio::piped()).spawn().unwrap();
+    let readers = vec![log.follow(child.stdout.take().unwrap(), None)];
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let early = std::fs::read_to_string(&path).unwrap();
+
+    wait(&mut child, std::time::Duration::from_secs(5), std::time::Duration::from_millis(10)).unwrap();
+    assert!(drain(readers, std::time::Duration::from_secs(1)));
+    let whole = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    assert!(early.contains("one") && !early.contains("two"), "{}", early);
+    assert!(whole.contains("one") && whole.contains("two"), "{}", whole);
   }
 }

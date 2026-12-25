@@ -3,7 +3,7 @@ use crate::commands::registry;
 use crate::format::projects;
 use crate::progression::machine::APPROVED_FOR_THE_USER;
 use crate::state::{history, store};
-use saga_format::counts::compact;
+use lib::counts::compact;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

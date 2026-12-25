@@ -4,13 +4,14 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::check::{Launched, OUTPUT_GRACE, Printed, RELEASE};
 use crate::gates::findings::last_words;
 use crate::gates::outcome::Answer;
-use crate::gates::{check, keys, process, review, router};
+use crate::gates::{check, keys, review, router};
 use crate::output::message::{self, BuildBrief, Message};
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Gate, State};
 use crate::state::agents::Log;
 use crate::state::{runners, store};
 use anyhow::Context;
+use lib::process;
 use std::io::Write;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
@@ -132,7 +133,7 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
   std::fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
   let build_dir = format!("{}/", folder.display());
   let expanded = crate::gates::placeholders::expand(builder, "build_dir", std::path::Path::new(&build_dir));
-  let mut command = crate::gates::spawn::command(&expanded, crate::gates::spawn::Start::Released, &[("SAGA_BUILD_DIR", std::ffi::OsStr::new(&build_dir))], None);
+  let mut command = lib::spawn::command(&expanded, lib::spawn::Start::Released, &[("SAGA_BUILD_DIR", std::ffi::OsStr::new(&build_dir))], None);
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = command.spawn().with_context(|| format!("could not start the builder `{}`", builder))?;
   let (printed, errors) = (Printed::default(), Printed::default());
@@ -156,8 +157,8 @@ fn run_builder(builder: &str, brief: String, name: &str, hash: &str, log: &Log) 
   if let Some(mut input) = child.stdin.take() {
     std::thread::spawn(move || input.write_all(&[RELEASE, brief.as_bytes()].concat()));
   }
-  let waited = crate::gates::spawn::wait(&mut child, BUILD_TIMEOUT, Duration::from_millis(100));
-  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
+  let waited = lib::spawn::wait(&mut child, BUILD_TIMEOUT, Duration::from_millis(100));
+  lib::spawn::drain(readers, OUTPUT_GRACE);
   Ok(built(waited.ok().map(|waited| waited.exit), &check::take(&printed), &check::take(&errors)))
 }
 

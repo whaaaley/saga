@@ -1,7 +1,7 @@
-use crate::gates::process;
 use crate::output::warn;
-use crate::progression::types::{Identity, STATES};
+use crate::progression::types::STATES;
 use crate::state::store;
+use lib::process::{self, Identity};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;

@@ -424,6 +424,7 @@ crates/
   saga/                       the CLI: src/ holds its commands, gates and state, and tests/ runs the built program
   saga_window/                the window: src/components/ holds its pieces, and src/preview/ draws each one by itself
   saga_format/                what the CLI and the window both read from disk
+  lib/                        parts that know nothing of saga, such as running a command within a time limit
 docs/                         the documentation, which the code and the tests must match
 library/                      the starter set
   chapters/                   feature, tdd, bugfix and the chapters they include

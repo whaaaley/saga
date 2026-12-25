@@ -17,6 +17,7 @@ test = false
 gpui.workspace = true
 gpui_platform.workspace = true
 image.workspace = true
+lib.workspace = true
 libc.workspace = true
 saga_format.workspace = true
 serde.workspace = true

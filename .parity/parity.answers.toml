@@ -332,6 +332,11 @@ why = "saga is two programs, so its chart counts and draws a bar for each, where
 verdict = "project"
 behavior = "aligning would show one count for the CLI and the window together"
 
+[[files."scripts/loc.sh".36e3a658a3d8]]
+why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
+verdict = "project"
+behavior = "aligning would show one count for the CLI and the window together"
+
 [[files."scripts/loc.sh".4b26172292f7]]
 why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
 verdict = "project"
@@ -363,11 +368,6 @@ verdict = "project"
 behavior = "aligning would show one count for the CLI and the window together"
 
 [[files."scripts/loc.sh".a0546ae403bd]]
-why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
-verdict = "project"
-behavior = "aligning would show one count for the CLI and the window together"
-
-[[files."scripts/loc.sh".ce16a982c636]]
 why = "saga is two programs, so its chart counts and draws a bar for each, where the siblings are one program each"
 verdict = "project"
 behavior = "aligning would show one count for the CLI and the window together"

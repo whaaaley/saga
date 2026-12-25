@@ -57,7 +57,7 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let launched = launch(&reviewer, &session, &log, &output_path(name)?)?;
   let state = store::with_checkpoint(name, machine::review_begun(state))?;
   let attempt_number = state.attempts + 1;
-  let runner = gates::process::identity(launched.0.id());
+  let runner = lib::process::identity(launched.0.id());
   runner.iter().try_for_each(|runner| runners::record_runner(name, runner))?;
   let attempt = Attempt {
     reviewer: reviewer.clone(),
@@ -116,7 +116,7 @@ fn run_log(job: &Reviewing) -> Log {
 fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launched: Launched) -> anyhow::Result<()> {
   let (mut child, mut gathered, mut at_end, mut readers) = launched;
   let mut exited_at: Option<u64> = None;
-  let watch = crate::gates::spawn::Watch::new(started, REVIEW_TIMEOUT, OUTPUT_GRACE);
+  let watch = lib::spawn::Watch::new(started, REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut output_ended = false;
   let mut asked_for_an_answer = false;
   let mut failed = false;
@@ -127,7 +127,7 @@ fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launch
     let late = !exited && exited_at.is_none() && watch.stop_if_timed_out(&child);
     if exited || late {
       failed = reap(&store::lock()?, job.name, &mut child).is_ok_and(|status| !status.success());
-      exited_at = Some(gates::process::now_millis());
+      exited_at = Some(lib::process::now_millis());
     }
     still_running(job)?;
     output_ended = output_ended || at_end.try_recv().is_ok();
@@ -149,7 +149,7 @@ fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launch
         }
         (None, _) => break findings::given_up(first.take(), late),
       };
-      crate::gates::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
+      lib::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
       log.end(outcome);
       log = run_log(job);
       (child, gathered, at_end, readers) = launch(job.reviewer, job.session, &log, &output_path(job.name)?)?;
@@ -162,7 +162,7 @@ fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launch
     std::thread::sleep(std::time::Duration::from_millis(50));
   };
   keys::record_vote(&store::lock()?, job.name, &job.id, &vote)?;
-  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
+  lib::spawn::drain(readers, OUTPUT_GRACE);
   let (outcome, skipped) = findings::told(&vote);
   note_skipped(&log, skipped);
   log.end(outcome);
@@ -196,13 +196,13 @@ fn still_running(job: &Reviewing) -> anyhow::Result<()> {
 }
 
 fn stop_unrecorded(child: &mut std::process::Child) {
-  gates::process::stop_group(child.id());
+  lib::process::stop_group(child.id());
   let _ = child.wait();
 }
 
 fn renew_runner(job: &Reviewing, child: &mut std::process::Child) -> anyhow::Result<()> {
   let _guard = store::lock()?;
-  let runner = gates::process::identity(child.id());
+  let runner = lib::process::identity(child.id());
   let renew = |attempt: &mut Attempt| attempt.runner = runner.clone();
   let renamed = reviewing_state(job.name, job.run, &job.attempt_hash).map(|now| machine::with_attempt(now, &job.attempt_hash, renew).unwrap_or_default());
   store::write_state(job.name, &renamed.inspect_err(|_| stop_unrecorded(child))?)?;
@@ -257,17 +257,17 @@ fn second_opinion(job: &Reviewing, attempt: usize, unsure: &[Raised]) -> anyhow:
 fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, unsure: &[Raised]) -> anyhow::Result<findings::Heard> {
   let (mut child, gathered, at_end, readers) = launched;
   let guard = store::lock()?;
-  gates::process::identity(child.id()).iter().try_for_each(|runner| runners::record_runner(job.name, runner))?;
+  lib::process::identity(child.id()).iter().try_for_each(|runner| runners::record_runner(job.name, runner))?;
   drop(guard);
   release(&mut child, &opinion_brief(job, unsure, id));
-  let watch = crate::gates::spawn::Watch::new(gates::process::now_millis(), REVIEW_TIMEOUT, OUTPUT_GRACE);
+  let watch = lib::spawn::Watch::new(lib::process::now_millis(), REVIEW_TIMEOUT, OUTPUT_GRACE);
   let mut exited_at = None;
   let mut output_ended = false;
   let mut lost = Ok(());
   let mut late = false;
   while lost.is_ok() && exited_at.is_none() && !late {
     std::thread::sleep(std::time::Duration::from_millis(50));
-    exited_at = watch.newly_exited(exited_at, &child).then(gates::process::now_millis);
+    exited_at = watch.newly_exited(exited_at, &child).then(lib::process::now_millis);
     late = exited_at.is_none() && watch.stop_if_timed_out(&child);
     lost = still_running(job);
   }
@@ -277,7 +277,7 @@ fn heard_opinion(job: &Reviewing, id: &str, launched: Launched, unsure: &[Raised
     output_ended = at_end.recv_timeout(std::time::Duration::from_millis(50)).is_ok();
   }
   let output = printed(&gathered);
-  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
+  lib::spawn::drain(readers, OUTPUT_GRACE);
   Ok(findings::heard(late, findings::read_opinion(&output, id, unsure.len())))
 }
 
@@ -485,7 +485,7 @@ type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 
 fn launch(reviewer: &str, session: &Path, log: &Log, output: &Path) -> anyhow::Result<Launched> {
   let expanded = placeholders::expand(reviewer, "review_dir", session);
-  let mut command = crate::gates::spawn::command(&expanded, crate::gates::spawn::Start::Released, &[("SAGA_REVIEW_DIR", session.as_os_str())], None);
+  let mut command = lib::spawn::command(&expanded, lib::spawn::Start::Released, &[("SAGA_REVIEW_DIR", session.as_os_str())], None);
   let errors_path = output.with_extension("err");
   store::remove_present(output)?;
   store::remove_present(&errors_path)?;
@@ -518,10 +518,10 @@ fn timeout_record(output: &Path) -> PathBuf {
 }
 
 fn start_timer(output: &Path, group: u32) -> anyhow::Result<()> {
-  let deadline = gates::process::now_millis() + REVIEW_TIMEOUT.as_millis() as u64;
+  let deadline = lib::process::now_millis() + REVIEW_TIMEOUT.as_millis() as u64;
   let _ = fs::remove_file(timeout_record(output));
   let mut command = std::process::Command::new(std::env::current_exe().context("cannot find saga's own executable")?);
-  let start = gates::process::start_time(group).context("cannot read the reviewer's start time")?;
+  let start = lib::process::start_time(group).context("cannot read the reviewer's start time")?;
   command.arg("review-timer").arg(output).arg(deadline.to_string()).arg(group.to_string()).arg(start.to_string());
   use std::os::unix::process::CommandExt;
   command.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -539,9 +539,9 @@ pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> a
     if !lease_held(output) {
       return Ok(0);
     }
-    let now = gates::process::now_millis();
+    let now = lib::process::now_millis();
     if now >= deadline {
-      if gates::process::start_time(group) != Some(start) {
+      if lib::process::start_time(group) != Some(start) {
         return Ok(0);
       }
       let record = timeout_record(output);
@@ -549,7 +549,7 @@ pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> a
       fs::write(&written, deadline.to_string()).with_context(|| format!("cannot write {}", written.display()))?;
       fs::File::open(&written).and_then(|file| file.sync_all()).with_context(|| format!("cannot write {}", written.display()))?;
       fs::rename(&written, &record).with_context(|| format!("cannot write {}", record.display()))?;
-      let ours = lease_held(output) && gates::process::start_time(group) == Some(start);
+      let ours = lease_held(output) && lib::process::start_time(group) == Some(start);
       return Ok(if ours { stop(group) } else { 0 });
     }
     std::thread::sleep(std::time::Duration::from_millis((deadline - now).min(1000)));
@@ -557,7 +557,7 @@ pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> a
 }
 
 fn stop(group: u32) -> i32 {
-  gates::process::stop_group(group);
+  lib::process::stop_group(group);
   0
 }
 
@@ -628,7 +628,7 @@ pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<(Answer, Judge
   if driven(name) {
     return None;
   }
-  let late = gates::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
+  let late = lib::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
   let path = output_path(name).ok();
   let found = Found {
     held: path.as_deref().is_some_and(lease_held),
@@ -658,7 +658,7 @@ fn account(attempt: &Attempt, late: bool, found: &Found) -> Option<(Answer, Judg
 }
 
 fn reap(guard: &fs::File, name: &str, child: &mut std::process::Child) -> std::io::Result<std::process::ExitStatus> {
-  gates::process::stop_group(child.id());
+  lib::process::stop_group(child.id());
   let exited = child.wait();
   runners::forget_runner(guard, name, child.id());
   exited
@@ -689,7 +689,7 @@ mod tests {
 
   #[test]
   fn a_reviewer_saga_could_not_record_is_stopped() {
-    let mut child = crate::gates::spawn::command("sleep 30", crate::gates::spawn::Start::Now, &[], None).spawn().unwrap();
+    let mut child = lib::spawn::command("sleep 30", lib::spawn::Start::Now, &[], None).spawn().unwrap();
     let begun = std::time::Instant::now();
 
     stop_unrecorded(&mut child);
