@@ -143,7 +143,8 @@ fn write_record(op: &str, record: &Record) -> anyhow::Result<()> {
 
 fn remove_saga(name: &str) -> anyhow::Result<()> {
   runners::stop_runners(name);
-  for path in [store::state_path(name), history::history_path(name)] {
+  let checkpoint = store::read_state(name).ok().and_then(|state| state.checkpoint);
+  for path in checkpoint.into_iter().chain([store::when_path(name), store::state_path(name), history::history_path(name)]) {
     store::remove_present(Path::new(&path))?;
   }
   crate::state::agents::remove(name);

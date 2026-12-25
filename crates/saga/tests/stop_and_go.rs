@@ -497,6 +497,19 @@ mod reviews {
   }
 
   #[test]
+  fn each_review_round_leaves_one_checkpoint_the_one_the_state_names() {
+    let project = shipping(&[("Review it", REVIEW), ("After", NEEDS_OK)]);
+    project.rejects(&["wrong"]);
+    project.saga(&["go"]);
+    project.saga(&["go"]);
+
+    let left: Vec<_> = fs::read_dir(project.root.join(".saga/checkpoints")).unwrap().map(|file| file.unwrap().file_name()).collect();
+
+    assert_eq!(left.len(), 1, "{:?}", left);
+    has(&fs::read_to_string(project.root.join(".saga/state/ship.toml")).unwrap(), left[0].to_str().unwrap());
+  }
+
+  #[test]
   fn going_closes_the_findings_and_starts_the_next_review() {
     let project = shipping(&[("Review it", REVIEW)]);
     project.rejects(&["wrong"]);
@@ -815,6 +828,42 @@ mod the_users_stop {
     has(&restore.text, "restored ship run ");
     assert_eq!((after_end, project.requests()), (0, 0));
     assert_eq!(project.state("ship"), "agent");
+  }
+
+  #[test]
+  fn an_end_removes_its_own_checkpoints_and_a_restore_makes_one() {
+    let project = Project::new();
+    let left = || {
+      let mut names: Vec<_> = fs::read_dir(project.root.join(".saga/checkpoints")).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+      names.sort();
+      names
+    };
+    project.start("ship-more", &saga_of("Ship more", &[("First", NEEDS_OK)]));
+    let other = left();
+    let when = format!("version = 1\nname = \"Ship\"\n\n[[step]]\nprompt = \"First\"\nwhen = \"echo yes\"\ncheck = {}\n", NEEDS_OK);
+    project.start("ship", &when);
+    project.saga(&["go", "--saga", "ship"]);
+    assert_eq!(left().len(), 3, "{:?}", left());
+
+    let end = project.saga(&["end", "--reason", "moved elsewhere", "ship"]);
+
+    assert_eq!((end.code, left()), (0, other), "{}", end.text);
+    project.saga(&["restore", "ship"]);
+    let state = fs::read_to_string(project.root.join(".saga/state/ship.toml")).unwrap();
+    assert_eq!(left().iter().filter(|name| state.contains(name.as_str())).count(), 1, "{:?}", left());
+  }
+
+  #[test]
+  fn starting_over_removes_the_checkpoint_of_the_run_before() {
+    let project = shipping(&[("First", NEEDS_OK)]);
+    project.saga(&["go"]);
+
+    let started = project.saga(&["start", "--force", "ship"]);
+
+    assert_eq!(started.code, 0, "{}", started.text);
+    let left: Vec<_> = fs::read_dir(project.root.join(".saga/checkpoints")).unwrap().map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(left.len(), 1, "{:?}", left);
+    has(&fs::read_to_string(project.root.join(".saga/state/ship.toml")).unwrap(), left[0].to_str().unwrap());
   }
 
   #[test]

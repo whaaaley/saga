@@ -1,5 +1,5 @@
 use crate::format::saga::{Check, Saga};
-use crate::gates::check::EXPECTED;
+use crate::gates::check::{EXPECTED, OTHER_OUTPUT};
 use crate::gates::findings;
 use crate::gates::outcome::Answer;
 use crate::progression::answers;
@@ -91,6 +91,9 @@ fn user_rejected(saga: &Saga, state: State, about: &str, reason: &str) -> Applie
 
 fn told(saga: &Saga, state: &State, why: &str) -> String {
   let first = first_line(why);
+  if let Some((OTHER_OUTPUT, compared)) = why.split_once('\n') {
+    return String::from(first_line(compared));
+  }
   let chapter = &saga.chapter[state.at(saga)];
   let working = state.fixing().and_then(|fix| chapter.steps.get(fix)).unwrap_or(chapter);
   if let Check::Command { run, .. } | Check::Build { run, .. } = &working.check

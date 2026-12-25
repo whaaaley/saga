@@ -61,6 +61,8 @@ const KEPT_LINES: usize = 40;
 
 pub(crate) const EXPECTED: &str = ", expected 0";
 
+pub(crate) const OTHER_OUTPUT: &str = "printed other output";
+
 pub(crate) type Printed = Arc<Mutex<Vec<u8>>>;
 
 pub(crate) fn take(printed: &Printed) -> String {
@@ -128,7 +130,7 @@ fn judged(run: &str, output: Option<(&str, String)>, ended: Ended) -> Answer {
   if !met {
     return Answer::Reject(format!("{}\n{}", exited, compared));
   }
-  if actual == wanted { Answer::Approve } else { Answer::Reject(format!("printed other output\n{}", compared)) }
+  if actual == wanted { Answer::Approve } else { Answer::Reject(format!("{}\n{}", OTHER_OUTPUT, compared)) }
 }
 
 fn unwaited(run: &str, error: &std::io::Error) -> String {

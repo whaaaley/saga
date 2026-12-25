@@ -182,6 +182,15 @@ fn a_failed_check_is_logged_with_its_last_line_or_its_command_when_it_printed_no
 }
 
 #[test]
+fn a_check_that_printed_other_output_is_logged_with_both_outputs() {
+  let saga = saga();
+
+  let applied = check(&saga, begun(&saga), false, fail("printed other output\nexpected output hello, got helo"), 3);
+
+  assert_eq!(applied.events, ["Check failed on step 1: expected output hello, got helo"]);
+}
+
+#[test]
 fn a_step_stuck_on_a_silent_check_is_logged_with_the_command() {
   let saga = saga();
   let once = check(&saga, begun(&saga), true, fail("exit status: 1, expected 0"), 2).state;

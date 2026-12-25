@@ -214,7 +214,7 @@ check = { gate = "command_succeed", run = "cargo test", cwd = "../components" }
 ### `SAGA_STATE`
 
 - Every `command_succeed` and `agent_build` check runs with `SAGA_STATE` set to the path of a file written as the step's current work began. A check such as `test PLAN.md -nt $SAGA_STATE` so passes only on a file written since then. `file_updated` compares against the same file.
-- That file is the saga's current work checkpoint, under `.saga/checkpoints/`. saga selects a fresh one whenever the work changes: a new active step, fix, review round, start or restart. It never does for a check's own attempt. In a `when` it is an earlier date, as [`when`](#when) states.
+- That file is the saga's current work checkpoint, under `.saga/checkpoints/`. saga selects a fresh one whenever the work changes: a new active step, fix, review round, start or restart. It never does for a check's own attempt. The one it replaces is removed, and the last one goes when the run ends. A restored run gets a fresh one. In a `when` it is an earlier date, as [`when`](#when) states.
 - An edit to the saga selects a new checkpoint only when it removes the active entry, so a file written before any other edit still counts.
 - It stays an absolute path in every folder. A `file_updated` check with `cwd` compares against the project's own checkpoint, so a file in that folder written before the step began fails and one written during it passes.
 

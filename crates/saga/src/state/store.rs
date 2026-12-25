@@ -85,19 +85,28 @@ pub(crate) fn lock() -> anyhow::Result<fs::File> {
 }
 
 pub(crate) fn write_state(name: &str, state: &State) -> anyhow::Result<State> {
-  let written = history::with_events(name, with_checkpoint(name, state.clone())?);
+  let stored = read_state(name).ok();
+  let written = history::with_events(name, checkpointed(name, state.clone(), stored.as_ref())?);
   let text = toml::to_string(&written).map_err(anyhow::Error::from)?;
   write_file(&state_path(name), &text)?;
   if let Err(problem) = history::append_events(name, &written) {
     warn::warn(format!("{:#}", problem));
   }
+  if let Some(replaced) = stored.and_then(|old| old.checkpoint).filter(|old| written.checkpoint.as_ref() != Some(old)) {
+    let _ = fs::remove_file(replaced);
+  }
   Ok(written)
 }
 
 pub(crate) fn with_checkpoint(name: &str, state: State) -> anyhow::Result<State> {
-  let stored = read_state(name).ok().filter(|old| old.run == state.run);
+  let stored = read_state(name).ok();
+  checkpointed(name, state, stored.as_ref())
+}
+
+fn checkpointed(name: &str, state: State, stored: Option<&State>) -> anyhow::Result<State> {
+  let stored = stored.filter(|old| old.run == state.run);
   let modified = fs::metadata(state_path(name)).and_then(|found| found.modified()).ok();
-  let same = match (&state.active, stored.as_ref()) {
+  let same = match (&state.active, stored) {
     (None, Some(old)) => old.complete() == state.complete() && old.active.is_none(),
     (Some(active), Some(old)) => old
       .active
@@ -105,7 +114,13 @@ pub(crate) fn with_checkpoint(name: &str, state: State) -> anyhow::Result<State>
       .is_some_and(|before| before.entry == active.entry && before.inner == active.inner && before.fixing == active.fixing && before.rejected == active.rejected),
     (_, None) => false,
   };
-  let kept = stored.as_ref().and_then(|old| old.checkpoint.clone()).filter(|_| same);
+  let kept = stored.and_then(|old| {
+    if same {
+      old.checkpoint.clone()
+    } else {
+      state.checkpoint.clone().filter(|chosen| old.checkpoint.as_ref() != Some(chosen))
+    }
+  });
   let checkpoint = checkpoint_for(name, kept, same, modified)?;
   Ok(State { checkpoint: Some(checkpoint), ..state })
 }
@@ -129,9 +144,13 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
   Ok(path)
 }
 
+pub(crate) fn when_path(name: &str) -> String {
+  format!("{}/{}-when", CHECKPOINTS, name)
+}
+
 pub(crate) fn when_checkpoint(name: &str, since: u64) -> anyhow::Result<String> {
   fs::create_dir_all(CHECKPOINTS).with_context(|| format!("cannot create {}", CHECKPOINTS))?;
-  let path = format!("{}/{}-when", CHECKPOINTS, name);
+  let path = when_path(name);
   let file = fs::File::create(&path).with_context(|| format!("cannot write {}", path))?;
   file.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(since)).with_context(|| format!("cannot date {}", path))?;
   Ok(path)

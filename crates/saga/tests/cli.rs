@@ -9155,6 +9155,21 @@ mod needs {
       assert_eq!(lines.len(), 2, "{}", seen);
       assert_ne!(lines[0], lines[1]);
     }
+
+    #[test]
+    fn a_checkpoint_is_removed_once_the_work_it_dates_is_over() {
+      let pass = r#"{ gate = "command_succeed", run = "true" }"#;
+      let project = started(&[entry("a", None, pass), entry("b", None, pass), entry("c", None, r#"{ gate = "command_succeed", run = "false" }"#)]);
+
+      project.advance(&[]);
+      project.advance(&[]);
+      project.advance(&[]);
+
+      let left: Vec<_> = fs::read_dir(project.root.join(".saga/checkpoints")).unwrap().map(|file| file.unwrap().path()).collect();
+      assert_eq!(left.len(), 1, "{:?}", left);
+      let state = project.read(".saga/state/deps.toml");
+      assert!(state.contains(left[0].file_name().unwrap().to_str().unwrap()), "{}", state);
+    }
   }
 }
 
