@@ -102,7 +102,7 @@ targets=$(grep -oE '^\[target\.[^]]+' "$root/library/via.toml" | cut -d. -f2 | x
 [ "$targets" = "agy claude codex" ] || fail "via.toml maps $targets, where only agy, claude and codex belong"
 for agent in $targets; do
   case $agent in
-    agy) read_only="--mode plan" write="--mode accept-edits" resumed="--conversation $id" ;;
+    agy) read_only='"deny":["command(*)","write_file(*)"' write="--mode accept-edits" resumed="--conversation $id" ;;
     claude) read_only="--restricted --tools Read,Grep,Glob,Bash" write="--permission-mode auto" resumed="--resume $id" ;;
     codex) read_only='sandbox_mode="read-only"' write='sandbox_mode="workspace-write"' resumed="resume $id" ;;
   esac

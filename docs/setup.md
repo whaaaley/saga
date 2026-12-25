@@ -25,9 +25,14 @@ Start here. `library/via.toml` in this repository maps `agy`, `claude` and `code
 
 - `via claude --read-only` runs `claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob,Bash`. `--restricted` ignores the settings files that could allow more. A command that is not read-only asks for an approval, and nobody is there to give it, so it is refused.
 - `via codex --read-only` runs `codex exec` with its sandbox set to `read-only`, which mounts the disk read-only for every command.
-- `via agy --read-only` runs `agy` in its plan mode, which refuses a write that nobody is there to approve.
+- `via agy --read-only` runs `agy` with rules that deny every command, write, web page and MCP tool. Each refusal gives its reason, and the review goes on. It still reads any file your account can, and searches the web.
 
-Checked by running each with Claude Code 2.1.357 and Codex 0.178.0. Each read a file and was refused `touch` on a new one.
+Checked by running each with Claude Code 2.1.357, Codex 0.178.0 and, on 2026-12-25, Antigravity's `agy` 1.6.4. Each read a file and was refused `touch` on a new one.
+
+Don't hold `agy` with its plan mode, `--mode plan`:
+
+- It lets `agy` write a file with its own tool.
+- A command that needs an approval ends the run with no answer at all, so the review has no verdict.
 
 ### One conversation for each project
 

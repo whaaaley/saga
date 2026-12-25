@@ -11,7 +11,7 @@ output = ["jq", "-r", ".response // .error // empty"]
 flags.model = ["--model", "{}"]
 flags.effort = ["--effort", "{}"]
 flags.add-dir = ["--add-dir", "{}"]
-flags.read-only = ["--mode", "plan"]
+flags.read-only = ["--settings", "{\"permissions\":{\"deny\":[\"command(*)\",\"write_file(*)\",\"execute_url(*)\",\"read_url(*)\",\"mcp(*)\"]}}"]
 flags.write = ["--mode", "accept-edits"]
 
 [target.claude]
