@@ -2,7 +2,7 @@
 //!
 //! usage: cargo bench -p saga --bench compare -- get|run|table <folder>
 //!   get    puts saga's release build and the pinned release of each other tool into the folder; it needs gh, uv, git and cargo
-//!   run    runs twenty steps in each and writes results.json, results-time.svg and results-memory.svg
+//!   run    has hyperfine time twenty steps in each, measures their memory, and writes results.json, results-time.svg and results-memory.svg
 //!   table  tries what the README says of each tool and prints the runners' table, then what goose and saga each did with a failed check
 //!
 //! Every tool runs with its own home folder inside <folder>, no model key and its usage reports turned off.
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::json;
@@ -276,15 +276,6 @@ fn below() -> Vec<i32> {
   found
 }
 
-/// Memory in KiB, a page shared by several processes counted once between them.
-fn memory_of(pids: &[i32]) -> f64 {
-  let of = |pid: &i32| {
-    let rollup = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?;
-    rollup.lines().find_map(|line| line.strip_prefix("Pss:"))?.split_whitespace().next()?.parse::<f64>().ok()
-  };
-  pids.iter().filter_map(of).sum()
-}
-
 #[derive(Serialize)]
 struct Spread {
   min: f64,
@@ -323,6 +314,44 @@ fn spread(mut values: Vec<f64>) -> Spread {
   }
 }
 
+/// The milliseconds hyperfine measured for each run of each tool, one tool after the other, the first run of each not counted.
+/// It stops when a tool fails, or when a run leaves other steps in the log than the twenty.
+fn timed(project: &Project, runs: usize) -> Vec<Vec<f64>> {
+  let hyperfine = Command::new("sh").args(["-c", "command -v hyperfine"]).output().unwrap();
+  let (times, steps, log) = (project.sockets.join("times.json"), project.sockets.join("steps"), project.log.display());
+  fs::write(&steps, (0..STEPS).map(|number| format!("{number}\n")).collect::<String>()).unwrap();
+  let mut command = Command::new(String::from_utf8(hyperfine.stdout).unwrap().trim_end());
+  command.current_dir(&project.path).env_clear().envs(&project.env).stdin(Stdio::null());
+  command.args(["--shell=none", "--style=basic", "--warmup=1", &format!("--runs={runs}"), "--export-json"]).arg(&times);
+  command.args(["--prepare", &format!("rm -f {log}"), "--conclude", &format!("cmp {log} {}", steps.display())]);
+  for tool in TOOLS {
+    command.args(["--command-name", tool, &format!("sh -c '{}'", start(project, tool, "chain"))]);
+  }
+  if !command.status().is_ok_and(|status| status.success()) {
+    fail("compare: hyperfine is missing, or a tool did not finish its steps");
+  }
+  let measured: serde_json::Value = serde_json::from_slice(&fs::read(&times).unwrap()).unwrap();
+  let seconds = |result: &serde_json::Value| result["times"].as_array().unwrap().iter().map(|time| time.as_f64().unwrap() * 1000.0).collect();
+  measured["results"].as_array().unwrap().iter().map(seconds).collect()
+}
+
+/// The peak MiB of one run, as the kernel counts it for a systemd scope that holds everything the tool starts, Fabro's server too.
+fn peak(project: &Project, tool: &str) -> f64 {
+  let _ = fs::remove_file(&project.log);
+  let [script, bytes, errors] = ["measured.sh", "peak", "err"].map(|name| project.sockets.join(name));
+  let (before, after) = if tool == "fabro" { ("fabro server start --no-web && ", " && fabro server stop") } else { ("", "") };
+  let counter = "/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/memory.peak";
+  fs::write(&script, format!("{before}{} && cat {counter} > {}{after}\n", start(project, tool, "chain"), bytes.display())).unwrap();
+  let mut command = Command::new("systemd-run");
+  command.args(["--user", "--scope", "--quiet", "--collect", "env", "-i"]);
+  command.args(project.env.iter().map(|(name, value)| format!("{name}={value}"))).arg("sh").arg(&script).current_dir(&project.path);
+  let done = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(fs::File::create(&errors).unwrap()).status().unwrap();
+  if !done.success() || project.lines() != (0..STEPS).map(|number| number.to_string()).collect::<Vec<_>>() {
+    fail(&format!("compare: {tool} did not finish its steps\n{}", fs::read_to_string(&errors).unwrap_or_default()));
+  }
+  fs::read_to_string(&bytes).unwrap().trim().parse::<f64>().unwrap() / 1024.0 / 1024.0
+}
+
 /// Each step fails unless every step before it ran once, so a run that skips or repeats one is caught.
 /// Fabro's server and the workers it keeps count for Fabro, and never for the tool that runs after it.
 fn run(folder: &Path) {
@@ -337,40 +366,12 @@ fn run(folder: &Path) {
   write_chain(&project, "chain", &chain);
   project.ready();
 
-  let once = |tool: &str, sampled: bool| -> f64 {
-    let _ = fs::remove_file(&project.log);
-    let before = if tool == "fabro" { Vec::new() } else { below() };
-    let errors = project.sockets.join("err");
-    let mut command = project.command(&start(&project, tool, "chain"));
-    command.stdout(Stdio::null()).stderr(fs::File::create(&errors).unwrap());
-    let began = Instant::now();
-    let mut running = command.spawn().unwrap();
-    let mut peak: f64 = 0.0;
-    while sampled && running.try_wait().unwrap().is_none() {
-      let pids: Vec<i32> = below().into_iter().filter(|pid| !before.contains(pid)).collect();
-      peak = peak.max(memory_of(&pids));
-      std::thread::sleep(Duration::from_millis(2));
-    }
-    let status = running.wait().unwrap();
-    let took = began.elapsed().as_secs_f64() * 1000.0;
-    if !status.success() || project.lines() != (0..STEPS).map(|number| number.to_string()).collect::<Vec<_>>() {
-      fail(&format!("compare: {tool} did not finish its steps\n{}", fs::read_to_string(&errors).unwrap_or_default()));
-    }
-    if sampled { peak / 1024.0 } else { took }
-  };
-
-  let (mut times, mut peaks) = (vec![Vec::new(); TOOLS.len()], vec![Vec::new(); TOOLS.len()]);
-  for tool in TOOLS {
-    once(tool, false);
-  }
-  for number in 0..runs {
-    for at in (0..TOOLS.len()).map(|step| (number + step) % TOOLS.len()) {
-      times[at].push(once(TOOLS[at], false));
-    }
-  }
+  let times = timed(&project, runs);
+  project.must("fabro server stop");
+  let mut peaks = vec![Vec::new(); TOOLS.len()];
   for _ in 0..(runs / 3).max(3) {
     for at in 0..TOOLS.len() {
-      peaks[at].push(once(TOOLS[at], true));
+      peaks[at].push(peak(&project, TOOLS[at]));
     }
   }
 
@@ -407,7 +408,7 @@ fn run(folder: &Path) {
   );
   chart(
     "results-memory.svg",
-    &format!("Peak memory while running {STEPS} command steps, median"),
+    &format!("Peak memory taken in {STEPS} command steps, without program files, median"),
     &rows,
     |row| row.memory.median,
     |value| format!("{} MiB", grouped(value, 1)),

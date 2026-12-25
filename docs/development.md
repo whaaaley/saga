@@ -45,8 +45,8 @@ cargo bench -p saga --bench compare -- run ~/compared    # measure time and memo
 ```
 
 - Every step is a plain command, so no model is called and no key is needed. Each tool gets a home folder of its own inside the one you name.
-- `run` starts each tool once to warm up, then `BENCH_RUNS` times, 10 by default, changing which goes first each round. It then measures memory in runs of their own, since looking at a run slows it.
-- Memory is the peak of every process a tool starts, a page several of them share counted once. Fabro's idle server counts as Fabro's, and is already up when its time is taken.
+- `run` has [hyperfine](https://github.com/sharkdp/hyperfine) start each tool once to warm up, then `BENCH_RUNS` times, 10 by default. It then measures memory in runs of its own, each in a systemd scope, since hyperfine reads none.
+- Memory is the peak the kernel counts for the scope, which holds every process a tool starts and counts a page they share once. Fabro's server runs in its scope, and is already up when its time is taken. A program file that is already in the computer's file cache is not charged to the scope, so the figure is less than the sum of what each process maps. The timed runs come first, which puts every tool's program files there.
 - `run` refuses to start while the one-minute load is above 1.5, unless `BENCH_ANY_LOAD=1` is set.
 - `table` ends with an error when a tool starts no step of its trial, so a broken trial never reads as `no`.
 - To move to newer releases, change the versions at its top and the tags in `scripts/loc.sh`, run all three, and update the README's numbers.

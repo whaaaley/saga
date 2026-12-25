@@ -340,6 +340,7 @@ Next to the minutes an agent works on a step, all four are small.
 <img src="results-memory.svg" width="100%" alt="Peak memory of saga, Conductor, Archon and Fabro while running twenty command steps">
 
 saga peaks at 3.3 MiB, against 180.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.3 MiB for Archon.
+This is the memory each tool, and all it starts, takes for itself, without its program files.
 saga's window is a separate program and is not in this figure.
 
 [docs/development.md](docs/development.md#the-comparison) says how to run both again.
