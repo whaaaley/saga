@@ -7,6 +7,10 @@ edition.workspace = true
 name = "saga"
 path = "src/main.rs"
 
+[[bench]]
+name = "compare"
+harness = false
+
 [dependencies]
 anyhow = "1.0.105"
 lib.workspace = true

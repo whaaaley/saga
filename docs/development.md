@@ -36,20 +36,20 @@ It holds no code for any one agent harness. It keeps its own state, runs each ch
 
 ### The comparison
 
-`scripts/compare.py` runs saga beside Conductor, Archon and Fabro for the README's table and charts:
+`crates/saga/benches/compare.rs` runs saga beside Conductor, Archon and Fabro for the README's table and charts:
 
 ```sh
-scripts/compare.py get ~/compared    # download the pinned releases, and build saga
-scripts/compare.py table ~/compared  # try each row of the table
-scripts/compare.py bench ~/compared  # measure time and memory, and draw the charts
+cargo bench -p saga --bench compare -- get ~/compared    # download the pinned releases, and build saga
+cargo bench -p saga --bench compare -- table ~/compared  # try each row of the table
+cargo bench -p saga --bench compare -- run ~/compared    # measure time and memory, and draw the charts
 ```
 
 - Every step is a plain command, so no model is called and no key is needed. Each tool gets a home folder of its own inside the one you name.
-- `bench` runs each tool once to warm up, then `BENCH_RUNS` times, 10 by default, changing which goes first each round. It then measures memory in runs of their own, since looking at a run slows it.
+- `run` starts each tool once to warm up, then `BENCH_RUNS` times, 10 by default, changing which goes first each round. It then measures memory in runs of their own, since looking at a run slows it.
 - Memory is the peak of every process a tool starts, a page several of them share counted once. Fabro's idle server counts as Fabro's, and is already up when its time is taken.
-- `bench` refuses to start while the one-minute load is above 1.5, unless `BENCH_ANY_LOAD=1` is set.
+- `run` refuses to start while the one-minute load is above 1.5, unless `BENCH_ANY_LOAD=1` is set.
 - `table` ends with an error when a tool starts no step of its trial, so a broken trial never reads as `no`.
-- To move to newer releases, change `VERSIONS` there and the tags in `scripts/loc.sh`, run all three, and update the README's numbers.
+- To move to newer releases, change the versions at its top and the tags in `scripts/loc.sh`, run all three, and update the README's numbers.
 
 ## Project structure
 
@@ -71,6 +71,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 | `crates/saga_window/assets/sounds/` | the window's sounds |
 | `library/` | the starter set of chapters and scripts a user copies, as [The starter set](sagas.md#the-starter-set) states, which saga itself never reads |
 | `scripts/` | `check`, the format, lint and test gate; `ci/`, what CI runs; and `dev/`, tools for working on saga, such as `dev/sounds`, which writes the window's sounds with sox |
+| `crates/saga/benches/compare.rs` | [the comparison](#the-comparison) with other runners |
 | `crates/saga/tests/cli.rs` | the CLI tests, each running the built binary in its own temporary project |
 | `crates/saga/tests/left/mod.rs` | what fails a test that leaves a process running in the folder it deletes at its end, and stops that process. It looks for 10 seconds, on Linux alone |
 | `crates/saga_window/tests/window.rs` | the tests that run `saga-window` and `saga window` themselves, with no display. Every other test of the window sits in the file it tests |

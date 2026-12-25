@@ -361,7 +361,7 @@ Conductor runs agent steps side by side, but refuses command steps there.
 Fabro's server holds its questions: stop it, and the waiting run fails until you resume it.
 Choose one of the others when your work needs branches, or many agents at once.
 
-`scripts/compare.py table` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
+`cargo bench -p saga --bench compare -- table <folder>` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
 
 ### Goose
 
@@ -375,7 +375,7 @@ A Goose recipe is the nearest thing it has to a saga:
 | When a check fails | the step stays shut until the work passes | starts the session again, up to a limit you set, then fails |
 
 Choose a recipe to share one task that Goose does from start to finish.
-`scripts/compare.py table` tries the last row on both, with Goose v1.64.0.
+`cargo bench -p saga --bench compare -- table <folder>` tries the last row on both, with Goose v1.64.0.
 
 ### No telemetry
 
@@ -436,7 +436,6 @@ scripts/
   tests.py                    runs each test program, skipping any that passed before and has not changed since
   screens                     builds the window and takes pictures of it
   loc.sh                      draws results-size.svg
-  compare.py                  tries saga against other runners, and draws the time and memory charts
   ci/                         builds the release archives, and tries the window on Windows
   dev/                        previews the window's components, and makes its icons and sounds
 SKILL.md                      the agent skill for working a saga
@@ -450,7 +449,7 @@ Cargo.toml, Cargo.lock        the workspace and its dependencies
 rustfmt.toml                  the format settings
 tools.config.json             the target length of a file
 results-size.svg              the lines-of-code chart, written by scripts/loc.sh
-results.json                  the times and memory scripts/compare.py measured
+results.json                  the times and memory the comparison measured
 results-time.svg, results-memory.svg
                               their charts
 ```
