@@ -39,6 +39,8 @@ mod tabs;
 mod toasts;
 mod unstarted;
 mod watch;
+#[cfg(windows)]
+mod wsl;
 
 mod components {
   pub mod agent_output;
