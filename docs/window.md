@@ -97,6 +97,7 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - `-C <dir>` is the same as giving `<dir>` bare, and may repeat. A `-C` without its folder exits 2 with the usage.
 - `--all` opens the one window for every project the registry lists, beside any given.
 - `saga window` runs the `saga-window` beside the `saga` executable, or else the one on the PATH, and exits as it does. When neither runs it exits 2 and prints one line on standard error: `saga: saga-window not found; install it with cargo install --path crates/saga_window`.
+- With no window to join and neither `WAYLAND_DISPLAY` nor `DISPLAY` set, as over SSH, `saga-window` prints `no display to open a window on: WAYLAND_DISPLAY and DISPLAY are not set` and exits 2. It never listens on a socket unseen.
 - The window checks its arguments before it opens, so a project that is not a directory prints a usage message and exits 2 with no display needed.
 
 ### One window for the same projects

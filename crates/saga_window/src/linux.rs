@@ -135,6 +135,10 @@ pub(crate) fn shared(kept: Option<PathBuf>, all: bool, projects: &[PathBuf], pre
   let asking = launch_bytes(projects, previewing);
   let listener = match &socket {
     Some(path) if sockets::send_bytes(path, &asking) => exit(0),
+    _ if gpui::guess_compositor() == "Headless" => {
+      eprintln!("no display to open a window on: WAYLAND_DISPLAY and DISPLAY are not set");
+      exit(2);
+    }
     Some(path) => match sockets::listen(path) {
       Ok(listener) => Some(listener),
       Err(error) if error.kind() == ErrorKind::AddrInUse && sockets::send_bytes(path, &asking) => exit(0),

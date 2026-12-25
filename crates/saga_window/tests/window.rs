@@ -120,7 +120,7 @@ impl Runtime {
   // Runs with no display in its own process group under the deadline, with standard error written to a file, so
   // neither a window that would open nor a descendant holding a pipe can hang the test.
   fn run(&self, command: &mut Command) -> Ended {
-    self.run_until(command, || false)
+    self.run_until(command, None, || false)
   }
 
   // The lock file of the window that listens in this folder.
@@ -129,8 +129,8 @@ impl Runtime {
     found.into_iter().find(|path| path.extension().is_some_and(|extension| extension == "sock")).map(|path| path.with_extension("lock"))
   }
 
-  // Runs as `run` does, and ends the program as soon as `done` holds.
-  fn run_until(&self, command: &mut Command, done: impl Fn() -> bool) -> Ended {
+  // Runs as `run` does, on the display named if any, and ends the program as soon as `done` holds.
+  fn run_until(&self, command: &mut Command, display: Option<&str>, done: impl Fn() -> bool) -> Ended {
     use std::os::unix::process::CommandExt;
     let stderr_path = self.folder.join("stderr");
     let stderr_file = std::fs::File::create(&stderr_path).unwrap();
@@ -142,8 +142,8 @@ impl Runtime {
       .env("XDG_STATE_HOME", &self.folder)
       .env("XDG_CONFIG_HOME", &self.folder)
       .env("HOME", &self.folder)
-      .env_remove("WAYLAND_DISPLAY")
       .env_remove("DISPLAY")
+      .env("WAYLAND_DISPLAY", display.unwrap_or_default())
       .stdin(std::process::Stdio::null())
       .stdout(stdout_file)
       .stderr(stderr_file)
@@ -343,7 +343,7 @@ fn adding_with_no_window_open_opens_one() {
     command
   };
 
-  let ended = runtime.run_until(&mut window(), || runtime.lock().is_some());
+  let ended = runtime.run_until(&mut window(), Some("none"), || runtime.lock().is_some());
   assert!(runtime.lock().is_some(), "{:?} {}", ended.code, ended.stderr);
 
   // It is the window used last from the moment it listens, whatever date an earlier one left.
@@ -351,8 +351,19 @@ fn adding_with_no_window_open_opens_one() {
   let used = || std::fs::metadata(&lock).unwrap().modified().unwrap().elapsed().unwrap_or_default();
   let hour = std::time::Duration::from_secs(3600);
   std::fs::File::options().write(true).open(&lock).unwrap().set_modified(std::time::SystemTime::now() - hour).unwrap();
-  let ended = runtime.run_until(&mut window(), || used() < hour / 2);
+  let ended = runtime.run_until(&mut window(), Some("none"), || used() < hour / 2);
   assert!(used() < hour / 2, "{:?} {}", ended.code, ended.stderr);
+}
+
+#[test]
+fn a_window_with_no_display_is_refused_before_it_takes_the_socket() {
+  let runtime = Runtime::new("no-display");
+  for args in [&["."][..], &["--all"], &["-a", "."], &["--preview", "plan"]] {
+    let ended = runtime.window(args);
+
+    assert_eq!((ended.code, ended.stderr.as_str()), (Some(2), "no display to open a window on: WAYLAND_DISPLAY and DISPLAY are not set\n"), "{:?}", args);
+    assert_eq!(runtime.lock(), None);
+  }
 }
 
 #[test]
