@@ -32,7 +32,7 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
-[[files.".github/workflows/release.yaml".4da4a0e1d89e]]
+[[files.".github/workflows/release.yaml".61339d2f13fe]]
 why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window with its licenses; via ships neither"
 verdict = "project"
 behavior = "aligning would leave a release with no program to download"

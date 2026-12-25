@@ -122,6 +122,7 @@ The archives:
 
 - `scripts/ci/archive.sh` builds the Linux one in a Debian 12 container, so it runs wherever glibc is 2.36 or newer. It then starts both programs with `--version` in a clean Debian 12 and a clean Debian stable container, each holding only the libraries Install names, and fails before anything is uploaded when either does not start or prints another version.
 - The Windows one holds `saga-window.exe` beside the license files. Both archives carry four: saga's own, the two fonts' and the icons'.
+- Each archive job keeps its `target` folder for the next release, so it compiles only what changed. A new Rust compiler starts it from nothing.
 
 Running it again:
 

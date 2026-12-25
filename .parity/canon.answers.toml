@@ -32,7 +32,7 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
-[[files.".github/workflows/release.yaml".23304a31631f]]
+[[files.".github/workflows/release.yaml".1d2aeea48813]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
 verdict = "project"
 behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
@@ -41,11 +41,6 @@ behavior = "aligning would set up Go and build canon's binaries per platform, wh
 why = "saga-window builds on Linux only, so there is no platform matrix"
 verdict = "project"
 behavior = "aligning would run builds on platforms saga cannot build"
-
-[[files.".github/workflows/release.yaml".4987895eda08]]
-why = "saga ships a Linux archive of saga and saga-window, built on Debian 12, and a Windows zip of saga-window with its licenses; canon ships neither"
-verdict = "project"
-behavior = "aligning would leave a release with no program to download"
 
 [[files.".github/workflows/release.yaml".5bde3e50d2e0]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
@@ -57,10 +52,25 @@ why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version
 verdict = "project"
 behavior = "aligning would read a go.mod saga does not have"
 
+[[files.".github/workflows/release.yaml".6ccea4636bd2]]
+why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
+verdict = "project"
+behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
+
 [[files.".github/workflows/release.yaml".a00ebf43e39d]]
 why = "saga ships one Linux archive, not a per-platform Go binary matrix"
 verdict = "project"
 behavior = "aligning would build Go binaries saga does not have"
+
+[[files.".github/workflows/release.yaml".aef790eb49e4]]
+why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
+verdict = "project"
+behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
+
+[[files.".github/workflows/release.yaml".c3bef7381304]]
+why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
+verdict = "project"
+behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
 
 [[files.".github/workflows/release.yaml".e4014a5809c8]]
 why = "saga uploads its one Linux archive, not per-platform Go binaries"

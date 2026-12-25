@@ -64,6 +64,22 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      # What the last release compiled stays, so this one compiles only what changed since. The compiler is part of the key, as its files fit no other.
+      - name: Read the compiler's version
+        id: rust
+        run: |
+          rustup update stable
+          rustup default stable
+          echo "version=$(rustc -vV | sed -n 's/^commit-hash: //p')" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: archive-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            archive-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
       # A binary runs only where the C library is as new as the one it was built with, so the script builds on Debian 12 and starts both binaries on a clean Debian 12 and stable.
       - name: Build the archive
         env:
@@ -98,14 +114,28 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      # What the last release compiled stays, so this one compiles only what changed since. The compiler is part of the key, as its files fit no other.
+      - name: Read the compiler's version
+        id: rust
+        run: |
+          rustup update stable
+          rustup default stable
+          echo "version=$(rustc -vV | sed -n 's/^commit-hash: //p')" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: archive-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            archive-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
       - name: Build the window
         env:
           SAGA_VERSION: ${{ needs.release.outputs.tag }}
           # Holds the C runtime inside the program, so a Windows without it can start the window too.
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          rustup update stable
-          rustup default stable
           cargo build --release --locked --package saga_window --bin saga-window
           printed=$(target/release/saga-window.exe --version)
           test "$printed" = "saga-window $SAGA_VERSION"
