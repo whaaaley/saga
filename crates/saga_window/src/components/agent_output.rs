@@ -133,7 +133,7 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
       round.tokens = Some((had_new + new, had_cached + cached));
     } else if let Some(answer) = verdict(line) {
       round.verdict = Some(answer);
-    } else if judged(line) {
+    } else if judged(line) || model(line).is_some() {
       continue;
     } else if let Some(said) = line.strip_prefix("saga: ") {
       round.result.push(String::from(said));
@@ -211,6 +211,29 @@ struct Counts {
 
 fn tokens(line: &str) -> Option<(u64, u64)> {
   serde_json::from_str::<TokenLine>(line).ok().map(|line| (line.tokens.new, line.tokens.cached))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelLine {
+  model: String,
+}
+
+fn model(line: &str) -> Option<String> {
+  serde_json::from_str::<ModelLine>(line).ok().map(|line| line.model).filter(|model| !model.trim().is_empty())
+}
+
+pub fn reviewer_model(lines: &[String]) -> Option<String> {
+  let mut reviewing = false;
+  let mut named = None;
+  for line in lines {
+    if let Some(started) = line.strip_prefix("run: started ") {
+      reviewing = started.split(' ').nth(1) == Some("reviewer");
+    } else if reviewing && let Some(model) = model(line) {
+      named = Some(model);
+    }
+  }
+  named
 }
 
 pub fn parse(output: &str) -> Option<AgentRun> {
@@ -640,6 +663,18 @@ mod tests {
     let rounds = rounds(&two_rounds());
 
     assert_eq!(rounds[1].items, vec![Item::Agent(String::from("Checking again."))]);
+  }
+
+  #[test]
+  fn a_line_naming_a_model_is_the_agents_text_only_when_it_fails_its_schema() {
+    let bad = [r#"{"model": ""}"#, r#"{"model": "  "}"#, r#"{"model": 5}"#, r#"{"model": "one", "extra": 1}"#, "model: one"];
+    for agent in ["reviewer", "builder", "second-opinion"] {
+      let started = format!("run: started 1000 {} round 1", agent);
+      let lines: Vec<String> = [started.as_str(), r#"{"model": "one"}"#].into_iter().chain(bad).map(String::from).collect();
+
+      let text: Vec<Item> = bad.iter().map(|line| Item::Agent(String::from(*line))).collect();
+      assert_eq!(rounds(&lines)[0].items, text, "{}", agent);
+    }
   }
 
   #[test]

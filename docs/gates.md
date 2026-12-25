@@ -365,7 +365,7 @@ When it is emptied:
 | `saga: <text>` | a line saga adds itself |
 
 The round comes from the state. A follow-up writes the round of the review it follows up, and a check or builder of a step with no review `round 1`.
-No line names an agent or a model, since saga knows neither.
+No line saga writes names an agent or a model, since it knows neither. An agent can [say which model it is](#the-model) itself.
 
 A check after a builder run is no run of its own. It writes no head or `run:` lines, only its `tool:`, `tool+` and `tool exit` lines after the builder's last line and before the builder's `run: ended` line. The builder's round so holds the check that decided it, its outcome and duration staying the build's.
 
@@ -409,6 +409,19 @@ A reviewer or builder can report what it spent, by printing one line that is a J
 - The window's step list shows each round's count beside that round's `round <k>` label under the step's title, as `<new> new, <cached> cached`. It is in the palette's faint color, one step dimmer than the label's muted color and never faded by opacity.
 - Each number is written in thousands as `84k`, millions as `1.2M` past a million, or billions as `1.2B` past a billion. A round that reported none shows no count.
 
+### The model
+
+A reviewer or builder can say which model it is, by printing one line that is a JSON object:
+
+```json
+{"model": "claude-fable-5-2"}
+```
+
+- It goes on a line of its own, anywhere before the answer, since saga reads the last line as the answer.
+- saga logs it as printed and does nothing else with it. The window shows the reviewer's at the [run log's foot](window.md#run-log), and nowhere else.
+- `model` is a string that isn't blank, and the object holds nothing else. Any other line is the agent's text.
+- An agent that can't tell its model prints no such line.
+
 ## How the sidebar draws a run
 
 The window's sidebar draws the agent log, one round after another. [Run log](window.md#run-log) states the sidebar itself.
@@ -440,7 +453,7 @@ The window's sidebar draws the agent log, one round after another. [Run log](win
 ### The result bar
 
 - A round's `saga: ` lines draw under a bar reading `Result / <verdict>`, the verdict from the round's `run: ended` outcome, red when rejected or escalated and green when approved. The round's tokens and then its duration are at the bar's right.
-- The tokens line and the `run:` lines are not drawn as text, and a round still running has no bar.
+- The tokens line, a line that [names a model](#the-model) and the `run:` lines are not drawn as text, and a round still running has no bar.
 - A line of the round that is a JSON object with a `verdict` of `approve`, `reject` or `escalate` is never drawn as text, however many times the round printed it. A line that does not parse as such an object draws as the agent's text.
 
 Under the bar the sidebar draws the last such line's answer, as `.saga/design/verdict-findings.png` draws, and nothing when the round has none:

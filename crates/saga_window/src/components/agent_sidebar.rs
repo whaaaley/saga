@@ -13,7 +13,7 @@ use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
 use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, div, px, rgb};
+use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, div, px, relative, rgb};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
@@ -244,6 +244,7 @@ pub(crate) fn entries(lines: &[String], project: &Path) -> Vec<Entry> {
 pub(crate) struct Prepared {
   pub(crate) run: Arc<AgentRun>,
   pub(crate) entries: Arc<Part>,
+  model: Option<String>,
 }
 
 const FREED_IN_PLACE: usize = 1_000;
@@ -283,8 +284,10 @@ impl Drop for Part {
 
 impl Prepared {
   fn new(run: AgentRun, entries: Vec<Entry>) -> Prepared {
+    let model = agent_output::reviewer_model(&run.lines);
     let run = AgentRun { lines: Vec::new(), ..run };
     Prepared {
+      model,
       run: Arc::new(run),
       entries: Arc::new(Part::new(entries)),
     }
@@ -332,12 +335,17 @@ fn following(entry: &Entry) -> Option<Entry> {
 #[derive(Clone, Default)]
 pub(crate) struct Stack {
   parts: Vec<Arc<Part>>,
+  model: Option<String>,
 }
 
 impl Stack {
   fn new(past: &[&Prepared], live: Option<&Prepared>) -> Stack {
-    let parts = past.iter().copied().chain(live).map(|run| run.entries.clone()).filter(|part| !part.entries.is_empty());
-    Stack { parts: parts.collect() }
+    let runs = || past.iter().copied().chain(live);
+    let parts = runs().map(|run| run.entries.clone()).filter(|part| !part.entries.is_empty());
+    Stack {
+      parts: parts.collect(),
+      model: runs().rev().find_map(|run| run.model.clone()),
+    }
   }
 
   fn len(&self) -> usize {
@@ -525,6 +533,15 @@ pub(crate) fn log_list(log: &SidebarLog, fade: f32, draw: impl Fn(usize, &Entry)
     .into_any_element()
 }
 
+fn foot_text(text: String) -> gpui::Div {
+  let name = format!("foot: {}", text);
+  foot_part(text, name)
+}
+
+fn foot_part(content: impl IntoElement, name: String) -> gpui::Div {
+  fade::trailing(content, Fill { background: rgb(PANEL), hovered: None }).debug_selector(move || name)
+}
+
 pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&str) -> f32) -> AnyElement {
   let sidebar = div()
     .flex_none()
@@ -551,6 +568,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&st
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
     .child(div().pl_1().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
   let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.title.clone()));
+  let model = log.entries.model.as_ref();
   let footer = div()
     .flex_none()
     .flex()
@@ -562,7 +580,9 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&st
     .border_color(rgb(LINE))
     .text_size(px(SMALL_SIZE))
     .text_color(rgb(MUTED))
-    .child(shine::shine(agent_output::footer(run), rgb(MUTED), run.running));
+    .gap(px(EDGE))
+    .child(foot_part(shine::shine(agent_output::footer(run), rgb(MUTED), run.running), String::from("foot-text")).flex_1())
+    .children(model.map(|model| foot_text(format!("Reviewer {}", model)).flex_none().max_w(relative(2. / 3.))));
   let log = div().relative().flex_1().min_h(px(0.)).child(log_list(log, input.fade, log.drawn_entries())).children(input.latest);
   let shown = sidebar.child(head).children(failure).child(log).child(footer);
   shown.into_any_element()
@@ -1215,6 +1235,124 @@ mod tests {
 
     let selector: &'static str = Box::leak(format!("diff-{}-row-1", diff.unwrap_or_default()).into_boxed_str());
     assert!(diff.is_some() && cx.debug_bounds(selector).is_some());
+  }
+
+  type Drawn = Option<gpui::Bounds<gpui::Pixels>>;
+
+  fn ran(agent: &str, lines: &[&str]) -> Prepared {
+    let started = format!("run: started 1 {} round 1", agent);
+    live(&[&[started.as_str()], lines].concat().iter().map(|line| String::from(*line)).collect::<Vec<String>>())
+  }
+
+  fn named(model: &str) -> String {
+    format!("{{\"model\": \"{}\"}}", model)
+  }
+
+  fn foot(past: &[&Prepared], now: &Prepared, model: &str, width: f32, cx: &mut gpui::TestAppContext) -> (Drawn, Drawn) {
+    struct Shown(AgentRun, SidebarLog, f32);
+    impl Render for Shown {
+      fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let input = SidebarInput {
+          run: Some(&self.0),
+          failure: None,
+          width: self.2,
+          time: None,
+          none_kept: None,
+          latest: None,
+          fade: 0.,
+        };
+        agent_sidebar(input, &self.1, &|_| 0.)
+      }
+    }
+    let mut log = SidebarLog::new();
+    log.sync(past, Some(now));
+    let run = (*now.run).clone();
+    let cx = cx.add_empty_window();
+    cx.draw(point(px(0.), px(0.)), size(px(width), px(400.)), move |_, cx| cx.new(|_| Shown(run, log, width)).into_any_element());
+    let selector: &'static str = Box::leak(format!("foot: Reviewer {}", model).into_boxed_str());
+    (cx.debug_bounds("foot-text"), cx.debug_bounds(selector))
+  }
+
+  #[gpui::test]
+  fn the_foot_names_the_model_of_the_newest_review_that_named_one(cx: &mut gpui::TestAppContext) {
+    let one = ran("reviewer", &[&named("one")]);
+    let silent = ran("reviewer", &["Reading."]);
+    let mut names = |past: &[&Prepared], now: &Prepared| ["one", "two"].map(|model| foot(past, now, model, 448., cx).1.is_some());
+
+    assert_eq!(names(&[], &one), [true, false]);
+    assert_eq!(names(&[&one], &ran("reviewer", &[&named("two")])), [false, true]);
+    assert_eq!(names(&[&one, &silent], &silent), [true, false]);
+    let rounds = [
+      &named("one"),
+      "run: ended 2 rejected",
+      "run: started 3 reviewer round 2",
+      &named("two"),
+      "run: ended 4 rejected",
+      "run: started 5 reviewer round 3",
+      "Reading.",
+    ];
+    assert_eq!(names(&[], &ran("reviewer", &rounds)), [false, true]);
+  }
+
+  #[gpui::test]
+  fn the_foot_never_names_the_model_of_another_run_or_of_a_malformed_line(cx: &mut gpui::TestAppContext) {
+    let one = ran("reviewer", &[&named("one")]);
+    let printed = format!("tool+ {}", named("two"));
+    for other in [
+      ran("builder", &[&named("two")]),
+      ran("second-opinion", &[&named("two")]),
+      ran("check", &["tool: ask", &printed]),
+      ran("reviewer", &[r#"{"model": "two", "extra": 1}"#]),
+    ] {
+      let names = ["one", "two"].map(|model| foot(&[&one], &other, model, 448., cx).1.is_some());
+
+      assert_eq!(names, [true, false], "{:?}", other.entries.entries);
+    }
+  }
+
+  #[gpui::test]
+  fn a_foot_with_no_model_holds_its_text_alone(cx: &mut gpui::TestAppContext) {
+    let (text, blank) = foot(&[], &ran("reviewer", &[&named(" ")]), " ", 448., cx);
+
+    let room = 448. - 1. - EDGE * 2.;
+    assert_eq!((text.map(|text| f32::from(text.size.width)), blank), (Some(room), None));
+  }
+
+  #[gpui::test]
+  fn the_foot_keeps_the_model_whole_at_its_right_end_and_cuts_its_text_first(cx: &mut gpui::TestAppContext) {
+    let model = "claude-fable-5-2";
+    let run = ran("reviewer", &[&named(model)]);
+    let (_, wide) = foot(&[], &run, model, 448., cx);
+    let (text, narrow) = foot(&[], &run, model, 288., cx);
+    let (wide, text, narrow) = (wide.unwrap(), text.unwrap(), narrow.unwrap());
+
+    assert_eq!((wide.size.width, f32::from(wide.right()), f32::from(narrow.right())), (narrow.size.width, 448. - EDGE, 288. - EDGE));
+    assert!(text.size.width > px(0.) && text.right() < narrow.left(), "{:?} {:?}", text, narrow);
+  }
+
+  #[gpui::test]
+  fn the_foot_draws_the_word_reviewer_before_the_model(cx: &mut gpui::TestAppContext) {
+    let model = "claude-fable-5-2";
+    let (_, shown) = foot(&[], &ran("reviewer", &[&named(model)]), model, 448., cx);
+    let cx = cx.add_empty_window();
+    let alone = move |_: &mut Window, _: &mut gpui::App| {
+      let text = div().flex_none().debug_selector(|| String::from("alone")).child(format!("Reviewer {}", model));
+      div().flex().text_size(px(SMALL_SIZE)).child(text).into_any_element()
+    };
+    cx.draw(point(px(0.), px(0.)), size(px(448.), px(400.)), alone);
+
+    assert_eq!(shown.map(|shown| shown.size.width), cx.debug_bounds("alone").map(|alone| alone.size.width));
+  }
+
+  #[gpui::test]
+  fn a_long_model_takes_at_most_two_thirds_of_the_foot(cx: &mut gpui::TestAppContext) {
+    let model = "long-model-name-".repeat(8);
+    let (text, shown) = foot(&[], &ran("reviewer", &[&named(&model)]), &model, 288., cx);
+    let (text, shown) = (text.unwrap(), shown.unwrap());
+
+    let room = 288. - 1. - EDGE * 2.;
+    assert!((f32::from(shown.size.width) - room * 2. / 3.).abs() < 1., "{:?}", shown);
+    assert!(text.size.width > px(0.) && text.right() < shown.left(), "{:?} {:?}", text, shown);
   }
 
   #[test]

@@ -586,6 +586,7 @@ The user signs off this step and is away, so you answer for them: approve only w
 ```
 
 Optionally one `{"tokens": {"new": 1200, "cached": 48000}}` line, which may hold `output` and `calls` too, as [Token counts](gates.md#token-counts) says.
+Optionally one `{"model": "claude-fable-5-2"}` line, before the answer, as [The model](gates.md#the-model) says.
 **Follow-up when the last line is no answer:**
 ```text
 Your reply did not end with a JSON line saga could read, so resend your review.

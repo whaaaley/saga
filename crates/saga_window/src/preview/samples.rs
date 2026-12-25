@@ -272,6 +272,7 @@ saga: skipped: tests/export.rs:58: The empty table case asserts nothing. (harm: 
 run: ended 1797738241289 0 of 1 stand
 run: started 1797741740736 reviewer round 2
 The header row is covered now. One case from the contract is still missing.
+{\"model\":\"claude-fable-5-2\"}
 {\"tokens\":{\"new\":31650,\"cached\":2210048}}
 {\"verdict\":\"reject\",\"id\":\"<id>\",\"findings\":[{\"rule\":\"every row is written\",\"at\":\"tests/export.rs:77\",\"lines\":\"export(&rows);\",\"problem\":\"No test covers a value holding a comma and a quote.\",\"level\":\"certain\",\"harm\":\"medium\"}]}
 run: ended 1797741923736 rejected
