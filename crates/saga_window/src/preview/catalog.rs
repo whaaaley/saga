@@ -17,6 +17,7 @@ use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
 use crate::components::section_heading::Aside;
 use crate::components::sign_off::{Fact, SignOffButtons, SignOffDialog};
+use crate::components::status_bar::StatusBarInput;
 use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::ToastCard;
@@ -250,7 +251,19 @@ fn synced(saga: &Saga, from_top: bool) -> LazyList {
 fn status_line(event: Option<(&str, u64)>, raw: bool) -> AnyElement {
   let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
   let event = event.map(|(said, ago)| (now.saturating_sub(ago * 1000), String::from(said)));
-  status_bar::status_bar(event.as_ref(), None, raw, |_, _, _| {}).into_any_element()
+  status_line_of(event.as_ref(), raw, CLOSED)
+}
+
+fn status_line_of(event: Option<&(u64, String)>, raw: bool, (issues, run_log): (bool, Option<bool>)) -> AnyElement {
+  let toggle = |open| SidebarToggle { open, on_toggle: Rc::new(|_, _| {}) };
+  let input = StatusBarInput {
+    event,
+    note: None,
+    raw,
+    issues: Some(toggle(issues)),
+    run_log: run_log.map(toggle),
+  };
+  status_bar::status_bar(input, |_, _, _| {})
 }
 
 fn request_row(tool: &str, title: &str, labels: (&'static str, &'static str), busy: bool) -> RequestRow {
@@ -365,7 +378,7 @@ fn log_views() -> Vec<State> {
 
 const CLOSED: (bool, Option<bool>) = (false, Some(false));
 
-fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, (issues, run_log): (bool, Option<bool>), reading: Option<&str>) -> AnyElement {
+fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, reading: Option<&str>) -> AnyElement {
   let toggle = |open| SidebarToggle { open, on_toggle: Rc::new(|_, _| {}) };
   let shown = shown.into();
   tabs::tab_bar(TabBarInput {
@@ -375,8 +388,6 @@ fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, (issues, run_log): (bool
     scroll: gpui::ScrollHandle::new(),
     on_show: Rc::new(|_, _, _| {}),
     on_close: Rc::new(|_, _, _| {}),
-    issues: shown.map(|_| toggle(issues)),
-    sidebar: run_log.map(toggle),
     reading: reading.map(String::from),
   })
 }
@@ -392,24 +403,20 @@ fn tab_bars() -> Vec<State> {
   };
   let many = || (1..=9).map(|number| tab(&format!("saga-window-chapter-{}", number), "4/9", TabState::Running)).collect();
   vec![
-    state("Running shown, complete, bell and problem", COLUMN, None, move |_, _| bar(states(), 0, CLOSED, None)),
-    state("The log shown", COLUMN, None, move |_, _| bar(states(), None, CLOSED, None)),
-    state("Both sidebars open", COLUMN, None, move |_, _| bar(states(), 1, (true, Some(true)), None)),
-    state("Only the issues open", COLUMN, None, move |_, _| bar(states(), 1, (true, Some(false)), None)),
-    state("Only the run log open", COLUMN, None, move |_, _| bar(states(), 1, (false, Some(true)), None)),
-    state("A project with its run log off", COLUMN, None, move |_, _| bar(states(), 1, (false, None), None)),
+    state("Running shown, complete, bell and problem", COLUMN, None, move |_, _| bar(states(), 0, None)),
+    state("The log shown", COLUMN, None, move |_, _| bar(states(), None, None)),
     state("A tab waiting on you, pulsing", COLUMN, None, move |_, _| {
       let mut tabs = states();
       tabs[1].waiting = true;
-      bar(tabs, 0, CLOSED, None)
+      bar(tabs, 0, None)
     }),
     state("A tab that just dinged", COLUMN, None, move |_, _| {
       let mut tabs = states();
       tabs[1].since_ding = Some(Duration::ZERO);
-      bar(tabs, 0, CLOSED, None)
+      bar(tabs, 0, None)
     }),
-    state("Reading projects", COLUMN, None, move |_, _| bar(states(), 0, CLOSED, Some("reading 3 of 12 projects"))),
-    state("More tabs than fit", COLUMN, None, move |_, _| bar(many(), 2, CLOSED, None)),
+    state("Reading projects", COLUMN, None, move |_, _| bar(states(), 0, Some("reading 3 of 12 projects"))),
+    state("More tabs than fit", COLUMN, None, move |_, _| bar(many(), 2, None)),
   ]
 }
 
@@ -519,6 +526,7 @@ fn bands() -> Vec<State> {
 
 fn status_bars() -> Vec<State> {
   let shown = |name, event: Option<(&'static str, u64)>, raw| state(name, COLUMN, None, move |_, _| status_line(event, raw));
+  let beside = |name, width, sidebars| state(name, width, None, move |_, _| status_line_of(Some(&(0, String::from("Step 5 passed: Make every test compile"))), false, sidebars));
   vec![
     shown("No events yet", None, false),
     shown("Latest event", Some(("Step 5 passed: Make every test compile", 240)), false),
@@ -531,6 +539,11 @@ fn status_bars() -> Vec<State> {
       false,
     ),
     shown("Raw on", Some(("Step 5 passed: Make every test compile", 12)), true),
+    beside("Both sidebars open", COLUMN, (true, Some(true))),
+    beside("Only the issues open", COLUMN, (true, Some(false))),
+    beside("Only the run log open", COLUMN, (false, Some(true))),
+    beside("A project with its run log off", COLUMN, (false, None)),
+    beside("In a small window", 420., (true, Some(false))),
   ]
 }
 

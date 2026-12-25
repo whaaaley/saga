@@ -570,6 +570,7 @@ fn step_text(run: &AgentRun, width: f32, opened: bool, open: long_text::Open) ->
 
 pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&str) -> f32) -> AnyElement {
   let sidebar = div()
+    .debug_selector(|| String::from("run-log"))
     .flex_none()
     .w(px(input.width))
     .h_full()

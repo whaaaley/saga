@@ -228,7 +228,7 @@ fn a_long_saga_name_in_a_small_window_leaves_its_state_whole(cx: &mut TestAppCon
 fn a_list_beside_the_issues_takes_most_of_the_width_left(cx: &mut TestAppContext) {
   let cx = shown(waiting(), 840., cx);
   let window = cx.window_handle().downcast::<SagaWindow>().unwrap();
-  window.update(cx, |window, _, cx| window.toggle_issues(cx)).unwrap();
+  window.update(cx, |opened, window, cx| opened.toggle_issues(window, cx)).unwrap();
   cx.run_until_parked();
 
   let text = drawn(cx, "step-text-2").size.width;
@@ -286,7 +286,7 @@ fn a_poll_that_finds_nothing_new_draws_only_the_times_once_a_second(cx: &mut Tes
   window
     .update(cx, |window, _, cx| {
       let parts = window.parts.clone().unwrap();
-      for (name, part) in [("tabs", parts.tabs), ("body", parts.body), ("log", parts.log)] {
+      for (name, part) in [("tabs", parts.tabs), ("body", parts.body), ("log", parts.log), ("foot", parts.foot)] {
         let drawn = drawn.clone();
         cx.observe(&part, move |_, _, _| drawn.borrow_mut().push(name)).detach();
       }
@@ -304,8 +304,8 @@ fn a_poll_that_finds_nothing_new_draws_only_the_times_once_a_second(cx: &mut Tes
   };
 
   assert_eq!(polled(Duration::ZERO, None, cx), Vec::<&str>::new());
-  assert_eq!(polled(Duration::from_secs(1), None, cx), ["body", "log"]);
-  assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), ["tabs", "body", "log"]);
+  assert_eq!(polled(Duration::from_secs(1), None, cx), ["body", "log", "foot"]);
+  assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), ["tabs", "body", "log", "foot"]);
   assert_eq!(polled(Duration::ZERO, Some("WSL is not installed"), cx), Vec::<&str>::new());
 }
 
@@ -387,4 +387,67 @@ fn a_tab_bar_scrolled_by_hand_stays_there_until_another_tab_is_shown(cx: &mut Te
 
   show(cx, |window| window.tabs.shown = 1);
   assert!(in_view(cx, 1));
+}
+
+fn with_both_sidebars<'a>(width: f32, event: &str, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+  let cx = shown(rejected(), width, cx);
+  show(cx, |window| {
+    window.sidebar_open = true;
+    window.issues_open = true;
+    window.states.values_mut().for_each(|state| state.event = Some((0, String::from(event))));
+  });
+  cx
+}
+
+#[gpui::test]
+fn the_two_bars_cross_the_window_with_the_sidebars_between_them(cx: &mut TestAppContext) {
+  let cx = with_both_sidebars(1600., "Step 1 passed: Write it", cx);
+
+  let foot = drawn(cx, "status-bar");
+  assert_eq!((foot.left(), foot.right(), foot.bottom()), (px(0.), px(1600.), px(1000.)));
+  for sidebar in ["issues-sidebar", "run-log"] {
+    let sidebar = drawn(cx, sidebar);
+    assert_eq!((sidebar.top(), sidebar.bottom()), (px(crate::style::TOP_BAR_HEIGHT), foot.top()));
+  }
+}
+
+#[gpui::test]
+fn a_sidebar_s_button_opens_and_closes_it_and_moves_nothing_in_the_bars(cx: &mut TestAppContext) {
+  let cx = with_both_sidebars(1600., "Step 1 passed: Write it", cx);
+  let places = |cx: &mut VisualTestContext| ["log-button", "tab-0", "issues-toggle", "raw-toggle", "sidebar-toggle"].map(|part| drawn(cx, part));
+  let open = places(cx);
+  assert!(open[2].left() == px(6.) && open[4].right() == px(1594.), "{open:?}");
+
+  for (button, sidebar) in [("issues-toggle", "issues-sidebar"), ("sidebar-toggle", "run-log")] {
+    click(cx, button);
+    assert!(cx.debug_bounds(sidebar).is_none(), "{sidebar} is still open");
+    assert_eq!(places(cx), open);
+  }
+  click(cx, "issues-toggle");
+  assert!(cx.debug_bounds("issues-sidebar").is_some());
+}
+
+#[gpui::test]
+fn a_press_on_a_sidebar_too_wide_for_the_window_opens_it_once_it_fits(cx: &mut TestAppContext) {
+  let cx = with_both_sidebars(420., "Step 1 passed: Write it", cx);
+  assert!(cx.debug_bounds("issues-sidebar").is_none() && cx.debug_bounds("run-log").is_none());
+
+  click(cx, "issues-toggle");
+  click(cx, "sidebar-toggle");
+  cx.simulate_resize(size(px(1600.), px(1000.)));
+  settle(cx);
+
+  assert!(cx.debug_bounds("issues-sidebar").is_some() && cx.debug_bounds("run-log").is_some());
+}
+
+#[gpui::test]
+fn a_long_event_in_a_small_window_leaves_its_time_and_the_buttons_whole(cx: &mut TestAppContext) {
+  let cx = with_both_sidebars(420., LONG, cx);
+
+  let mut edge = px(0.);
+  for part in ["issues-toggle", "status-ago", "raw-toggle", "sidebar-toggle"].map(|part| drawn(cx, part)) {
+    assert!(part.left() >= edge && part.size.width > px(20.), "{part:?} after {edge:?}");
+    edge = part.right();
+  }
+  assert!(edge <= px(420.), "{edge:?}");
 }

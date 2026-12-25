@@ -29,7 +29,7 @@ On Wayland, the window opens once the desktop has said which keyboard layout is 
 
 ### What you see
 
-Along the top are `Log` and a **tab** for each started saga.
+Along the top, across the whole window, are `Log` and a **tab** for each started saga.
 
 The window opens on **the log**: what happened in every saga it reads, newest first. Click a line to go to that step, or a tab to see its saga. `Log` brings the log back.
 
@@ -40,7 +40,7 @@ A saga's tab shows:
 - **A band** under the list, with the active step's check and what comes next.
 - **The run log** at the right: what the reviewer, the builder and each check print, as they print it.
 - **Issues** at the left: your tracker's backlog, when the project's config sets [`saga.hooks.issues`](config.md#hooks).
-- **A status bar** at the bottom, with the last thing that happened.
+- **A status bar** at the bottom, with the last thing that happened. The button at its left end hides or shows the issues, and the one at its right end the run log.
 
 Click an earlier step to read what its checks and reviews printed. Click the active step to go back to the live log.
 
@@ -255,10 +255,10 @@ The window opens on the log, one list of what happened in every saga it reads, a
 
 Getting there and back:
 
-- `Log` comes first in the tab bar, with a thin line between it and the tabs. It is lit while the log shows. An open issues sidebar pushes the whole bar to the right, as it does the tabs.
+- `Log` comes first in the tab bar, with a thin line between it and the tabs. It is lit while the log shows.
 - A click on `Log` shows the log. A click on it while the log shows goes back to the tab shown last, or to the first tab when none was. With no tab it stays on the log.
 - A click on a tab, a key that shows a tab and the switcher each leave the log for that tab. Ctrl+H and Ctrl+L go to the left and right of the tab shown last.
-- While the log shows, no tab is lit and none counts as shown. The header, step list, band, status bar, both sidebars and the two sidebar toggles are hidden.
+- While the log shows, no tab is lit and none counts as shown. The header, step list, band, status bar with its two sidebar buttons, and both sidebars are hidden.
 - The keys that act on the shown tab do nothing on the log. Those that scroll the list scroll the log.
 - The requests strip stays at the log's foot, since it holds requests from every project.
 - A window opened with `--tab` or `--preview` opens on that tab. One that restarts onto a new build opens on the log.
@@ -298,7 +298,8 @@ In a window under 720 pixels wide each entry takes two lines, with the time, mar
 
 ### Tabs
 
-- The tab bar always shows, with [`Log`](#the-log) and a tab for each started saga. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
+- The tab bar always shows, across the whole window and above both sidebars, as `.saga/design/tab-bar-2.png` draws. So opening or closing a sidebar never moves a tab.
+- It holds [`Log`](#the-log), then the tabs. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
 - The shown tab is filled `#1C1F23` with its name in the text color. Every other tab's name is muted, and a hovered tab is filled `#16191C`. All names have one weight, so no tab changes width.
 - A saga started while the window is open gains a tab on the next poll. Clicking a tab shows that saga.
 - The X a hovered tab shows closes it for that window. The last tab never closes.
@@ -306,7 +307,7 @@ In a window under 720 pixels wide each entry takes two lines, with the time, mar
 - Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name and folder name fade out at the tab's edge, while its icon and X keep their size.
 - A tab keeps `TAB_NAME_MIN` for its name, in `crates/saga_window/src/components/tabs.rs`, so its start can be read. Once every tab is down to that, the tab bar scrolls sideways, so tabs never overlap and are never clipped.
 - The bar scrolls to bring the shown tab whole into view when that tab becomes shown, moves or changes its width, or the bar does. Scrolling the bar by hand otherwise leaves it where you put it.
-- On a tab, the issues toggle stands between `Log` and the tabs, and the sidebar toggle ends the bar. The bar keeps 8px on every side of its 32px buttons.
+- The bar keeps 8px on every side of its 32px tabs.
 
 A tab's background tells you about a saga you are not looking at:
 
@@ -411,8 +412,8 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - The spinners, on the tabs and the running rows, and the active chapter's pulsing segment move on one shared clock that advances with every frame the display draws. A spinner makes a whole turn a second.
 - They move so whenever the window can be seen, with or without the focus. A window the desktop hides gets no frames, so nothing in it moves until it shows again.
 - The window asks for the next frame only while something moves. A window with nothing moving in view, or one the desktop hides, draws none.
-- A sidebar that closes takes its moving marks with it.
-- Such a frame draws those marks alone, over the issues, tabs, body and run log kept as they were last drawn. Each of those is drawn again when what it shows changes and on its own pulse or fade. The body and the run log are also drawn once a second, for their times. A poll that finds nothing new draws nothing else.
+- A sidebar or status bar that goes takes its moving marks with it.
+- Such a frame draws those marks alone, over the issues, tabs, body, run log and status bar kept as they were last drawn. Each of those is drawn again when what it shows changes and on its own pulse or fade. The body, the run log and the status bar are also drawn once a second, for their times. A poll that finds nothing new draws nothing else.
 
 ### Text and colors
 
@@ -465,22 +466,22 @@ The run log is the sidebar at the window's right. It shows the shown saga's agen
 
 Where it sits:
 
-- The window's left column holds the tab bar, the header with its progress bar, the step list, the requests strip, the band, the toasts and the status bar. The run log runs the window's whole height beside it, on the panel color `#0C0F11` with a 1px left border in the border color.
+- Between the tab bar and the status bar, the left column holds the header with its progress bar, the step list, the requests strip, the band and the toasts. The run log runs beside it from one bar to the other, on the panel color `#0C0F11` with a 1px left border in the border color.
 - It takes `AGENT_SIDEBAR_WIDTH` of the window's width, in `crates/saga_window/src/components/agent_output.rs`, and the left column takes the rest.
 - Below `AGENT_SIDEBAR_MIN_WINDOW` wide, in the same file, the window shows no run log, so a narrow window keeps the list readable.
 - A window too narrow for both sidebars closes the issues first. It keeps the run log while the window is at least `AGENT_SIDEBAR_MIN_WINDOW` wide.
-- Its toggle, at the tab bar's right, is a Phosphor sidebar icon, filled while the sidebar is open and outlined and muted while closed. A click on it or Ctrl+R hides or shows the run log for every tab. It starts shown each time the window opens.
+- Its button is at the [status bar's](#status-bar) right end. A click on it or Ctrl+R hides or shows the run log for every tab. It starts shown each time the window opens.
 
 What it shows:
 
-- Its top bar reads `RUN LOG` in small capitals, since it shows every check, builder and reviewer run. The bar is as tall as the tab bar, so its bottom line continues the tab bar's.
+- Its top bar reads `RUN LOG` in small capitals, since it shows every check, builder and reviewer run. The bar is as tall as the issues' own, so the two line up under the tab bar.
 - Once an agent has run, the bar's right end shows a dot and a time taken from the output's second line. A blue dot and how long the run has gone, as `48s` or `2m 14s`, go with `running`. A green dot and `ended <n>m ago` go with `ended`.
 - Under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's title under it. A long title folds as [a step's text](#a-long-step) does, so the output stays in view.
 - The agent's lines run from the sidebar's foot upward in JetBrains Mono, each wrapped to the sidebar's width but for a diff's rows, which never wrap.
 - A line starting `Read `, `Edit `, `Write ` or `Bash ` is in the text color. Every other line, the agent's prose and its commands' output, is muted.
 - A review's JSON answer is never shown as printed. A reject lists the findings the reviewer gave, the worst harm first and numbered in that order: the place, then the problem ending `(harm: <harm>)`. A finding the answer gives no harm, which saga refuses, shows its problem alone.
 - The newest line stays in view as lines arrive. Scrolling up holds the user's place, and scrolling back to the bottom follows the newest line again.
-- Once the run ends its lines stay until the next builder or reviewer run of that saga replaces them. A footer reads `Run ended: <outcome>. Kept until the next agent run.`, or `Run ended. Kept until the next agent run.` when the output names no outcome. It is as tall as the status bar, both `FOOT_HEIGHT` in `crates/saga_window/src/style.rs`, so their top lines meet.
+- Once the run ends its lines stay until the next builder or reviewer run of that saga replaces them. A footer reads `Run ended: <outcome>. Kept until the next agent run.`, or `Run ended. Kept until the next agent run.` when the output names no outcome. It sits above the status bar and is as tall, both `FOOT_HEIGHT` in `crates/saga_window/src/style.rs`.
 - The footer's right end reads `Reviewer <model>`, as `.saga/design/reviewer-model.png` draws. It is the model of the newest review in the log that [named one](gates.md#the-model), the runs of the chapter's earlier steps included, so it stays while a check or the next review runs. When none has, the footer holds only its text.
   - A builder's model and a second opinion's are never shown there.
   - The name takes at most two thirds of the footer. The text at its left gives way first, and each fades out where it is cut.
@@ -580,16 +581,16 @@ Where the colors come from:
 
 The issues sidebar at the window's left shows the shown project's backlog, as `.saga/design/issues-sidebar.png` draws the whole window.
 
-- It is open on every tab while its toggle is on. For a project whose saga config sets no `saga.hooks.issues` it lists no issue, so switching tabs never moves the list.
-- Its toggle is a Phosphor left-sidebar icon in the tab bar, before the tabs, filled while the sidebar is open and outlined and muted while closed. A click on it or Ctrl+B hides or shows the sidebar for every tab. It starts shown each time the window opens.
-- It runs the window's whole height on the panel color with a 1px right border in the border color. Its top bar, as tall as the tab bar, reads `ISSUES` in small capitals and `<n> open` at its right, `<n>` counting the issues not closed.
+- Opened, it stays open on every tab. For a project whose saga config sets no `saga.hooks.issues` it lists no issue, so switching tabs never moves the list.
+- Its button is at the [status bar's](#status-bar) left end. A click on it or Ctrl+B hides or shows the sidebar for every tab. It starts shown each time the window opens.
+- It runs from the tab bar to the status bar on the panel color with a 1px right border in the border color. Its top bar, as tall as the tab bar, reads `ISSUES` in small capitals and `<n> open` at its right, `<n>` counting the issues not closed.
 - It reads `saga issues` in the shown tab's project when the window reads that project, at most once per `ISSUES_INTERVAL`, in `crates/saga_window/src/tabs.rs`, so a tracker queried over the network runs no more often than that. The read runs beside every other read, so a slow tracker never holds up a press or a change to a saga.
 - A read inside the interval keeps the backlog last read. The interval passing reads nothing by itself; the next read of the project reads the backlog again.
 - It lists in-progress issues under `ACTIVE` and open ones under `NEXT`, and leaves closed ones out, as `.saga/design/issues-states.png` draws. Each group is sorted by priority, an issue with none after those with one, then by id. A group with no issue is left out.
 - Each issue shows its state icon at the step icons' size: a blue spinner for `in_progress`, a muted open circle for `open`, or a muted lock for an open issue any of whose `deps` is not closed.
 - Its title follows, in the text color or muted when locked. Under it come its id, `P<n>` when it has a priority, and its labels joined by `, ` when it has any, muted and joined by a muted ` / `.
 - A click on an issue with a `link` opens it with `xdg-open`, its arguments passed directly, never through a shell.
-- When `saga issues` prints `issues off`, the sidebar lists no issue for that project, its toggle and Ctrl+B working as on any project.
+- When `saga issues` prints `issues off`, the sidebar lists no issue for that project, its button and Ctrl+B working as on any project.
 - A read that exits 2 keeps the backlog last read and shows the command's first line of stderr above it.
 
 An issue's dependencies, as `.saga/design/issues-deps-nested.png` draws three:
@@ -766,8 +767,11 @@ A `RAW` toggle at the status bar's right swaps the step list and band for the pl
 
 ### Status bar
 
-- It is `FOOT_HEIGHT` tall along the foot of the left column, on the band's darker shade.
-- It shows the last line of the shown saga's history, so it shows events from while the window was closed. The line fades out at the bar's edge, with `just now`, `<n>m ago`, `<n>h ago` or `<n>d ago` from its time. A saga with no history shows `No events yet`.
+- It is `FOOT_HEIGHT` tall along the foot of the whole window, on the band's darker shade, as `.saga/design/tab-bar-2.png` draws.
+- The issues button is at its left end, and the run log button at its right end, after `RAW`. Each is a Phosphor sidebar icon. It is filled and lit while its sidebar shows, and outlined and muted in the same place while it does not.
+- In a window too narrow for a sidebar its button is muted too. A press on it, or its key, then opens the sidebar once the window is wide enough.
+- A project with its run log off, and a preview, show no run log button.
+- It shows the last line of the shown saga's history, so it shows events from while the window was closed. After it comes `just now`, `<n>m ago`, `<n>h ago` or `<n>d ago` from its time. In a narrow window the line fades out where it is cut, and the time and the buttons stay whole. A saga with no history shows `No events yet`.
 - The last event stays while a project shows stderr or `saga not found`.
 
 ### When something is missing

@@ -187,6 +187,7 @@ pub(crate) fn issues_sidebar(input: IssuesInput, pane: &mut IssuesPane) -> AnyEl
   let (listing, failure, project) = (pane.listing.clone(), pane.failure.clone(), input.project.to_path_buf());
   let rows = list(pane.state.clone(), move |at, _, _| row(at, &listing, failure.as_deref(), &project)).pb(px(EDGE));
   div()
+    .debug_selector(|| String::from("issues-sidebar"))
     .flex_none()
     .w(px(ISSUES_SIDEBAR_WIDTH))
     .h_full()

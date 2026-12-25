@@ -277,6 +277,7 @@ struct Parts {
   tabs: gpui::Entity<Part>,
   body: gpui::Entity<Part>,
   log: gpui::Entity<Part>,
+  foot: gpui::Entity<Part>,
   moving: gpui::Entity<moving::Moving>,
 }
 
@@ -286,9 +287,10 @@ impl Parts {
     let tabs = Part::of(|this, window, cx| Some(this.tabs_part(window, cx)), cx);
     let body = Part::of(|this, window, cx| Some(this.body_part(window, cx)), cx);
     let log = Part::of(SagaWindow::agent_sidebar, cx);
-    let marks = [&issues, &tabs, &body, &log].map(|part| part.read(cx).marks.clone());
+    let foot = Part::of(|this, window, cx| (!this.on_log).then(|| this.status_bar(window, cx)), cx);
+    let marks = [&issues, &tabs, &body, &log, &foot].map(|part| part.read(cx).marks.clone());
     let moving = cx.new(|_| moving::Moving::new(marks.to_vec()));
-    Parts { issues, tabs, body, log, moving }
+    Parts { issues, tabs, body, log, foot, moving }
   }
 }
 
@@ -1266,8 +1268,7 @@ impl SagaWindow {
       .detach();
     }
     self.toast_wake = fade;
-    let status = (!self.on_log).then(|| self.status_bar(cx));
-    div().size_full().flex().flex_col().child(shown).children(status).into_any_element()
+    div().size_full().flex().flex_col().child(shown).into_any_element()
   }
 
   fn tab_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1291,18 +1292,8 @@ impl SagaWindow {
         this.show_tabs(SagaTabs { shown: index, ..this.tabs.clone() }, cx);
       })
     });
-    let toggled = window.clone();
     let toggled_log = window.clone();
-    let toggled_issues = window.clone();
     let on_close: Picked = Rc::new(move |index, _, cx| window.update(cx, |this, cx| this.close_tab(index, cx)));
-    let sidebar = self.sidebar_available().then(|| SidebarToggle {
-      open: self.sidebar_open,
-      on_toggle: Rc::new(move |_, cx| toggled.update(cx, |this, cx| this.toggle_sidebar(cx))),
-    });
-    let issues = (!self.on_log).then(|| SidebarToggle {
-      open: self.issues_open,
-      on_toggle: Rc::new(move |_, cx| toggled_issues.update(cx, |this, cx| this.toggle_issues(cx))),
-    });
     let log = SidebarToggle {
       open: self.on_log,
       on_toggle: Rc::new(move |_, cx| toggled_log.update(cx, |this, cx| this.toggle_log(cx))),
@@ -1315,8 +1306,6 @@ impl SagaWindow {
       scroll: self.tab_scroll.following(shown),
       on_show,
       on_close,
-      issues,
-      sidebar,
       reading: self.first_read.tab_bar(!self.tabs.tabs.is_empty()),
     })
   }
@@ -1326,11 +1315,11 @@ impl SagaWindow {
     self.backlogs.get(&tab.project).filter(|backlog| backlog.issues.is_some())
   }
 
-  fn toggle_issues(&mut self, cx: &mut Context<Self>) {
+  fn toggle_issues(&mut self, window: &Window, cx: &mut Context<Self>) {
     if self.on_log {
       return;
     }
-    self.issues_open = !self.issues_open;
+    self.issues_open = !self.issues_shown(f32::from(window.viewport_size().width));
     cx.notify();
   }
 
@@ -1404,7 +1393,7 @@ impl SagaWindow {
     }
     if let Some(parts) = self.parts.as_ref().filter(|_| self.clock.elapsed() >= CLOCK_STEP) {
       self.clock = std::time::Instant::now();
-      for part in [&parts.body, &parts.log] {
+      for part in [&parts.body, &parts.log, &parts.foot] {
         part.update(cx, |_, cx| cx.notify());
       }
     }
@@ -1413,17 +1402,17 @@ impl SagaWindow {
     self.take_asked(asked)
   }
 
-  fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+  fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
     if self.on_log {
       return;
     }
     if self.sidebar_available() {
-      self.sidebar_open = !self.sidebar_open;
+      self.sidebar_open = self.log_width(f32::from(window.viewport_size().width)).is_none();
       cx.notify();
     }
   }
 
-  fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+  fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
     let shown = self.shown_state();
     let event = match shown {
       Some(Project { event: Some(event), .. }) => Some(event),
@@ -1438,7 +1427,25 @@ impl SagaWindow {
       cx.notify();
     });
     let note = self.shown_preview().map(|read| read.note.as_str());
-    status_bar::status_bar(event, note, self.raw, toggle)
+    let window_width = f32::from(window.viewport_size().width);
+    let window = cx.entity();
+    let toggled = window.clone();
+    let issues = SidebarToggle {
+      open: self.issues_shown(window_width),
+      on_toggle: Rc::new(move |shown, cx| window.update(cx, |this, cx| this.toggle_issues(shown, cx))),
+    };
+    let run_log = self.sidebar_available().then(|| SidebarToggle {
+      open: self.log_width(window_width).is_some(),
+      on_toggle: Rc::new(move |shown, cx| toggled.update(cx, |this, cx| this.toggle_sidebar(shown, cx))),
+    });
+    let input = status_bar::StatusBarInput {
+      event,
+      note,
+      raw: self.raw,
+      issues: Some(issues),
+      run_log,
+    };
+    status_bar::status_bar(input, toggle)
   }
 
   fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<(usize, SignOffButtons)> {
@@ -1830,7 +1837,7 @@ impl Render for SagaWindow {
     let mut shown = div()
       .size_full()
       .flex()
-      .flex_row()
+      .flex_col()
       .bg(rgb(BACKGROUND))
       .font_family(style::SANS_FAMILY)
       .font_features(style::tabular_figures())
@@ -1838,8 +1845,6 @@ impl Render for SagaWindow {
       .text_size(px(14.))
       .line_height(px(14. * LINE_RATIO));
     let parts = self.parts.get_or_insert_with(|| Parts::new(cx)).clone();
-    let left = div().flex_1().min_w_0().h_full().flex().flex_col();
-    let left = left.child(cached(&parts.tabs, |style| style.flex_none().w_full().h(px(style::TOP_BAR_HEIGHT))));
     shown = shown
       .track_focus(&self.focus)
       .on_mouse_down(
@@ -1883,20 +1888,23 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(-1., window, cx)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
         .on_action(cx.listener(|this, _: &GoToActive, _, cx| this.go_to_active(cx)))
-        .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-        .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)))
+        .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)))
+        .on_action(cx.listener(|this, _: &ToggleIssues, window, cx| this.toggle_issues(window, cx)))
         .on_action(cx.listener(|this, _: &JumpToLatest, window, cx| this.glide_to_latest(window, cx)));
     }
-    let left = left.child(cached(&parts.body, |style| style.flex_1().w_full().min_h(px(0.))));
+    let tabs = cached(&parts.tabs, |style| style.flex_none().w_full().h(px(style::TOP_BAR_HEIGHT)));
+    let body = cached(&parts.body, |style| style.flex_1().min_w(px(0.)).h_full());
     let window_width = f32::from(window.viewport_size().width);
     let issues = (self.issues_shown(window_width) && self.shown_tab().is_some()).then(|| cached(&parts.issues, |style| style.flex_none().h_full().w(px(issues_sidebar::ISSUES_SIDEBAR_WIDTH))));
     let log = self.log_width(window_width).map(|width| cached(&parts.log, |style| style.flex_none().h_full().w(px(width))));
-    for (part, showing) in [(&parts.issues, issues.is_some()), (&parts.log, log.is_some())] {
+    let foot = (!self.on_log).then(|| cached(&parts.foot, |style| style.flex_none().w_full().h(px(style::FOOT_HEIGHT))));
+    for (part, showing) in [(&parts.issues, issues.is_some()), (&parts.log, log.is_some()), (&parts.foot, foot.is_some())] {
       if !showing {
         moving::forget(&part.read(cx).marks);
       }
     }
-    shown = shown.relative().children(issues).child(left).children(log).child(parts.moving.clone());
+    let columns = div().flex_1().w_full().min_h(px(0.)).flex().children(issues).child(body).children(log);
+    shown = shown.relative().child(tabs).child(columns).children(foot).child(parts.moving.clone());
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some() || self.viewing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));

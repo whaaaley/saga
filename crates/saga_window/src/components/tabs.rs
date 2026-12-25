@@ -3,7 +3,7 @@ use crate::components::close_button;
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::moving;
-use crate::icons::{BELL_PATH, CHECKED_PATH, ISSUES_OPEN_PATH, ISSUES_PATH, LOG_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, WARNING_PATH};
+use crate::icons::{BELL_PATH, CHECKED_PATH, LOG_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
 use crate::tabs::bar_shown;
@@ -99,8 +99,6 @@ pub struct TabBarInput {
   pub scroll: ScrollHandle,
   pub on_show: Picked,
   pub on_close: Picked,
-  pub issues: Option<SidebarToggle>,
-  pub sidebar: Option<SidebarToggle>,
   pub reading: Option<String>,
 }
 
@@ -109,24 +107,6 @@ pub type Toggled = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct SidebarToggle {
   pub open: bool,
   pub on_toggle: Toggled,
-}
-
-fn sidebar_toggle(id: &'static str, paths: (&str, &str), toggle: SidebarToggle) -> AnyElement {
-  let (path, color) = if toggle.open { (paths.0, TEXT) } else { (paths.1, MUTED) };
-  let on_toggle = toggle.on_toggle;
-  let icon = svg().path(String::from(path)).size(px(16.)).text_color(rgb(color));
-  let button = div()
-    .id(id)
-    .debug_selector(|| String::from(id))
-    .flex_none()
-    .size(px(32.))
-    .flex()
-    .items_center()
-    .justify_center()
-    .rounded(px(6.))
-    .cursor_pointer();
-  let button = if toggle.open { button.bg(rgb(SURFACE)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
-  button.child(icon).on_click(move |_, window, cx| on_toggle(window, cx)).into_any_element()
 }
 
 fn log_button(toggle: SidebarToggle, tabs: usize) -> AnyElement {
@@ -148,8 +128,6 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     scroll,
     on_show,
     on_close,
-    issues,
-    sidebar,
     reading,
   } = input;
   let log = log_button(log, tabs.len());
@@ -210,14 +188,12 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     bar = bar.child(button);
   }
   let row = div().flex().flex_none().w_full().items_center().gap_2().px_2().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
-  let issues = issues.map(|toggle| sidebar_toggle("issues-toggle", (ISSUES_OPEN_PATH, ISSUES_PATH), toggle));
-  let sidebar = sidebar.map(|toggle| sidebar_toggle("sidebar-toggle", (SIDEBAR_OPEN_PATH, SIDEBAR_PATH), toggle));
   let reading = reading.map(|text| {
     let spinner = div().debug_selector(|| String::from("tab-bar-reading-spinner")).child(moving::spinner(12., MUTED));
     let label = div().debug_selector(|| String::from("tab-bar-reading")).flex_none().flex().items_center().gap_1();
     label.text_xs().text_color(rgb(MUTED)).child(spinner).child(text)
   });
-  row.child(log).children(issues).child(bar).children(reading).children(sidebar).into_any_element()
+  row.child(log).child(bar).children(reading).into_any_element()
 }
 
 #[cfg(test)]
@@ -333,8 +309,6 @@ mod tests {
         scroll: ScrollHandle::new(),
         on_show: picked.clone(),
         on_close: picked,
-        issues: None,
-        sidebar: None,
         reading: self.0.clone(),
       };
       tab_bar(input)
@@ -371,8 +345,6 @@ mod tests {
         scroll: ScrollHandle::new(),
         on_show: Rc::new(|_, _, _| {}),
         on_close: Rc::new(|_, _, _| {}),
-        issues: None,
-        sidebar: None,
         reading: None,
       });
       div().w(px(700.)).child(tabs)

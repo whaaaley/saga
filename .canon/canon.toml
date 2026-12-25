@@ -1566,7 +1566,7 @@ claims = [
   { op = "matches", pattern = "the-tab-bar-always-shows" },
 ]
 why = """
-The tab bar shows with one tab too, so the sidebar toggle at its right end is always in reach.
+The tab bar shows with one tab too, so the window looks the same with one saga as with many.
 Since the move to canon it is checked in crates/saga_window/src/tabs.rs: matches `fn bar_shown\\(tabs: usize\\) -> bool \\{\\s*tabs > 0`.
 Decided by Dustin on 2026-12-08.
 """
