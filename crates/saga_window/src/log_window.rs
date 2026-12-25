@@ -582,6 +582,84 @@ fn a_window_asked_for_a_tab_opens_on_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_window_a_project_is_added_to_shows_its_tab_once_it_is_read(cx: &mut TestAppContext) {
+  let (window, cx) = opened(1000., SETTLED, cx);
+  let add = |projects: &[&str]| saga_format::launch::asked(&saga_format::launch::add_bytes(&projects.iter().map(PathBuf::from).collect::<Vec<_>>()));
+  let listed = |project: &str, names: &[&'static str]| {
+    let view = |name: &&str| {
+      (
+        Listed {
+          name: String::from(*name),
+          lifecycle: Lifecycle::Running,
+          run: 1,
+        },
+        running("CSV export: values that hold a comma"),
+        SignOffs::default(),
+      )
+    };
+    (PathBuf::from(project), Ok(names.iter().map(view).collect()))
+  };
+  let land = |cx: &mut VisualTestContext, results: Vec<crate::notices::Polled>| {
+    let open = vec![project(), PathBuf::from("/q"), PathBuf::from("/none")];
+    window.update(cx, |window, cx| window.polled((results, Vec::new()), open, 0, cx));
+    settle(cx);
+  };
+  window.update(cx, |window, _| window.projects = vec![project()]);
+  land(cx, vec![listed("/p", &["csv"])]);
+
+  window.update(cx, |window, _| window.take_asked(vec![add(&["/none", "/q"])]));
+  land(cx, vec![listed("/p", &["csv"]), listed("/none", &[])]);
+  assert!(window.read_with(cx, |window, _| window.on_log));
+  land(cx, vec![listed("/p", &["csv"]), listed("/none", &[]), listed("/q", &["pdf"])]);
+  assert!(draws(cx, "title"));
+  assert_eq!(shown_saga(&window, cx), "pdf");
+
+  window.update(cx, |window, _| window.take_asked(vec![add(&["/p"])]));
+  land(cx, vec![listed("/p", &["csv"]), listed("/none", &[]), listed("/q", &["pdf"])]);
+  assert_eq!(shown_saga(&window, cx), "csv");
+  assert_eq!(window.read_with(cx, |window, _| window.projects.clone()), [project(), PathBuf::from("/none"), PathBuf::from("/q")]);
+
+  let shown = window.read_with(cx, |window, _| window.tabs.shown);
+  window.update(cx, |window, cx| window.close_tab(shown, cx));
+  land(cx, vec![listed("/p", &["csv"]), listed("/none", &[]), listed("/q", &["pdf"])]);
+  assert_eq!(shown_saga(&window, cx), "pdf");
+  window.update(cx, |window, _| window.take_asked(vec![add(&["/p"])]));
+  land(cx, vec![listed("/p", &["csv"]), listed("/none", &[]), listed("/q", &["pdf"])]);
+  assert_eq!(shown_saga(&window, cx), "csv");
+}
+
+#[gpui::test]
+fn a_project_added_to_the_window_that_has_it_is_read_again(cx: &mut TestAppContext) {
+  let (window, cx) = opened(1000., SETTLED, cx);
+  window.update(cx, |window, _| window.projects = vec![project()]);
+  let asked = saga_format::launch::asked(&saga_format::launch::add_bytes(&[project()]));
+
+  let reread = window.update(cx, |window, _| window.take_asked(vec![asked]));
+
+  assert_eq!(reread, [project()]);
+}
+
+#[gpui::test]
+fn a_window_that_gets_the_focus_is_the_one_used_last(cx: &mut TestAppContext) {
+  let (window, cx) = opened(1000., SETTLED, cx);
+  let socket = std::env::temp_dir().join(format!("saga-focus-{}.sock", std::process::id()));
+  let lock = std::fs::File::create(socket.with_extension("lock")).unwrap();
+  let used = || lock.metadata().unwrap().modified().unwrap();
+  window.update(cx, |window, _| window.socket = Some(socket.clone()));
+  window.update_in(cx, |shown, window, cx| shown.follow_focus(window, cx));
+  cx.deactivate_window();
+  lock.set_modified(UNIX_EPOCH).unwrap();
+  cx.run_until_parked();
+  assert_eq!(used(), UNIX_EPOCH);
+
+  cx.update(|window, _| window.activate_window());
+  cx.run_until_parked();
+
+  assert!(used() > UNIX_EPOCH);
+  std::fs::remove_file(socket.with_extension("lock")).unwrap();
+}
+
+#[gpui::test]
 fn the_keys_that_scroll_the_list_scroll_the_log(cx: &mut TestAppContext) {
   let events: Vec<(u64, &str)> = vec![(MORNING, PASSED); 80];
   let (_, cx) = window_of(vec![read("csv", &events)], cx);

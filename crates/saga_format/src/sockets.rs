@@ -3,9 +3,26 @@ use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+
+pub fn date(socket: &Path) -> std::io::Result<()> {
+  fs::OpenOptions::new().write(true).open(socket.with_extension("lock"))?.set_modified(SystemTime::now())
+}
+
+pub fn newest_first(runtime: &Path) -> Vec<PathBuf> {
+  let entries = fs::read_dir(runtime).into_iter().flatten().flatten();
+  let mut found: Vec<(SystemTime, PathBuf)> = entries
+    .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with("saga-window") && name.ends_with(".sock")))
+    .map(|entry| {
+      let dated = fs::metadata(entry.path().with_extension("lock")).and_then(|lock| lock.modified());
+      (dated.unwrap_or(SystemTime::UNIX_EPOCH), entry.path())
+    })
+    .collect();
+  found.sort();
+  found.into_iter().rev().map(|(_, path)| path).collect()
+}
 
 pub fn listen(path: &Path) -> std::io::Result<UnixListener> {
   let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;

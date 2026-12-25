@@ -267,17 +267,16 @@ mod tests {
     assert_eq!(
       asked(&bytes),
       Asked {
-        all: false,
         projects: vec![project.clone()],
-        preview: Some((project, String::from("other/plan.toml")))
+        preview: Some((project, String::from("other/plan.toml"))),
+        ..Asked::default()
       }
     );
     assert_eq!(
       asked(b"/a\0/b\0"),
       Asked {
-        all: false,
         projects: vec![PathBuf::from("/a"), PathBuf::from("/b")],
-        preview: None
+        ..Asked::default()
       }
     );
   }

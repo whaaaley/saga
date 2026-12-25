@@ -17,6 +17,7 @@ fn asking(args: &[String]) -> anyhow::Result<Option<Vec<u8>>> {
   while let Some(word) = words.next() {
     match word.as_str() {
       "--all" => all = true,
+      "-a" => {}
       "-C" => match words.next() {
         Some(folder) => projects.push(folder.clone()),
         None => return Ok(None),

@@ -54,6 +54,7 @@ struct Watch {
 }
 
 pub(crate) struct Shared {
+  pub(crate) socket: Option<PathBuf>,
   pub(crate) received: Receiver<(Asked, Reply)>,
   pub(crate) link: Link,
 }
@@ -282,9 +283,15 @@ fn started(inside: &'static Inside, words: &[&str], requests: Sender<(Asked, Rep
   Ok(Watch { child, asks, heard })
 }
 
-pub(crate) fn shared(all: bool, projects: &[PathBuf], _: Option<(&Path, &str)>, alone: bool) -> Shared {
+pub(crate) fn added(_: &[PathBuf]) -> bool {
+  false
+}
+
+pub(crate) fn dated(_: &Option<PathBuf>) {}
+
+pub(crate) fn shared(_: Option<PathBuf>, all: bool, projects: &[PathBuf], _: Option<(&Path, &str)>, alone: bool) -> Shared {
   let (requests, received) = channel();
-  let Some(inside) = INSIDE.get() else { return Shared { received, link: None } };
+  let Some(inside) = INSIDE.get() else { return Shared { received, link: None, socket: None } };
   let named: Vec<String> = if all { vec![String::from("--all")] } else { projects.iter().map(|project| wsl::linux(project)).collect() };
   let mut words = if alone { vec!["env", "-u", "XDG_RUNTIME_DIR"] } else { Vec::new() };
   words.extend(["saga", "watch"]);
@@ -292,11 +299,15 @@ pub(crate) fn shared(all: bool, projects: &[PathBuf], _: Option<(&Path, &str)>, 
   match started(inside, &words, requests) {
     Ok(Watch { child, asks, heard }) => {
       drop(child);
-      Shared { received, link: Some((asks, heard)) }
+      Shared {
+        received,
+        link: Some((asks, heard)),
+        socket: None,
+      }
     }
     Err(trouble) => {
       told(&trouble);
-      Shared { received, link: None }
+      Shared { received, link: None, socket: None }
     }
   }
 }

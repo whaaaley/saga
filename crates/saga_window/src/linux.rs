@@ -1,7 +1,7 @@
 use crate::socket::{preview_sockets, socket_path};
 use crate::watch::{self, Batches, Sets};
 use crate::{keymap, parse, sound};
-use saga_format::launch::{Asked, launch_bytes, preview_bytes};
+use saga_format::launch::{Asked, add_bytes, launch_bytes, preview_bytes};
 use saga_format::sockets;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata, OpenOptions};
@@ -22,6 +22,7 @@ pub(crate) const PLAYER: &str = "paplay";
 pub(crate) const PLAYER_NAME: &str = "paplay";
 
 pub(crate) struct Shared {
+  pub(crate) socket: Option<PathBuf>,
   pub(crate) received: Receiver<(Asked, Reply)>,
   pub(crate) link: Link,
 }
@@ -111,7 +112,18 @@ pub(crate) fn answer(replies: Vec<Reply>) {
   sockets::answer(replies);
 }
 
-pub(crate) fn shared(all: bool, projects: &[PathBuf], previewing: Option<(&Path, &str)>, alone: bool) -> Shared {
+pub(crate) fn added(projects: &[PathBuf]) -> bool {
+  let bytes = add_bytes(projects);
+  env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| sockets::newest_first(Path::new(&runtime)).iter().any(|path| sockets::send_bytes(path, &bytes)))
+}
+
+pub(crate) fn dated(socket: &Option<PathBuf>) {
+  if let Some(Err(error)) = socket.as_deref().map(sockets::date) {
+    eprintln!("warning: cannot date this window: {}", error);
+  }
+}
+
+pub(crate) fn shared(kept: Option<PathBuf>, all: bool, projects: &[PathBuf], previewing: Option<(&Path, &str)>, alone: bool) -> Shared {
   let runtime = env::var_os("XDG_RUNTIME_DIR");
   if let Some((project, argument)) = previewing {
     let bytes = preview_bytes(project, argument);
@@ -119,7 +131,7 @@ pub(crate) fn shared(all: bool, projects: &[PathBuf], previewing: Option<(&Path,
       exit(0);
     }
   }
-  let socket = socket_path(runtime.as_deref(), all, projects).filter(|_| !alone);
+  let socket = kept.or_else(|| socket_path(runtime.as_deref(), all, projects)).filter(|_| !alone);
   let asking = launch_bytes(projects, previewing);
   let listener = match &socket {
     Some(path) if sockets::send_bytes(path, &asking) => exit(0),
@@ -137,7 +149,8 @@ pub(crate) fn shared(all: bool, projects: &[PathBuf], previewing: Option<(&Path,
   if let Some(listener) = listener {
     std::thread::spawn(move || sockets::receive(listener, requests));
   }
-  Shared { received, link: () }
+  dated(&socket);
+  Shared { received, link: (), socket }
 }
 
 pub(crate) fn start_watcher(_: Link, sets: Sets) -> Batches {

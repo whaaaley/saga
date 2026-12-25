@@ -285,10 +285,11 @@ fn saga_window_joins_the_window_open_on_windows() {
   let place = Place::new();
   let mut watch = place.ready(&["--all"]);
   let (project, other) = (format!("sent {}", place.at("project").display()), format!("sent {}", place.at("other").display()));
-  let joins: [(&[&str], &[&str]); 4] = [
+  let joins: [(&[&str], &[&str]); 5] = [
     (&["window", "../other", "."], &[&other, &project]),
     (&["window"], &[&project]),
     (&["window", "-C", "../other"], &[&other]),
+    (&["window", "-a", "../other"], &[&other]),
     (&["window", "--all"], &["all"]),
   ];
 

@@ -133,7 +133,7 @@ fn main() {
             cx.background_executor().timer(BUILD_POLL).await;
             let stepped = this.update(cx, |preview: &mut Preview, _| {
               if let Some((inode, executable, shown)) = preview.newer_build() {
-                eprintln!("{}", sign_off::restart(&executable, false, &[shown], &mut || {}));
+                eprintln!("{}", sign_off::restart(&executable, false, None, &[shown], &mut || {}));
                 preview.keep_running(inode);
               }
             });

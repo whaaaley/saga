@@ -10,7 +10,7 @@ use crate::{parse, sign_off, socket, version, watch};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub(crate) const USAGE: &str = "usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...] | saga-window --preview <saga> | saga-window --version";
+pub(crate) const USAGE: &str = "usage: saga-window [--all | -a] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...] | saga-window --preview <saga> | saga-window --version";
 
 pub(crate) fn projects(args: &[String]) -> Result<Vec<PathBuf>, String> {
   if args.is_empty() {
@@ -50,6 +50,8 @@ pub(crate) struct Launch {
   pub(crate) tab: Option<String>,
   pub(crate) show: Option<Row>,
   pub(crate) all: bool,
+  pub(crate) add: bool,
+  pub(crate) socket: Option<PathBuf>,
   pub(crate) preview: Option<String>,
 }
 
@@ -68,7 +70,7 @@ pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   if args.iter().any(|word| word == "--version" || word == "-v") {
     return Err(usage());
   }
-  let (mut tab, mut show, mut all, mut rest, mut preview) = (None, None, false, Vec::new(), None);
+  let (mut tab, mut show, mut all, mut add, mut rest, mut preview, mut socket) = (None, None, false, false, Vec::new(), None, None);
   let mut words = args.iter();
   while let Some(word) = words.next() {
     match word.as_str() {
@@ -76,6 +78,8 @@ pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
       "--preview" => return Err(usage()),
       "--tab" => tab = Some(words.next().ok_or_else(usage)?.clone()),
       "--all" => all = true,
+      "-a" => add = true,
+      "--socket" => socket = Some(PathBuf::from(words.next().ok_or_else(usage)?)),
       "-C" => rest.push(words.next().ok_or_else(usage)?.clone()),
       "--show" => show = Some(row(words.next().ok_or_else(usage)?).ok_or_else(usage)?),
       _ => rest.push(word.clone()),
@@ -87,9 +91,24 @@ pub(crate) fn launch(args: &[String]) -> Result<Launch, String> {
   if preview.is_some() && (tab.is_some() || all || !rest.is_empty()) {
     return Err(usage());
   }
+  if add && (tab.is_some() || all || preview.is_some()) {
+    return Err(usage());
+  }
   let projects = projects(&rest)?;
 
-  Ok(Launch { projects, tab, show, all, preview })
+  Ok(Launch {
+    projects,
+    tab,
+    show,
+    all,
+    add,
+    socket,
+    preview,
+  })
+}
+
+pub(crate) fn added_tab(tabs: &[SagaTab], added: &[PathBuf]) -> Option<usize> {
+  added.iter().find_map(|project| tabs.iter().position(|tab| tab.project == *project))
 }
 
 pub(crate) fn launched_tab(projects: &[(PathBuf, Vec<Listed>)], saga: &str) -> Result<SagaTab, String> {
@@ -913,14 +932,17 @@ mod tests {
   fn the_replacement_is_given_every_watched_project_in_order() {
     let projects = vec![std::path::PathBuf::from("/a"), std::path::PathBuf::from("/b c")];
 
-    assert_eq!(sign_off::restart_arguments(false, &projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
+    assert_eq!(sign_off::restart_arguments(false, None, &projects), vec![std::ffi::OsString::from("/a"), std::ffi::OsString::from("/b c")]);
   }
 
   #[test]
   fn the_replacement_of_a_window_on_every_project_watches_every_project() {
     let projects = vec![std::path::PathBuf::from("/a")];
 
-    assert_eq!(sign_off::restart_arguments(true, &projects), vec![std::ffi::OsString::from("--all"), std::ffi::OsString::from("/a")]);
+    assert_eq!(
+      sign_off::restart_arguments(true, Some(Path::new("/run/w.sock")), &projects),
+      ["--all", "--socket", "/run/w.sock", "/a"].map(std::ffi::OsString::from)
+    );
   }
 
   #[test]

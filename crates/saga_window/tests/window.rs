@@ -72,7 +72,7 @@ fn saga_window_runs_the_window_beside_it_and_exits_as_it_does() {
   let ended = runtime.saga(&["window", "Cargo.toml"]);
 
   assert_eq!(ended.code, Some(2));
-  assert!(ended.stderr.contains("usage: saga-window [--all] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]"));
+  assert!(ended.stderr.contains("usage: saga-window [--all | -a] [-C <dir>]... [--tab <saga> [--show <step|chapter:k|milestone:k>]] [<project>...]"));
 }
 
 #[test]
@@ -120,6 +120,17 @@ impl Runtime {
   // Runs with no display in its own process group under the deadline, with standard error written to a file, so
   // neither a window that would open nor a descendant holding a pipe can hang the test.
   fn run(&self, command: &mut Command) -> Ended {
+    self.run_until(command, || false)
+  }
+
+  // The lock file of the window that listens in this folder.
+  fn lock(&self) -> Option<std::path::PathBuf> {
+    let found = std::fs::read_dir(&self.folder).unwrap().flatten().map(|entry| entry.path());
+    found.into_iter().find(|path| path.extension().is_some_and(|extension| extension == "sock")).map(|path| path.with_extension("lock"))
+  }
+
+  // Runs as `run` does, and ends the program as soon as `done` holds.
+  fn run_until(&self, command: &mut Command, done: impl Fn() -> bool) -> Ended {
     use std::os::unix::process::CommandExt;
     let stderr_path = self.folder.join("stderr");
     let stderr_file = std::fs::File::create(&stderr_path).unwrap();
@@ -143,7 +154,7 @@ impl Runtime {
       if let Some(status) = child.try_wait().unwrap() {
         break status.code();
       }
-      if std::time::Instant::now() > deadline {
+      if done() || std::time::Instant::now() > deadline {
         break None;
       }
       std::thread::sleep(std::time::Duration::from_millis(50));
@@ -176,10 +187,27 @@ impl Listening {
     Listening::answering_after(name, 0)
   }
 
+  // A window opened on some projects of its own, which had the focus `ago` seconds before now.
+  fn beside(&self, socket: &str, ago: u64) -> std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> {
+    let sent = Listening::at(self.runtime.folder.join(socket), 0);
+    self.used(socket, ago);
+    sent
+  }
+
+  fn used(&self, socket: &str, ago: u64) {
+    let lock = std::fs::File::create(self.runtime.folder.join(socket).with_extension("lock")).unwrap();
+    lock.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(ago)).unwrap();
+  }
+
   fn answering_after(name: &str, silent: usize) -> Listening {
-    use std::io::{Read, Write};
     let runtime = Runtime::new(name);
-    let listener = std::os::unix::net::UnixListener::bind(runtime.folder.join("saga-window.sock")).unwrap();
+    let sent = Listening::at(runtime.folder.join("saga-window.sock"), silent);
+    Listening { runtime, sent }
+  }
+
+  fn at(socket: std::path::PathBuf, silent: usize) -> std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>> {
+    use std::io::{Read, Write};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
     let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let recording = sent.clone();
     std::thread::spawn(move || {
@@ -194,7 +222,7 @@ impl Listening {
         }
       }
     });
-    Listening { runtime, sent }
+    sent
   }
 
   // Everything each connection sent, in order.
@@ -273,4 +301,66 @@ fn saga_window_forwards_through_the_running_window_and_exits_0() {
 
   assert_eq!(ended.code, Some(0), "{}", ended.stderr);
   assert_eq!(listening.received(), format!("{}\0", absolute(".")).into_bytes());
+}
+
+#[test]
+fn a_project_is_added_to_the_window_that_had_the_focus_last() {
+  let listening = Listening::new("add-focus");
+  listening.used("saga-window.sock", 60);
+  let last = listening.beside("saga-window-00000000000000aa.sock", 5);
+  let earlier = listening.beside("saga-window-00000000000000bb.sock", 600);
+  // A window that is gone leaves its socket, here with the newest date.
+  drop(std::os::unix::net::UnixListener::bind(listening.runtime.folder.join("saga-window-00000000000000cc.sock")).unwrap());
+  listening.used("saga-window-00000000000000cc.sock", 0);
+
+  let ended = listening.runtime.saga(&["window", "-a", "src", "-C", "."]);
+
+  assert_eq!((ended.code, ended.stderr.as_str()), (Some(0), ""));
+  let wanted = format!("\u{3}{}\0{}\0", absolute("src"), absolute(".")).into_bytes();
+  assert_eq!(last.lock().unwrap().clone(), vec![wanted]);
+  assert!(listening.connections().is_empty() && earlier.lock().unwrap().is_empty());
+}
+
+// A window that restarts onto a new build listens where it did, however many projects were added to it.
+#[test]
+fn a_restarted_window_keeps_the_socket_it_was_opened_on() {
+  let listening = Listening::new("add-restart");
+  let socket = listening.runtime.folder.join("saga-window-00000000000000aa.sock");
+  let kept = listening.beside("saga-window-00000000000000aa.sock", 5);
+
+  let ended = listening.runtime.window(&["--socket", socket.to_str().unwrap(), ".", "src"]);
+
+  assert_eq!((ended.code, ended.stderr.as_str()), (Some(0), ""));
+  assert_eq!(kept.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn adding_with_no_window_open_opens_one() {
+  let runtime = Runtime::new("add-none");
+  let window = || {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_saga-window"));
+    command.args(["-a", "."]);
+    command
+  };
+
+  let ended = runtime.run_until(&mut window(), || runtime.lock().is_some());
+  assert!(runtime.lock().is_some(), "{:?} {}", ended.code, ended.stderr);
+
+  // It is the window used last from the moment it listens, whatever date an earlier one left.
+  let lock = runtime.lock().unwrap();
+  let used = || std::fs::metadata(&lock).unwrap().modified().unwrap().elapsed().unwrap_or_default();
+  let hour = std::time::Duration::from_secs(3600);
+  std::fs::File::options().write(true).open(&lock).unwrap().set_modified(std::time::SystemTime::now() - hour).unwrap();
+  let ended = runtime.run_until(&mut window(), || used() < hour / 2);
+  assert!(used() < hour / 2, "{:?} {}", ended.code, ended.stderr);
+}
+
+#[test]
+fn adding_beside_another_way_to_open_is_refused() {
+  let runtime = Runtime::new("add-usage");
+  for args in [&["-a", "--all"][..], &["-a", "--tab", "plan"], &["-a", "--preview", "plan"], &["-a", "--tab", "plan", "--show", "1"]] {
+    let ended = runtime.window(args);
+    assert_eq!(ended.code, Some(2), "{:?}", args);
+    assert!(ended.stderr.starts_with("usage: "), "{}", ended.stderr);
+  }
 }

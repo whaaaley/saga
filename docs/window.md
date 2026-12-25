@@ -21,6 +21,7 @@ The [Reference](#reference) after it holds the exact rules, for someone changing
 | `saga window <project>...` | the sagas of each project named |
 | `saga window -C <project>` | the same, written the way `git -C` takes a folder |
 | `saga window --all` | every saga you have started on this machine |
+| `saga window -a <project>...` | each project named, added to the window you used last |
 
 Opening the same projects again brings no second window: the one already open takes the request.
 
@@ -92,7 +93,7 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 ### Which projects a window shows
 
 - `saga window [<project>...]`, or `saga-window` directly, shows the sagas running in each project. Each path is resolved from the current directory, and none means the current directory.
-- A window shows the projects it was opened on and no others, however many other projects run sagas.
+- A window shows the projects it was opened on, those [added to it](#adding-to-the-window-used-last) and no others, however many other projects run sagas.
 - `-C <dir>` is the same as giving `<dir>` bare, and may repeat. A `-C` without its folder exits 2 with the usage.
 - `--all` opens the one window for every project the registry lists, beside any given.
 - `saga window` runs the `saga-window` beside the `saga` executable, or else the one on the PATH, and exits as it does. When neither runs it exits 2 and prints one line on standard error: `saga: saga-window not found; install it with cargo install --path crates/saga_window`.
@@ -110,6 +111,19 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - A socket left by a crashed window refuses the connection, so the new window removes it and listens in its place. It holds the lock file `saga-window.lock` beside the socket meanwhile, so two windows starting together never both listen.
 - Any other file at the socket's path is left alone, and `saga-window` prints why and exits 2.
 - Sharing holds within one `$XDG_RUNTIME_DIR`, so each user's session has its own window. With it unset, every run opens its own window and listens on nothing, since no other folder holds the socket safely.
+
+### Adding to the window used last
+
+- `saga window -a [<project>...]` sends its projects to the window that had the keyboard focus last, whichever projects that window was opened on. No project named means the current directory. It exits 0 once the window has added them.
+- The window shows the tab of the first project sent that has one, opening the tab again when you had closed it. When none has a started saga, the view stays as it is, and a tab comes once a saga starts there.
+- The window is not brought to the front: a program on Wayland can't raise another program's window.
+- A project the window already watches is not added twice.
+- An added project stays until the window closes, also when the window restarts onto a new build. It then listens on the socket it had before, passed to the new build as `--socket <path>`, so `saga window` in the project it was opened on still finds it.
+- Every window dates the lock file beside its socket when it starts to listen and each time it gets the focus. `-a` tries the sockets in `$XDG_RUNTIME_DIR` from the newest date to the oldest, and one a closed window left refuses at once.
+- With no window to answer, `-a` opens one on its projects, as `saga window` does without it.
+- `-C <dir>` names a project beside `-a` as it does without it.
+- `-a` beside `--all`, `--tab`, `--show` or `--preview` exits 2 with the usage.
+- To the [window on Windows](windows.md), `saga window -a` sends its projects as `saga window` does, and the view there stays as it is.
 
 ### The registry behind `--all`
 

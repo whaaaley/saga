@@ -304,6 +304,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 ### The window
 
 `saga window` shows the sagas of the project you are in, and `saga window --all` those of all your projects.
+`saga window -a <project>` adds a project to the window you used last.
 
 - It opens on a log of every saga in it: each step and chapter as it passes, what a review found, and what waits for you, newest first. Click a line to go to that step.
 - Each saga has a tab, where every step is listed under its chapter with its gate, and with each round of findings a review gave.

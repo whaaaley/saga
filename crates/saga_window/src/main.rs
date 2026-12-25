@@ -161,6 +161,8 @@ enum Going {
 struct SagaWindow {
   launching: Option<tabs::Launching>,
   opening: Option<SagaTab>,
+  adding: Vec<PathBuf>,
+  socket: Option<PathBuf>,
   all: bool,
   projects: Vec<PathBuf>,
   watching: Vec<PathBuf>,
@@ -309,6 +311,8 @@ impl SagaWindow {
     SagaWindow {
       launching: None,
       opening: None,
+      adding: Vec::new(),
+      socket: None,
       all: false,
       projects: Vec::new(),
       watching: Vec::new(),
@@ -975,6 +979,15 @@ impl SagaWindow {
     }
   }
 
+  fn follow_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    cx.observe_window_activation(window, |shown, window, _| {
+      if window.is_window_active() {
+        system::dated(&shown.socket);
+      }
+    })
+    .detach();
+  }
+
   fn check_build(&mut self) {
     let standing = sign_off::standing_at(&self.executable);
     let Some(inode) = sign_off::replacement(self.started_build, standing, !self.busy.is_empty(), self.failed_build) else {
@@ -982,7 +995,8 @@ impl SagaWindow {
     };
     let projects = self.projects.clone();
     let executable = self.executable.clone();
-    let reason = sign_off::restart(&executable, self.all, &projects, &mut || self.save_layout());
+    let socket = self.socket.clone();
+    let reason = sign_off::restart(&executable, self.all, socket.as_deref(), &projects, &mut || self.save_layout());
     eprintln!("warning: {}", reason);
     self.failed_build = Some(inode);
   }
@@ -1369,16 +1383,20 @@ impl SagaWindow {
   }
 
   fn take_asked(&mut self, asked: Vec<launch::Asked>) -> Vec<PathBuf> {
-    let mut previewed = Vec::new();
+    let mut reread = Vec::new();
     for asked in asked {
       self.all |= asked.all;
+      if asked.add {
+        self.adding.clone_from(&asked.projects);
+        reread.extend(asked.projects.iter().cloned());
+      }
       self.projects = socket::with_requested(&self.projects, asked.projects);
       if let Some((project, argument)) = asked.preview {
-        previewed.push(project.clone());
+        reread.push(project.clone());
         self.open_preview(project, argument);
       }
     }
-    previewed
+    reread
   }
 
   fn begin_poll(&mut self, asked: Vec<launch::Asked>, trouble: Option<String>, cx: &mut Context<Self>) -> Vec<PathBuf> {
@@ -2104,6 +2122,7 @@ impl SagaWindow {
 
   fn polled(&mut self, (results, heard): (Vec<Polled>, Vec<HeardPoll>), open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
     let mut found = tabs::unwatched(&self.tabs, &open);
+    let added_read = self.adding.iter().all(|added| results.iter().any(|(project, _)| project == added));
     self.watching = open;
     let notice_polls = notices::notice_polls(&results);
     self.hear(&results, &heard);
@@ -2160,7 +2179,7 @@ impl SagaWindow {
     }
     self.listing = listing;
     let mut still = layout::still_closed(&self.layout.closed, &found);
-    still.retain(|(tab, _)| Some(tab) != self.opening.as_ref());
+    still.retain(|(tab, _)| Some(tab) != self.opening.as_ref() && !self.adding.contains(&tab.project));
     let reopened = still != self.layout.closed;
     self.layout.closed = still;
     self.tabs.closed = self.layout.closed.iter().map(|(tab, _)| tab.clone()).collect();
@@ -2180,6 +2199,10 @@ impl SagaWindow {
     if let Some(index) = self.opening.as_ref().and_then(|opening| self.tabs.tabs.iter().position(|tab| tab == opening)) {
       self.tabs.shown = index;
       self.opening = None;
+      self.on_log = false;
+    }
+    if added_read && let Some(index) = tabs::added_tab(&self.tabs.tabs, &std::mem::take(&mut self.adding)) {
+      self.tabs.shown = index;
       self.on_log = false;
     }
     if self.tabs.tabs.get(self.tabs.shown) != was_shown.as_ref() {
@@ -2344,7 +2367,10 @@ fn main() {
       exit(2);
     }
   };
-  let system::Shared { received, link } = system::shared(all, &projects, previewing.as_ref().map(|(project, argument)| (project.as_path(), argument.as_str())), opening.is_some());
+  if launch.add && system::added(&projects) {
+    return;
+  }
+  let system::Shared { received, link, socket } = system::shared(launch.socket, all, &projects, previewing.as_ref().map(|(project, argument)| (project.as_path(), argument.as_str())), opening.is_some());
   let (player, warning) = sound::configured_player(env::var_os("XDG_CONFIG_HOME").as_deref(), env::var_os("HOME").as_deref());
   if let Some(line) = warning {
     eprintln!("{}", line);
@@ -2409,7 +2435,7 @@ fn main() {
           loop {
             let (asked, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
             let added = |window: &mut SagaWindow, cx: &mut Context<SagaWindow>| {
-              let previewed = window.begin_poll(asked, system::trouble(), cx);
+              let reread = window.begin_poll(asked, system::trouble(), cx);
               (
                 window.all,
                 window.projects.clone(),
@@ -2417,11 +2443,11 @@ fn main() {
                 window.selected.clone(),
                 window.previews.clone(),
                 window.preview_reads.keys().cloned().collect::<HashSet<SagaTab>>(),
-                previewed,
+                reread,
               )
             };
-            let Ok((all, given, started, selected, previews, previews_read, previewed)) = this.update(cx, added) else { break };
-            changed.extend(previewed);
+            let Ok((all, given, started, selected, previews, previews_read, reread)) = this.update(cx, added) else { break };
+            changed.extend(reread);
             system::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
             let registered = registry.filter(|_| all).and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
@@ -2572,13 +2598,13 @@ fn main() {
               window.polled(results, open, started, cx);
               window.close_stale_dialog(cx);
               let (late, senders): (Vec<launch::Asked>, Vec<system::Reply>) = received.try_iter().unzip();
-              let previewed = window.take_asked(late);
+              let reread = window.take_asked(late);
               system::answer(senders);
               window.check_build();
-              previewed
+              reread
             };
-            let Ok(previewed) = this.update(cx, settled) else { break };
-            changed.extend(previewed);
+            let Ok(reread) = this.update(cx, settled) else { break };
+            changed.extend(reread);
             let batch = next_batch(&batches, cx).await;
             woken = batch.as_ref().is_none_or(|found| !found.projects.is_empty());
             if let Some(found) = &batch {
@@ -2594,6 +2620,7 @@ fn main() {
           on_log: opening.is_none(),
           opening,
           all,
+          socket,
           projects,
           layout_file: layout_file.clone(),
           layout: layout.clone(),
@@ -2608,6 +2635,7 @@ fn main() {
         if let Some((project, argument)) = previewing.clone() {
           shown.open_preview(project, argument);
         }
+        shown.follow_focus(window, cx);
         shown
       })
     });

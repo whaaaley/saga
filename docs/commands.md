@@ -772,6 +772,7 @@ Edits that break a run:
 ### `saga window`
 
 `saga window [--all] [-C <dir>]... [<project>...]` opens [the window](window.md) on the given projects alone.
+`saga window -a [-C <dir>]... [<project>...]` adds them to [the window used last](window.md#adding-to-the-window-used-last).
 
 #### Opening on one row, for a screenshot
 
@@ -796,7 +797,7 @@ Edits that break a run:
 - It sends the project and the saga argument first to the `--all` window's socket, `$XDG_RUNTIME_DIR/saga-window.sock`, then to the socket of a window opened on the current project alone, `saga-window-<hash>.sock` for that one-project set. A window opened on another set of projects, the current one among them, has another socket and is not asked.
 - The first window that answers adds the project to its list when it lacks it, opens the tab and shows it, or only shows it when that preview is already open. The command exits 0.
 - When neither answers, a new window opens on the current project alone, listening on that project's socket as `saga window` there would, with its usual tabs and the preview tab shown first.
-- `--preview` with no saga, given twice, or with `--tab`, `--show`, `--all`, `-C` or a project exits 2 with the usage before the window opens, since the preview's project is the current directory.
+- `--preview` with no saga, given twice, or with `--tab`, `--show`, `--all`, `-a`, `-C` or a project exits 2 with the usage before the window opens, since the preview's project is the current directory.
 
 What the tab reads:
 
