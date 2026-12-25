@@ -1,7 +1,7 @@
 use super::samples;
 use super::samples::Saga;
 use super::{Component, Draw, State};
-use crate::columns::Columns;
+use crate::columns::{Columns, Widths};
 use crate::components::agent_output::AgentRun;
 use crate::components::agent_sidebar::{Entry, Prepared, SidebarInput, SidebarLog};
 use crate::components::band::BandInput;
@@ -145,11 +145,7 @@ fn saga_header(saga: &Saga) -> AnyElement {
 }
 
 fn columns_in(width: f32, saga: &Saga, cx: &App) -> Columns {
-  Columns {
-    list: width,
-    narrow: columns::narrow(width, width),
-    ..columns::list_columns(cx, &saga.status.chapters)
-  }
+  columns::list_columns(cx, &saga.status.chapters, Widths { window: width, list: width })
 }
 
 fn saga_band(width: f32, saga: &Saga, scroll: &Scroll, input: BandInput, cx: &App) -> AnyElement {
@@ -215,7 +211,7 @@ fn rows_state(name: &'static str, status: &'static str, current: &'static str, a
   let saga = samples::saga(1, status, current);
   state(name, COLUMN, None, move |_, cx| {
     let rows = listed(&saga, None);
-    let mut drawing = drawn(&rows, columns::list_columns(cx, &saga.status.chapters));
+    let mut drawing = drawn(&rows, columns_in(COLUMN, &saga, cx));
     adjust(&mut drawing);
     column_of(&rows, &drawing)
   })
@@ -225,7 +221,7 @@ fn skipped_state(name: &'static str, status: &'static str) -> State {
   let saga = samples::saga(1, status, "");
   state(name, COLUMN, None, move |_, cx| {
     let rows = list_rows::folded(list_rows::saga_rows(&saga.status, None), &HashSet::from([(6, 1)]));
-    column_of(&rows, &drawn(&rows, columns::list_columns(cx, &saga.status.chapters)))
+    column_of(&rows, &drawn(&rows, columns_in(COLUMN, &saga, cx)))
   })
 }
 
@@ -431,7 +427,7 @@ fn covered_saga_view() -> State {
     let band = saga_band(COLUMN, &saga, &scroll, band_input(&saga), cx);
     let chapters = &saga.status.chapters;
     let pill = go_to::list_pill(&lazy, chapters).zip(go_to::pill_label(chapters)).map(|(toward, label)| pill::go_to_pill(label, toward, Rc::new(|_, _, _| {})));
-    let area = list_area(&saga, &lazy, columns::list_columns(cx, chapters)).children(pill);
+    let area = list_area(&saga, &lazy, columns_in(COLUMN, &saga, cx)).children(pill);
     let nothing: toasts::Dismissed = Rc::new(|_, _, _| {});
     let toast = toasts::toast_stack(vec![toast_card(1, ToastKind::Waiting, "Step waiting for you", "saga: release", true)], TOAST_TOP, nothing.clone(), nothing);
     let view = saga_view::saga_view(saga_header(&saga), None, area, band, Some(toast));
@@ -591,7 +587,7 @@ fn lists() -> Vec<State> {
     let saga = samples::saga(code, status, current);
     let lazy = synced(&saga, from_top);
     state(name, COLUMN, Some(480.), move |_, cx| {
-      div().size_full().flex().flex_col().child(list_area(&saga, &lazy, columns::list_columns(cx, &saga.status.chapters))).into_any_element()
+      div().size_full().flex().flex_col().child(list_area(&saga, &lazy, columns_in(COLUMN, &saga, cx))).into_any_element()
     })
   };
   vec![
@@ -606,7 +602,7 @@ fn headings() -> Vec<State> {
     let saga = samples::saga(1, status, "");
     state(name, COLUMN, None, move |_, cx| {
       let rows: Vec<ListRow> = listed(&saga, None).into_iter().filter(|row| matches!(row, ListRow::Milestone(_) | ListRow::Header(_))).collect();
-      column_of(&rows, &drawn(&rows, columns::list_columns(cx, &saga.status.chapters)))
+      column_of(&rows, &drawn(&rows, columns_in(COLUMN, &saga, cx)))
     })
   };
   let kinds = state("Kind colors", COLUMN, None, |_, _| {
@@ -654,7 +650,7 @@ fn stopped_steps() -> Vec<State> {
     let saga = samples::saga(3, status, "");
     state(name, COLUMN, None, move |_, cx| {
       let rows = listed(&saga, Some(number));
-      let mut drawing = drawn(&rows, columns::list_columns(cx, &saga.status.chapters));
+      let mut drawing = drawn(&rows, columns_in(COLUMN, &saga, cx));
       let mut pair = SignOffButtons {
         row: Some(number),
         ..buttons(crate::sign_off::LABELS, AMBER)
@@ -746,7 +742,7 @@ impl LongSaga {
       current: self.saga.current.clone(),
       state: self.saga.state,
     };
-    let columns = self.lazy.sync_saga(&shown.status, None, &[], true, cx);
+    let columns = self.lazy.sync_saga(&shown.status, None, &[], true, Widths { window: COLUMN, list: COLUMN }, cx);
     if let Some(to) = self.sweep.step(self.lazy.scroll.scrolled(), self.lazy.scroll.overflow(), Instant::now()) {
       self.lazy.scroll.jump(to);
     }

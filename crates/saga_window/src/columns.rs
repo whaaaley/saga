@@ -41,12 +41,28 @@ pub(crate) fn measure(cx: &App, text: &str, size: f32, weight: FontWeight) -> f3
   text.chars().filter_map(|ch| system.advance(id, px(size), ch).ok()).map(|advance| f32::from(advance.width)).sum()
 }
 
-pub(crate) fn list_columns(cx: &App, chapters: &[ChapterLine]) -> Columns {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Widths {
+  pub(crate) window: f32,
+  pub(crate) list: f32,
+}
+
+impl Columns {
+  pub(crate) fn within(self, widths: Widths) -> Columns {
+    Columns {
+      list: widths.list,
+      narrow: narrow(widths.window, widths.list),
+      ..self
+    }
+  }
+}
+
+pub(crate) fn list_columns(cx: &App, chapters: &[ChapterLine], widths: Widths) -> Columns {
   let numbers = chapters.iter().map(|chapter| chapter.number.to_string());
   let words = chapters.iter().filter_map(|chapter| chapter.mark).map(|mark| String::from(parse::mark_word(mark)));
   Columns {
-    list: 0.,
-    narrow: false,
+    list: widths.list,
+    narrow: narrow(widths.window, widths.list),
     number: widest(numbers, &|text| measure(cx, text, 14., FontWeight::SEMIBOLD)),
     key: 0.,
     mark: mark_column(widest(words, &|text| measure(cx, text, 12., FontWeight::NORMAL))),

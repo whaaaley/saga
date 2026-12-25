@@ -1,5 +1,5 @@
 use crate::columns;
-use crate::columns::Columns;
+use crate::columns::{Columns, Widths};
 use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::fade_height;
@@ -162,7 +162,7 @@ impl LazyList {
     }
   }
 
-  pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, asking: Option<usize>, screens: &[(usize, Vec<Screen>)], from_top: bool, cx: &App) -> Columns {
+  pub(crate) fn sync_saga(&mut self, status: &Arc<Status>, asking: Option<usize>, screens: &[(usize, Vec<Screen>)], from_top: bool, widths: Widths, cx: &App) -> Columns {
     if self.made.as_ref().is_some_and(|made| made.status.name != status.name) {
       self.open.clear();
       self.texts.clear();
@@ -172,11 +172,11 @@ impl LazyList {
       && from_top == self.from_top
     {
       self.estimate.keep(&self.state, false);
-      return made.columns;
+      return made.columns.within(widths);
     }
     let rows = folded(saga_rows(status, asking), &self.open);
     self.sync(crate::screens::with_screens(rows, screens), from_top);
-    let columns = columns::list_columns(cx, &status.chapters);
+    let columns = columns::list_columns(cx, &status.chapters, widths);
     self.made = Some(Made {
       status: status.clone(),
       asking,
@@ -438,6 +438,8 @@ pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
+
+  const WIDTHS: Widths = Widths { window: 1280., list: 1280. };
 
   #[test]
   fn a_clean_round_draws_no_findings_as_a_passed_row_under_its_label() {
@@ -998,7 +1000,7 @@ pub(crate) mod tests {
       }
     }
     for width in [100., 100., 300., 300.] {
-      cx.update(|_, cx| lazy.sync_saga(&status, None, &[], true, cx));
+      cx.update(|_, cx| lazy.sync_saga(&status, None, &[], true, WIDTHS, cx));
       let view = (lazy.state.clone(), lazy.rows.clone());
       cx.draw(point(px(0.), px(0.)), size(px(width), px(100.)), move |_, cx| cx.new(|_| Shown(view.0, view.1)).into_any_element());
     }
@@ -1021,7 +1023,7 @@ pub(crate) mod tests {
     let (first, second) = (held("Sign off"), held("Sign off again"));
     let mut lazy = LazyList::new(true);
     let mut rows = |status: &Arc<Status>, asking: Option<usize>| {
-      cx.update(|cx| lazy.sync_saga(status, asking, &[], true, cx));
+      cx.update(|cx| lazy.sync_saga(status, asking, &[], true, WIDTHS, cx));
       lazy.rows.clone()
     };
     let (made, kept, pressed, read) = (rows(&first, None), rows(&first, None), rows(&first, Some(1)), rows(&second, Some(1)));
@@ -1126,14 +1128,27 @@ pub(crate) mod tests {
     };
     let mut lazy = LazyList::new(true);
     let first = status("first");
-    cx.update(|cx| lazy.sync_saga(&first, None, &[], true, cx));
+    cx.update(|cx| lazy.sync_saga(&first, None, &[], true, WIDTHS, cx));
     let shut = lazy.rows.len();
 
     lazy.fold((6, 1));
-    cx.update(|cx| lazy.sync_saga(&first, None, &[], true, cx));
+    cx.update(|cx| lazy.sync_saga(&first, None, &[], true, WIDTHS, cx));
     let open = lazy.rows.len();
-    cx.update(|cx| lazy.sync_saga(&status("second"), None, &[], true, cx));
+    cx.update(|cx| lazy.sync_saga(&status("second"), None, &[], true, WIDTHS, cx));
 
     assert_eq!((open, lazy.rows.len()), (shut + 2, shut));
+  }
+
+  #[gpui::test]
+  fn a_list_already_made_takes_the_width_it_is_drawn_at_now(cx: &mut gpui::TestAppContext) {
+    let status = Arc::new(parse::parse_status("Plan\n  active  1. Write it\n"));
+    let mut lazy = LazyList::new(true);
+
+    let shown = [1280., 420.].map(|width| {
+      let columns = cx.update(|cx| lazy.sync_saga(&status, None, &[], true, Widths { window: width, list: width }, cx));
+      (columns.list, columns.narrow)
+    });
+
+    assert_eq!(shown, [(1280., false), (420., true)]);
   }
 }

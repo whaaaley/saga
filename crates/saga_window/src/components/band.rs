@@ -197,7 +197,7 @@ mod tests {
         opened: false,
         open: Rc::new(|_: TextAt, _: &mut Window, _: &mut gpui::App| {}),
       };
-      let band = band_view(input, &self.scroll, columns::list_columns(cx, &[]), &|_| 80.);
+      let band = band_view(input, &self.scroll, columns::list_columns(cx, &[], columns::Widths { window: 720., list: 720. }), &|_| 80.);
       let list = div().debug_selector(|| String::from("list")).flex_1().min_h_0();
       div().w(px(720.)).h(px(480.)).flex().flex_col().child(list).child(band)
     }

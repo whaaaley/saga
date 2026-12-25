@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use crate::columns::Columns;
+use crate::columns::Widths;
 use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
 use crate::components::dialog::Close;
@@ -1640,11 +1640,8 @@ impl SagaWindow {
     let mut lazy = self.lazy.borrow_mut();
     let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
     let list = self.list_width(window_width);
-    let columns = Columns {
-      list,
-      narrow: columns::narrow(window_width, list),
-      ..lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), cx)
-    };
+    let widths = Widths { window: window_width, list };
+    let columns = lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), widths, cx);
     let row_buttons: HashMap<usize, SignOffButtons> = asked.into_iter().map(|(number, buttons)| (number, SignOffButtons { row: Some(number), ..buttons })).collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let selected = self.shown_tab().and_then(|tab| self.selected.get(tab).copied());
