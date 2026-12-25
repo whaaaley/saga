@@ -732,16 +732,15 @@ mod tests {
   #[test]
   fn a_fast_project_is_delivered_before_a_slow_one_listed_first() {
     let projects = [PathBuf::from("slow"), PathBuf::from("fast")];
-    let slow_done = std::sync::atomic::AtomicBool::new(false);
-    let read = |project: &Path| {
-      if project == Path::new("slow") {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        slow_done.store(true, std::sync::atomic::Ordering::SeqCst);
-      }
-    };
+    let (told, fast_delivered) = std::sync::mpsc::channel();
+    let fast_delivered = std::sync::Mutex::new(fast_delivered);
+    let read = |project: &Path| project == Path::new("slow") && fast_delivered.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20)).is_ok();
     let mut delivered = Vec::new();
 
-    read_each(&projects, read, |project, _| delivered.push((project.to_path_buf(), slow_done.load(std::sync::atomic::Ordering::SeqCst))));
+    read_each(&projects, read, |project, waited_for_fast| {
+      delivered.push((project.to_path_buf(), waited_for_fast));
+      told.send(()).unwrap();
+    });
 
     assert_eq!(delivered, [(PathBuf::from("fast"), false), (PathBuf::from("slow"), true)]);
   }

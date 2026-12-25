@@ -916,10 +916,10 @@ impl SagaWindow {
     self.lazy.borrow().scroll.clone()
   }
 
-  fn page(&mut self, direction: f32, window: &mut Window) {
+  fn page(&mut self, direction: f32, window: &mut Window, cx: &gpui::App) {
     let list = if self.on_log { self.log_list.borrow().scroll.clone() } else { self.list() };
     let height = f32::from(list.view().size.height);
-    list.glide(layout::paged(list.scrolled(), height, list.overflow(), direction), window);
+    list.glide(layout::paged(list.scrolled(), height, list.overflow(), direction), window, cx);
   }
 
   fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1158,7 +1158,7 @@ impl SagaWindow {
     if smooth && !matches!(showing, Some((_, false))) {
       self.revealing = false;
       self.placing_item = None;
-      list.glide_to_row(&self.lazy.borrow().state, target, window);
+      list.glide_to_row(&self.lazy.borrow().state, target, window, cx);
       return;
     }
     let view = list.view();
@@ -1326,8 +1326,8 @@ impl SagaWindow {
     Some(issues_sidebar::issues_sidebar(input, &mut self.issues_pane.borrow_mut()))
   }
 
-  fn glide_to_latest(&self, window: &mut Window) {
-    self.agent_pane.borrow().log.glide_to_latest(window);
+  fn glide_to_latest(&self, window: &mut Window, cx: &gpui::App) {
+    self.agent_pane.borrow().log.glide_to_latest(window, cx);
   }
 
   fn sidebar_available(&self) -> bool {
@@ -1755,11 +1755,11 @@ impl SagaWindow {
       *pane = AgentPane { tab: Some(tab.clone()), ..AgentPane::new() };
     }
     pane.log.sync(&past, state.agent.as_ref());
-    pane.log.follow(window);
+    pane.log.follow(window, cx);
     let chosen = self.selected.get(tab).copied();
     let none_kept = chosen.filter(|_| state.agent.is_none()).map(sidebar::no_kept_run);
     let entity = cx.entity();
-    let clicked: Clicked = Rc::new(move |_, shown, cx| entity.update(cx, |this, _| this.glide_to_latest(shown)));
+    let clicked: Clicked = Rc::new(move |_, shown, cx| entity.update(cx, |this, cx| this.glide_to_latest(shown, cx)));
     let latest = (state.agent.is_some() && !pane.log.at_latest()).then(|| pill::latest_pill(clicked));
     let input = SidebarInput {
       run: state.agent.as_ref().map(|agent| &*agent.run),
@@ -1855,13 +1855,13 @@ impl Render for SagaWindow {
         .on_action(cx.listener(|this, _: &FirstTab, _, cx| this.show_tabs(tabs::ended(&this.tabs, false), cx)))
         .on_action(cx.listener(|this, _: &LastTab, _, cx| this.show_tabs(tabs::ended(&this.tabs, true), cx)))
         .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_shown(cx)))
-        .on_action(cx.listener(|this, _: &PageDown, window, _| this.page(1., window)))
-        .on_action(cx.listener(|this, _: &PageUp, window, _| this.page(-1., window)))
+        .on_action(cx.listener(|this, _: &PageDown, window, cx| this.page(1., window, cx)))
+        .on_action(cx.listener(|this, _: &PageUp, window, cx| this.page(-1., window, cx)))
         .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| this.show_shortcuts(true, cx)))
         .on_action(cx.listener(|this, _: &GoToActive, _, cx| this.go_to_active(cx)))
         .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
         .on_action(cx.listener(|this, _: &ToggleIssues, _, cx| this.toggle_issues(cx)))
-        .on_action(cx.listener(|this, _: &JumpToLatest, window, _| this.glide_to_latest(window)));
+        .on_action(cx.listener(|this, _: &JumpToLatest, window, cx| this.glide_to_latest(window, cx)));
     }
     let left = left.child(cached(&parts.body, |style| style.flex_1().w_full().min_h(px(0.))));
     let window_width = f32::from(window.viewport_size().width);

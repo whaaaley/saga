@@ -134,7 +134,7 @@ impl Preview {
     self.shown = index;
     next_visit();
     if let Some(to) = reveal(&self.list, index) {
-      self.list.glide(to, window);
+      self.list.glide(to, window, cx);
     }
     self.states.jump(0.);
     cx.notify();

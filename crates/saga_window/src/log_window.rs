@@ -591,7 +591,7 @@ fn the_keys_that_scroll_the_list_scroll_the_log(cx: &mut TestAppContext) {
       cx.simulate_keystrokes(key);
       let mut frames = 0;
       while draws(cx, "log-text-1") != top_drawn && frames < 400 {
-        std::thread::sleep(Duration::from_millis(5));
+        cx.executor().advance_clock(Duration::from_millis(5));
         cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
         frames += 1;

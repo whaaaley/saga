@@ -20,6 +20,7 @@ enum Goal {
 #[derive(Clone)]
 struct Glide {
   goal: Goal,
+  to: Option<f32>,
   left: f32,
   started: Instant,
   duration: Duration,
@@ -145,19 +146,19 @@ impl Scroll {
     self.set(distance);
   }
 
-  pub fn glide(&self, distance: f32, window: &mut Window) {
+  pub fn glide(&self, distance: f32, window: &mut Window, cx: &App) {
     self.turned.set(true);
-    self.start(distance, glide_time(distance - self.scrolled()), window);
+    self.start(distance, glide_time(distance - self.scrolled()), window, cx);
   }
 
-  pub fn glide_to_row(&self, rows: &ListState, index: usize, window: &mut Window) {
+  pub fn glide_to_row(&self, rows: &ListState, index: usize, window: &mut Window, cx: &App) {
     self.turned.set(true);
-    self.start_toward(Goal::Row(rows.clone(), index), glide_time, window);
+    self.start_toward(Goal::Row(rows.clone(), index), glide_time, window, cx);
   }
 
-  pub fn follow(&self, distance: f32, window: &mut Window) {
+  pub fn follow(&self, distance: f32, window: &mut Window, cx: &App) {
     if (self.landing() - distance).abs() >= 1. {
-      self.start(distance, glide_time(distance - self.scrolled()), window);
+      self.start(distance, glide_time(distance - self.scrolled()), window, cx);
     }
   }
 
@@ -200,17 +201,18 @@ impl Scroll {
     }
   }
 
-  fn start(&self, distance: f32, duration: Duration, window: &mut Window) {
+  fn start(&self, distance: f32, duration: Duration, window: &mut Window, cx: &App) {
     let goal = if distance >= self.overflow() - 0.5 { Goal::Foot } else { Goal::At(distance) };
-    self.start_toward(goal, |_| duration, window);
+    self.start_toward(goal, |_| duration, window, cx);
   }
 
-  fn start_toward(&self, goal: Goal, duration: impl Fn(f32) -> Duration, window: &mut Window) {
+  fn start_toward(&self, goal: Goal, duration: impl Fn(f32) -> Duration, window: &mut Window, cx: &App) {
     let duration = duration(self.aimed(&goal) - self.scrolled());
     let glide = Glide {
       goal,
+      to: None,
       left: 1.,
-      started: Instant::now(),
+      started: cx.background_executor().now(),
       duration,
     };
     let moving = self.glide.replace(Some(glide)).is_some();
@@ -220,17 +222,19 @@ impl Scroll {
     }
   }
 
-  fn step(&self, window: &mut Window, _cx: &mut App) {
+  fn step(&self, window: &mut Window, cx: &mut App) {
     let Some(glide) = self.glide.take() else { return };
-    let progress = glide.started.elapsed().as_secs_f32() / glide.duration.as_secs_f32();
+    let progress = cx.background_executor().now().duration_since(glide.started).as_secs_f32() / glide.duration.as_secs_f32();
     let left = left_at(progress);
     let to = self.aimed(&glide.goal);
-    self.set(to - (to - self.scrolled()) * left / glide.left);
+    let still_off = if left > 0. { (to - self.scrolled()) * left / glide.left } else { 0. };
+    self.set(to - still_off);
     window.refresh();
-    if progress >= 1. {
+    let settled = glide.to.is_some_and(|before| (to - before).abs() < 0.5);
+    if progress >= 1. && settled {
       return;
     }
-    self.glide.replace(Some(Glide { left, ..glide }));
+    self.glide.replace(Some(Glide { left, to: Some(to), ..glide }));
     let scroll = self.clone();
     window.on_next_frame(move |window, cx| scroll.step(window, cx));
   }
@@ -238,7 +242,7 @@ impl Scroll {
   fn wheel(&self) -> impl Fn(bool, bool, &mut Window, &mut App) + 'static {
     self.shown.set(Some(self.scrolled()));
     let scroll = self.clone();
-    move |precise, alt, window, _| {
+    move |precise, alt, window, cx| {
       scroll.turned.set(true);
       if precise {
         scroll.glide.take();
@@ -264,7 +268,7 @@ impl Scroll {
       let target = (base + delta).clamp(0., scroll.overflow());
       scroll.set(shown);
       scroll.shown.set(Some(shown));
-      scroll.start(target, WHEEL_TIME, window);
+      scroll.start(target, WHEEL_TIME, window, cx);
     }
   }
 }
@@ -328,14 +332,18 @@ mod tests {
   }
 
   fn first_rows_while_gliding(state: &ListState, scroll: &Scroll, target: usize, cx: &mut VisualTestContext) -> Vec<f32> {
+    first_rows_at(Duration::from_millis(8), state, scroll, target, cx)
+  }
+
+  fn first_rows_at(frame: Duration, state: &ListState, scroll: &Scroll, target: usize, cx: &mut VisualTestContext) -> Vec<f32> {
     let read = |state: &ListState| {
       let top = state.logical_scroll_top();
       top.item_ix as f32 + f32::from(top.offset_in_item) / TALL
     };
     let mut seen = vec![read(state)];
-    cx.update(|window, _| scroll.glide_to_row(state, target, window));
+    cx.update(|window, cx| scroll.glide_to_row(state, target, window, cx));
     while scroll.glide.borrow().is_some() {
-      std::thread::sleep(Duration::from_millis(8));
+      cx.executor().advance_clock(frame);
       cx.update(|window, cx| window.simulate_next_frame(cx));
       cx.run_until_parked();
       seen.push(read(state));
@@ -395,6 +403,46 @@ mod tests {
 
     assert!(at_the_foot.abs() < 1., "{} short of the foot", at_the_foot);
     assert_eq!(scroll.scrolled(), 0.);
+  }
+
+  #[gpui::test]
+  fn a_notch_of_the_wheel_glides_from_where_the_list_was_to_its_place(cx: &mut TestAppContext) {
+    let (_, scroll, cx) = rows_read_from(0, cx);
+
+    cx.simulate_event(ScrollEvent {
+      position: point(px(150.), px(VIEW / 2.)),
+      delta: gpui::ScrollDelta::Lines(point(0., -3.)),
+      ..Default::default()
+    });
+    let (from, goal) = (scroll.scrolled(), scroll.landing());
+    let mut seen = vec![from];
+    while scroll.glide.borrow().is_some() {
+      cx.executor().advance_clock(Duration::from_millis(8));
+      cx.update(|window, cx| window.simulate_next_frame(cx));
+      cx.run_until_parked();
+      seen.push(scroll.scrolled());
+    }
+
+    assert!(from == 0. && goal > 0., "from {} to {}", from, goal);
+    assert!(seen.len() > 5 && seen.windows(2).all(|pair| pair[1] >= pair[0]), "{:?}", seen);
+    assert!((scroll.scrolled() - goal).abs() < 1., "{} instead of {}", scroll.scrolled(), goal);
+  }
+
+  #[gpui::test]
+  fn a_glide_lands_in_its_place_however_slow_its_frames_are(cx: &mut TestAppContext) {
+    for frame in [50, 150, 400, 2_000].map(Duration::from_millis) {
+      let (state, scroll, cx) = rows_read_from(150, cx);
+
+      first_rows_at(frame, &state, &scroll, 199, cx);
+      let foot = scroll.overflow() - scroll.scrolled();
+      first_rows_at(frame, &state, &scroll, 100, cx);
+      let row = scroll.item(100).map(|row| f32::from(row.center().y) - VIEW / 2.);
+      first_rows_at(frame, &state, &scroll, 0, cx);
+
+      assert!(foot.abs() < 1., "{:?} a frame: {} short of the foot", frame, foot);
+      assert!(row.is_some_and(|off| off.abs() < 1.), "{:?} a frame: row 100 is {:?} off the center", frame, row);
+      assert_eq!(scroll.scrolled(), 0.);
+    }
   }
 
   #[test]

@@ -509,12 +509,12 @@ impl SidebarLog {
     self.entries = Rc::new(entries);
   }
 
-  pub(crate) fn follow(&mut self, window: &mut gpui::Window) {
+  pub(crate) fn follow(&mut self, window: &mut gpui::Window, cx: &gpui::App) {
     self.pane.settle();
     if !self.pane.following {
       return;
     }
-    self.pane.scroll.follow(self.latest(), window);
+    self.pane.scroll.follow(self.latest(), window, cx);
   }
 
   pub(crate) fn at_latest(&self) -> bool {
@@ -526,8 +526,8 @@ impl SidebarLog {
     self.pane.scroll.overflow()
   }
 
-  pub(crate) fn glide_to_latest(&self, window: &mut gpui::Window) {
-    self.pane.scroll.glide(self.latest(), window);
+  pub(crate) fn glide_to_latest(&self, window: &mut gpui::Window, cx: &gpui::App) {
+    self.pane.scroll.glide(self.latest(), window, cx);
   }
 
   pub(crate) fn drawn_entries(&self) -> impl Fn(usize, &Entry) -> AnyElement + 'static {
@@ -983,8 +983,8 @@ mod tests {
   fn draw_following(cx: &mut gpui::VisualTestContext, log: &Rc<RefCell<SidebarLog>>) {
     struct Shown(Rc<RefCell<SidebarLog>>);
     impl Render for Shown {
-      fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.0.borrow_mut().follow(window);
+      fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.borrow_mut().follow(window, cx);
         div().size_full().child(log_list(&self.0.borrow(), 100., |_, _| div().h(px(18.)).into_any_element()))
       }
     }
@@ -1090,7 +1090,7 @@ mod tests {
     draw_following(cx, &log);
     log.borrow().pane.scroll.jump(360.);
     draw_following(cx, &log);
-    cx.update(|window, _| log.borrow().glide_to_latest(window));
+    cx.update(|window, cx| log.borrow().glide_to_latest(window, cx));
     draw_following(cx, &log);
 
     log.borrow_mut().sync(&[], Some(&live(&numbered(260))));
@@ -1109,7 +1109,7 @@ mod tests {
     log.borrow().pane.scroll.jump(360.);
     draw_log(cx, &log);
 
-    cx.update(|window, _| log.borrow().glide_to_latest(window));
+    cx.update(|window, cx| log.borrow().glide_to_latest(window, cx));
 
     let log = log.borrow();
     assert_eq!((log.at_latest(), log.pane.scroll.landing()), (false, log.latest()));
@@ -1232,8 +1232,8 @@ mod tests {
     let log = Rc::new(RefCell::new(log));
     struct Shown(Rc<RefCell<SidebarLog>>);
     impl Render for Shown {
-      fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.0.borrow_mut().follow(window);
+      fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.borrow_mut().follow(window, cx);
         let log = self.0.borrow();
         div().size_full().child(log_list(&log, 100., log.drawn_entries()))
       }

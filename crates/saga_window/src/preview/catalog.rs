@@ -706,10 +706,10 @@ fn run_log(name: &'static str, printed: &'static str, past: Option<&'static str>
       shown.pane.scroll.jump(0.);
       at_top.set(laid_out);
     } else if !from_top {
-      shown.follow(window);
+      shown.follow(window, cx);
     }
     let clicked = log.clone();
-    let latest = (live.is_some() && !shown.at_latest()).then(|| pill::latest_pill(Rc::new(move |_, window, _| clicked.borrow().glide_to_latest(window))));
+    let latest = (live.is_some() && !shown.at_latest()).then(|| pill::latest_pill(Rc::new(move |_, window, cx| clicked.borrow().glide_to_latest(window, cx))));
     let input = SidebarInput {
       run: live.as_ref().map(|live| &*live.run),
       failure,
@@ -781,10 +781,10 @@ impl LongLog {
     log.sync(&self.past.iter().collect::<Vec<_>>(), Some(live));
     match self.sweep.step(log.pane.scroll.scrolled(), log.pane.scroll.overflow(), now) {
       Some(to) => log.pane.scroll.jump(to),
-      None => log.follow(window),
+      None => log.follow(window, cx),
     }
     let clicked = self.log.clone();
-    let latest = (!log.at_latest()).then(|| pill::latest_pill(Rc::new(move |_, window, _| clicked.borrow().glide_to_latest(window))));
+    let latest = (!log.at_latest()).then(|| pill::latest_pill(Rc::new(move |_, window, cx| clicked.borrow().glide_to_latest(window, cx))));
     let input = SidebarInput {
       run: Some(&live.run),
       failure: None,
