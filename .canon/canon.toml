@@ -365,15 +365,16 @@ Decided by Dustin on 2026-12-09.
 """
 
 [[rule]]
-title = "Many sagas per project"
+title = "One saga per project"
 paths = ["docs/commands.md"]
 claims = [
   { op = "contains", value = ".saga/state/<name>.toml" },
 ]
 why = """
-A project runs any number of sagas at once, each known by its file stem and kept in its own state file, so a planning saga starts beside an unfinished build without touching it.
-Every next: line names --saga whenever more than one saga is started, so the command it gives never refuses, and a complete saga stays listed until ended.
-Decided by Dustin on 2026-12-02.
+A project has one saga, its backbone, and new work goes to its end as chapters, so the project keeps one history and the user keeps one tab.
+`saga start` refuses a second saga while one is started. A reset ends the first with `saga end`, and only when the user asks for it.
+Sagas already started side by side carry on, and every next: line still names --saga while more than one is started.
+Decided by Dustin on 2026-12-24, in place of "Many sagas per project" of 2026-12-02.
 """
 
 [[rule.rejected]]
@@ -1318,8 +1319,8 @@ claims = [
   { op = "contains", value = ".saga/completed/<name>-<run>/" },
 ]
 why = """
-Accept on a complete saga and End on any saga move the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable.
-Decided by Dustin on 2026-12-05.
+`saga end` moves the run's state, history, saga file and chapters into a read-only kept folder, so ended work stays readable and restorable. Nothing else ends a saga: a complete one waits for its next chapter.
+Decided by Dustin on 2026-12-05, and on 2026-12-24 that a complete saga stays.
 """
 
 [[rule]]
