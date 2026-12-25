@@ -94,7 +94,7 @@ impl Scroll {
   pub fn scrolled(&self) -> f32 {
     match &self.track {
       Track::Div(handle) => -f32::from(handle.offset().y),
-      Track::List(state) => -f32::from(state.scroll_px_offset_for_scrollbar().y),
+      Track::List(state) => (-f32::from(state.scroll_px_offset_for_scrollbar().y)).min(self.overflow()),
     }
   }
 
@@ -115,7 +115,7 @@ impl Scroll {
   pub fn item(&self, index: usize) -> Option<Bounds<Pixels>> {
     match &self.track {
       Track::Div(handle) => handle.bounds_for_item(index),
-      Track::List(state) => state.bounds_for_item(index),
+      Track::List(state) => state.bounds_for_item(index).or_else(|| resting_item(state, index)),
     }
   }
 
@@ -269,6 +269,20 @@ impl Scroll {
   }
 }
 
+fn resting_item(state: &ListState, index: usize) -> Option<Bounds<Pixels>> {
+  let end = state.logical_scroll_top();
+  if index >= state.item_count() || end.item_ix < state.item_count() {
+    return None;
+  }
+  let view = state.viewport_bounds();
+  state.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
+  let (row, last) = (state.bounds_for_item(index), state.bounds_for_item(state.item_count() - 1));
+  state.scroll_to(end);
+  let (row, last) = (row?, last?);
+  let row = Bounds::new(point(row.left(), row.top() + view.bottom() - last.bottom()), row.size);
+  Some(row).filter(|row| row.bottom() > view.top())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -292,8 +306,11 @@ mod tests {
 
   fn rows_read_from(first: usize, cx: &mut TestAppContext) -> (ListState, Scroll, &mut VisualTestContext) {
     let state = ListState::new(200, ListAlignment::Top, px(200.));
-    let at = ListOffset { item_ix: first, offset_in_item: px(0.) };
-    state.scroll_to(at);
+    state.scroll_to(ListOffset { item_ix: first, offset_in_item: px(0.) });
+    rows_of(state, cx)
+  }
+
+  fn rows_of(state: ListState, cx: &mut TestAppContext) -> (ListState, Scroll, &mut VisualTestContext) {
     let scroll = Scroll::over_list(state.clone(), gpui::rgb(0));
     let (rows, drawn) = (state.clone(), scroll.clone());
     let bounds = Bounds::new(point(px(0.), px(0.)), gpui::size(px(300.), px(VIEW)));
@@ -324,6 +341,24 @@ mod tests {
       seen.push(read(state));
     }
     seen
+  }
+
+  #[gpui::test]
+  fn a_list_resting_at_its_end_knows_where_the_rows_in_view_are(cx: &mut TestAppContext) {
+    for (rows, first) in [(3, 0), (200, 196)] {
+      let (state, scroll, _) = rows_of(ListState::new(rows, ListAlignment::Bottom, px(200.)), cx);
+
+      let tops = [first, rows - 1].map(|row| scroll.item(row).map(|row| f32::from(row.top())));
+      assert_eq!(tops, [Some(VIEW - TALL * (rows - first) as f32), Some(VIEW - TALL)]);
+      assert_eq!((state.logical_scroll_top().item_ix, scroll.scrolled()), (rows, scroll.overflow()));
+    }
+  }
+
+  #[gpui::test]
+  fn a_list_resting_at_its_end_has_no_place_for_a_row_out_of_view(cx: &mut TestAppContext) {
+    let (_, scroll, _) = rows_of(ListState::new(200, ListAlignment::Bottom, px(200.)), cx);
+
+    assert_eq!([100, 194, 200].map(|row| scroll.item(row)), [None; 3]);
   }
 
   #[gpui::test]

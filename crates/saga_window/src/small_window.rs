@@ -1,7 +1,7 @@
 use crate::parse::{Run, View};
-use crate::tabs::{FirstRead, Lifecycle};
+use crate::tabs::{FirstRead, Launching, Lifecycle, Row};
 use crate::{Project, SagaWindow, fixtures, parse};
-use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualContext, VisualTestContext, px, size};
+use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualContext, VisualTestContext, px, size};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -27,8 +27,12 @@ fn rejected() -> View {
 }
 
 fn shown(view: View, width: f32, cx: &mut TestAppContext) -> &mut VisualTestContext {
+  opened(view, width, cx).1
+}
+
+fn opened(view: View, width: f32, cx: &mut TestAppContext) -> (Entity<SagaWindow>, &mut VisualTestContext) {
   let sign_off = matches!(&view, View::Saga { state: Lifecycle::User, .. }).then(fixtures::review_sign_off);
-  let (_, cx) = cx.add_window_view(|_, cx| {
+  let (opened, cx) = cx.add_window_view(|_, cx| {
     let tab = fixtures::tab("/p", "plan");
     let mut window = SagaWindow {
       sidebar_open: false,
@@ -54,7 +58,7 @@ fn shown(view: View, width: f32, cx: &mut TestAppContext) -> &mut VisualTestCont
   });
   cx.simulate_resize(size(px(width), px(1000.)));
   cx.run_until_parked();
-  cx
+  (opened, cx)
 }
 
 fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
@@ -175,6 +179,22 @@ fn asks_for_a_frame(cx: &mut VisualTestContext) -> bool {
   let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
   cx.run_until_parked();
   asked > 0
+}
+
+#[gpui::test]
+fn a_named_row_is_found_while_the_list_rests_at_its_end(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(rejected(), 1280., cx);
+  let _ = [(); 4].map(|()| asks_for_a_frame(cx));
+  opened.update(cx, |opened, cx| {
+    opened.launching = Some(Launching::new(String::from("plan"), Some(Row::Step(3))));
+    opened.place = Some(false);
+    cx.notify();
+  });
+  cx.run_until_parked();
+
+  let _ = [(); 6].map(|()| asks_for_a_frame(cx));
+
+  assert!(opened.read_with(cx, |opened, _| opened.launching.as_ref().is_some_and(|launching| launching.placed)));
 }
 
 #[gpui::test]
