@@ -253,6 +253,22 @@ impl Project {
     self.saga(&[&["go"], rest].concat())
   }
 
+  // Starts a saga next to any already started, as a project from before the rule of one saga holds them,
+  // by setting the others' state aside while it starts.
+  fn beside(&self, args: &[&str]) -> Run {
+    let (state, aside) = (self.root.join(".saga/state"), self.root.join(".saga/aside"));
+    fs::create_dir_all(&state).unwrap();
+    fs::rename(&state, &aside).unwrap();
+    let run = self.saga(args);
+    for entry in fs::read_dir(&aside).unwrap() {
+      let entry = entry.unwrap();
+      fs::rename(entry.path(), state.join(entry.file_name())).unwrap();
+    }
+    fs::remove_dir(&aside).unwrap();
+    assert_eq!(run.code, 0, "{}", run.text);
+    run
+  }
+
   fn saga(&self, args: &[&str]) -> Run {
     let mut bounded = Command::new("timeout");
     bounded.arg("40").arg(env!("CARGO_BIN_EXE_saga")).args(args).current_dir(&self.root);
@@ -540,7 +556,7 @@ mod start {
   }
 
   #[test]
-  fn a_complete_saga_is_replaced_without_force() {
+  fn a_complete_saga_keeps_its_progress_without_force() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write("first.txt", "");
@@ -549,10 +565,30 @@ mod start {
     project.advance(&[]);
     project.advance(&[]);
 
+    let state = project.read(".saga/state/two.toml");
+
     let run = project.saga(&["start", "two"]);
 
-    assert_eq!(run.code, 0);
-    assert!(project.saga(&["status"]).text.contains("step 1 of 2"));
+    let refusal = "saga: two is complete: add the next chapter at its end and run saga go, or for a reset run saga end --reason <text> <name> first";
+    assert_eq!((run.code, run.text.lines().next()), (2, Some(refusal)));
+    assert_eq!(project.read(".saga/state/two.toml"), state);
+  }
+
+  #[test]
+  fn a_complete_saga_beside_another_is_told_to_add_its_next_chapter() {
+    let project = Project::new();
+    project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "one"]);
+    project.advance(&[]);
+    project.beside(&["start", "two"]);
+    let state = project.read(".saga/state/one.toml");
+
+    let run = project.saga(&["start", "one"]);
+
+    let refusal = "saga: one is complete: add the next chapter at its end and run saga go, or for a reset run saga end --reason <text> <name> first";
+    assert_eq!((run.code, run.text.lines().next()), (2, Some(refusal)));
+    assert_eq!(project.read(".saga/state/one.toml"), state);
   }
 
   #[test]
@@ -585,7 +621,7 @@ mod start {
   }
 
   #[test]
-  fn a_complete_saga_whose_file_is_gone_is_replaced_without_force() {
+  fn a_complete_saga_whose_file_is_gone_still_counts_as_the_project_s_saga() {
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
@@ -595,20 +631,81 @@ mod start {
 
     let run = project.saga(&["start", "two"]);
 
-    assert_eq!(run.code, 0);
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("already has a saga, one:"), "{}", run.text);
   }
 
   #[test]
-  fn a_saga_of_another_name_starts_beside_a_running_one() {
+  fn a_second_saga_is_refused_with_force_or_without_naming_each_started_one() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/reviews.toml", REVIEW_TWICE);
+    project.write("sagas/plan.toml", TWO_FILE_CHAPTERS);
+    project.saga(&["start", "two"]);
+    let refused = |names: &str| format!("saga: this project already has a saga, {}: add the work to it as a chapter, or for a reset run saga end --reason <text> <name> first", names);
+
+    let runs = [project.saga(&["start", "reviews"]), project.saga(&["start", "--force", "reviews"])];
+
+    for run in runs {
+      assert_eq!((run.code, run.text.lines().next()), (2, Some(refused("two").as_str())));
+    }
+    assert_eq!(without_runs(&project.saga(&["status", "--list"]).text), "two running\n");
+    project.beside(&["start", "plan"]);
+    assert_eq!(project.saga(&["start", "reviews"]).text.lines().next(), Some(refused("plan, two").as_str()));
+  }
+
+  #[test]
+  fn sagas_already_started_side_by_side_still_go_stop_show_and_start_over() {
+    let project = Project::new();
+    project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
+    project.write("sagas/other.toml", TWO_FILE_CHAPTERS);
+    project.write("first.txt", "");
+    project.saga(&["start", "two"]);
+    project.beside(&["start", "other"]);
+
+    for name in ["two", "other"] {
+      let went = project.saga(&["go", "--saga", name]);
+      assert!(
+        went.text.contains(
+          "passed step 1
+"
+        ),
+        "{}",
+        went.text
+      );
+      let paused = project.saga(&["stop", "--saga", name]);
+      assert_eq!(paused.code, 0, "{}", paused.text);
+      let shown = project.saga(&["status", "--saga", name]);
+      assert!(
+        shown.text.contains(
+          "paused at step 2 of 2
+"
+        ),
+        "{}",
+        shown.text
+      );
+    }
+    let over = project.saga(&["start", "--force", "two"]);
+    assert_eq!(over.code, 0, "{}", over.text);
+    assert_eq!(
+      without_runs(&project.saga(&["status", "--list"]).text),
+      "other paused
+two running
+"
+    );
+  }
+
+  #[test]
+  fn a_new_saga_starts_once_the_first_is_ended() {
     let project = Project::new();
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "two"]);
+    project.end_yes("two");
 
     let run = project.saga(&["start", "reviews"]);
 
-    assert_eq!(run.code, 0);
-    assert_eq!(without_runs(&project.saga(&["status", "--list"]).text), "reviews running\ntwo running\n");
+    assert_eq!(run.code, 0, "{}", run.text);
   }
 
   #[test]
@@ -1558,7 +1655,7 @@ check = { gate = "agent_review" }
     let neighbor = busy_neighbor(&project);
     project.write("sagas/plan.toml", PLANNING);
     project.write("other/plan.toml", TWO_FILE_CHAPTERS);
-    project.saga(&["start", "plan"]);
+    project.beside(&["start", "plan"]);
 
     let run = project.saga(&["start", "--force", "other/plan.toml"]);
 
@@ -1587,7 +1684,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.saga(&["status", "--saga", "plan"]);
 
@@ -1616,7 +1713,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "one"]);
     project.advance(&[]);
-    project.saga(&["start", "plan"]);
+    project.beside(&["start", "plan"]);
 
     let current = project.saga(&["status", "--saga", "one"]);
     let advance = project.advance(&["--saga", "one"]);
@@ -1633,7 +1730,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.write("sagas/alpha.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "alpha"]);
+    project.beside(&["start", "alpha"]);
 
     let run = project.saga(&["status"]);
 
@@ -1663,7 +1760,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.advance(&[]);
 
@@ -1680,7 +1777,7 @@ check = { gate = "agent_review" }
     project.write("first.txt", "");
     project.saga(&["start", "one"]);
     project.advance(&[]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.advance(&[]);
 
@@ -1694,7 +1791,7 @@ check = { gate = "agent_review" }
     let neighbor = busy_neighbor(&project);
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.write("first.txt", "");
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.advance(&["--saga", "two"]);
 
@@ -1721,7 +1818,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     let neighbor = busy_neighbor(&project);
     project.write("sagas/second.toml", REVIEW_TWICE);
-    project.saga(&["start", "second"]);
+    project.beside(&["start", "second"]);
 
     let run = project.review_saga("second", "reject\ntoo long");
 
@@ -1737,7 +1834,7 @@ check = { gate = "agent_review" }
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "one"]);
     project.advance(&[]);
-    project.saga(&["start", "reviews"]);
+    project.beside(&["start", "reviews"]);
 
     let run = project.review("reject\ntoo long");
 
@@ -1751,7 +1848,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.write("sagas/reviews.toml", REVIEW_TWICE);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "reviews"]);
+    project.beside(&["start", "reviews"]);
 
     let run = project.saga(&["status", "--saga", "reviews"]);
 
@@ -1768,11 +1865,13 @@ check = { gate = "agent_review" }
     project.saga(&["start", "one"]);
     project.advance(&[]);
 
-    let started = project.saga(&["start", "reviews"]);
+    project.beside(&["start", "reviews"]);
+    let started = project.saga(&["status", "--saga", "reviews"]);
     project.review_saga("reviews", "reject\nagain");
     let dirty = project.saga(&["status", "--saga", "reviews"]);
     project.end_yes("reviews");
-    let file = project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
+    let file = project.saga(&["status", "--saga", "two"]);
 
     let asking = "next: run saga go --saga reviews";
     let addressing = "next: fix each finding, then run saga go --saga reviews";
@@ -1797,7 +1896,7 @@ check = { gate = "agent_review" }
     project.write("sagas/plan.toml", PLANNING);
     project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.saga(&["status", "--steps", "--saga", "plan"]);
 
@@ -1811,7 +1910,7 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "one"]);
+    project.beside(&["start", "one"]);
     project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["status", "--steps"]);
@@ -1830,7 +1929,7 @@ check = { gate = "agent_review" }
     project.write("sagas/also.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.saga(&["start", "one"]);
     project.advance(&["--saga", "one"]);
-    project.saga(&["start", "also"]);
+    project.beside(&["start", "also"]);
     project.advance(&["--saga", "also"]);
 
     let run = project.saga(&["status", "--steps"]);
@@ -1844,7 +1943,7 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
     project.write("sagas/plan.toml", PLANNING);
     project.saga(&["start", "plan"]);
-    project.saga(&["start", "one"]);
+    project.beside(&["start", "one"]);
     project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["status", "--list"]);
@@ -1868,7 +1967,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     let neighbor = busy_neighbor(&project);
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
-    project.saga(&["start", "one"]);
+    project.beside(&["start", "one"]);
     project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["end", "--reason", "done with it", "one"]);
@@ -1897,7 +1996,7 @@ check = { gate = "agent_review" }
     let project = Project::new();
     let neighbor = busy_neighbor(&project);
     project.write("sagas/plan.toml", PLANNING);
-    project.saga(&["start", "plan"]);
+    project.beside(&["start", "plan"]);
 
     let run = project.end_yes("plan");
 
@@ -2160,11 +2259,11 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     project.saga(&["start", "one"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
     fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
     project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     project.write("sagas/three.toml", "version = 1\nname = \"Three\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
-    project.saga(&["start", "three"]);
+    project.beside(&["start", "three"]);
 
     let run = project.saga(&["status", "--list"]);
 
@@ -2194,7 +2293,7 @@ check = { gate = "agent_review" }
     project.saga(&["start", "done"]);
     project.write("x", "");
     assert_eq!(project.advance(&["--saga", "done"]).code, 0);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
     fs::remove_file(project.root.join("sagas/done.toml")).unwrap();
 
     let current = project.saga(&["status", "--saga", "two"]);
@@ -2215,7 +2314,7 @@ check = { gate = "agent_review" }
     project.write("sagas/one.toml", &one_step(r#"{ gate = "command_succeed", run = "test -f \"$SAGA_STATE\" && echo \"$SAGA_STATE\" > one.txt" }"#));
     project.write("sagas/two.toml", &one_step(r#"{ gate = "command_succeed", run = "test -f \"$SAGA_STATE\" && echo \"$SAGA_STATE\" > two.txt" }"#));
     project.saga(&["start", "one"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let one = project.advance(&["--saga", "one"]);
     let two = project.advance(&["--saga", "two"]);
@@ -3199,7 +3298,7 @@ by = "user"
       let project = Project::new();
       start_held_only(&project);
       project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
-      project.saga(&["start", "two"]);
+      project.beside(&["start", "two"]);
 
       let run = project.saga(&["status", "--steps"]);
 
@@ -3213,7 +3312,7 @@ by = "user"
       project.write("sagas/two.toml", TWO_FILE_CHAPTERS);
       project.write("first.txt", "");
       project.write("second.txt", "");
-      project.saga(&["start", "two"]);
+      project.beside(&["start", "two"]);
       project.advance(&["--saga", "two"]);
       project.advance(&["--saga", "two"]);
 
@@ -3239,7 +3338,7 @@ by = "user"
       start_held_only(&project);
       let held_state = project.read(".saga/state/shown.toml");
       project.write("sagas/reviews.toml", REVIEW_TWICE);
-      project.saga(&["start", "reviews"]);
+      project.beside(&["start", "reviews"]);
 
       let review = project.review("approve");
 
@@ -3820,7 +3919,7 @@ check = { gate = "file_exists", path = "last.txt" }
       let project = Project::new();
       start_gated(&project);
       project.write("sagas/other.toml", PLAIN);
-      project.saga(&["start", "other"]);
+      project.beside(&["start", "other"]);
       project.review_saga("gated", "reject\ntoo vague");
 
       let run = project.saga(&["status", "--saga", "gated"]);
@@ -4267,7 +4366,7 @@ next = "have it run saga go, then saga go again"
     );
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n");
     project.saga(&["start", "one"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.advance(&["--saga", "one"]);
 
@@ -4291,7 +4390,7 @@ next = "have it run saga go --saga one, then saga go"
     );
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n");
     project.saga(&["start", "one"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.advance(&["--saga", "one"]);
 
@@ -4305,7 +4404,7 @@ next = "have it run saga go --saga one, then saga go"
     project.write("sagas/o'ne.toml", &file_step("next = \"run saga go\"\n"));
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"Write it\"\ncheck = { gate = \"file_exists\", path = \"b.txt\" }\n");
     project.saga(&["start", "o'ne"]);
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
 
     let run = project.saga(&["status", "--saga", "o'ne"]);
 
@@ -4419,7 +4518,7 @@ mod registry {
     project.write("sagas/two.toml", TWO);
     project.saga(&["start", "one"]);
 
-    project.saga(&["start", "two"]);
+    project.beside(&["start", "two"]);
     project.saga(&["status", "--steps", "--saga", "one"]);
 
     assert_eq!(listed(&registry(&project)), vec![absolute(&project)]);
@@ -4429,7 +4528,7 @@ mod registry {
 
   // Every command that reads a started saga, with the exit it gives here: status reports one in progress, advance holds the
   // review its reviewer leaves unanswered, and drop refuses a running saga.
-  const READING: [(&[&str], i32); 6] = [(&["status"], 1), (&["status", "--steps"], 1), (&["status", "--list"], 0), (&["go"], 0), (&["end", "one"], 2), (&["start", "two"], 0)];
+  const READING: [(&[&str], i32); 6] = [(&["status"], 1), (&["status", "--steps"], 1), (&["status", "--list"], 0), (&["go"], 0), (&["end", "one"], 2), (&["start", "two"], 2)];
 
   #[test]
   fn every_command_finding_a_started_saga_adds_an_unlisted_project_whatever_its_outcome() {
@@ -4954,7 +5053,7 @@ mod history {
   fn complete_two(project: &Project) {
     project.write("first.txt", "");
     project.write("second.txt", "");
-    project.saga(&["start", "two"]);
+    project.saga(&["start", "--force", "two"]);
     project.advance(&[]);
     project.advance(&[]);
   }
@@ -5199,13 +5298,13 @@ mod history {
   }
 
   #[test]
-  fn a_plain_start_over_a_complete_saga_writes_a_restart() {
+  fn a_forced_start_over_a_complete_saga_writes_a_restart() {
     let project = Project::new();
     project.write("sagas/review.toml", REVIEW);
     project.saga(&["start", "review"]);
     project.review("approve");
 
-    let run = project.saga(&["start", "review"]);
+    let run = project.saga(&["start", "--force", "review"]);
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert_eq!(passes(&project, "review"), vec!["Step 1 passed: Review it", "Saga complete", "Saga restarted: review"]);
@@ -6410,7 +6509,7 @@ mod marks {
     project.write("sagas/mixed.toml", MIXED);
     project.write("sagas/one.toml", ONE);
     project.saga(&["start", "mixed"]);
-    project.saga(&["start", "one"]);
+    project.beside(&["start", "one"]);
     project.advance(&["--saga", "one"]);
 
     let run = project.saga(&["status", "--saga", "one", "--marks"]);
@@ -6425,7 +6524,7 @@ mod marks {
     project.write("sagas/mixed.toml", MIXED);
     project.write("sagas/other.toml", OTHER);
     project.saga(&["start", "mixed"]);
-    project.saga(&["start", "other"]);
+    project.beside(&["start", "other"]);
 
     let run = project.saga(&["status", "--marks"]);
 
@@ -6453,7 +6552,7 @@ mod marks {
     project.write("sagas/shown.toml", SHOWN);
     project.saga(&["start", "one"]);
     project.advance(&["--saga", "one"]);
-    project.saga(&["start", "shown"]);
+    project.beside(&["start", "shown"]);
     project.advance(&["--saga", "shown"]);
 
     let run = project.saga(&["status", "--marks"]);
@@ -6469,7 +6568,7 @@ mod marks {
     project.write("sagas/shown.toml", SHOWN);
     project.saga(&["start", "shown"]);
     project.advance(&["--saga", "shown"]);
-    project.saga(&["start", "mixed"]);
+    project.beside(&["start", "mixed"]);
 
     let run = project.saga(&["status", "--marks"]);
 
@@ -6558,7 +6657,7 @@ mod findings {
     let project = Project::new();
     rejected(&project, "1. one");
     project.write("sagas/other.toml", PLAIN);
-    project.saga(&["start", "other"]);
+    project.beside(&["start", "other"]);
 
     let run = project.saga(&["status", "--saga", "plain"]);
 
@@ -6962,7 +7061,7 @@ mod hints {
     let project = Project::new();
     with_finding(&project);
     project.write("sagas/other.toml", FILE_THEN_REVIEW);
-    project.saga(&["start", "other"]);
+    project.beside(&["start", "other"]);
 
     let run = project.saga(&["status", "--saga", "hinted"]);
 
@@ -6979,7 +7078,7 @@ mod hints {
     held(&project);
     assert_eq!(project.advance(&[]).code, 0);
     project.write("sagas/other.toml", FILE_THEN_REVIEW);
-    project.saga(&["start", "other"]);
+    project.beside(&["start", "other"]);
 
     let run = project.saga(&["status", "--saga", "held"]);
 
@@ -6991,7 +7090,7 @@ mod hints {
     let project = Project::new();
     started(&project);
     project.write("sagas/other.toml", FILE_THEN_REVIEW);
-    project.saga(&["start", "other"]);
+    project.beside(&["start", "other"]);
 
     let run = project.saga(&["status"]);
 
@@ -7484,7 +7583,7 @@ mod gates {
     fn another_saga_advances_while_a_check_runs() {
       let project = started("one", &one_step(PAUSED));
       project.write("sagas/two.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 0" }"#));
-      project.saga(&["start", "two"]);
+      project.beside(&["start", "two"]);
       let advancing = project.spawn(&["go", "--saga", "one"]);
       assert!(wait_until(|| project.root.join("checking").exists()));
 
@@ -9048,7 +9147,7 @@ mod beginning {
       let project = Project::new();
       started(&project);
       project.write("sagas/held.toml", "version = 1\nname = \"Held\"\n\n[[step]]\nprompt = \"Ask\"\ncheck = { gate = \"user_review\" }\n");
-      project.saga(&["start", "held"]);
+      project.beside(&["start", "held"]);
 
       let status = project.saga(&["status", "--steps"]);
 
@@ -9062,7 +9161,7 @@ mod beginning {
       let project = Project::new();
       started(&project);
       project.write("sagas/run.toml", "version = 1\nname = \"Run\"\n\n[[step]]\nprompt = \"Write go\"\ncheck = { gate = \"file_exists\", path = \"go\" }\n");
-      project.saga(&["start", "run"]);
+      project.beside(&["start", "run"]);
       project.write("go", "");
 
       let status = project.saga(&["status", "--steps"]);
@@ -9817,6 +9916,21 @@ mod kept {
     }
 
     #[test]
+    fn restore_brings_a_run_back_beside_a_started_saga_of_another_name() {
+      let project = Project::new();
+      let run = ended_run(&project);
+      project.write("sagas/other.toml", TWO_FILE_CHAPTERS);
+      assert_eq!(project.saga(&["start", "other"]).code, 0);
+      let other = project.read(".saga/state/other.toml");
+
+      let back = restored(&project);
+
+      assert_eq!(back.code, 0, "{}", back.text);
+      assert!(back.text.starts_with(&format!("restored run run {}\n", run)), "{}", back.text);
+      assert_eq!(project.read(".saga/state/other.toml"), other);
+    }
+
+    #[test]
     fn restore_of_a_saga_with_no_kept_run_exits_2() {
       let project = Project::new();
 
@@ -10378,7 +10492,7 @@ mod building {
     let project = with_builder("cat > /dev/null; touch fixed.txt");
     project.write("chapters/fix.toml", FIX);
     project.write("sagas/fixing.toml", FIXING);
-    project.saga(&["start", "fixing"]);
+    project.beside(&["start", "fixing"]);
     project.write(".answer", "reject\n1. too long");
     project.advance(&["--saga", "fixing"]);
 
@@ -11258,7 +11372,7 @@ mod issues {
     project.write("backlog.jsonl", "{\"status\": \"open\", \"title\": \"Ship it\", \"id\": \"b-1\"}\n");
     configured(&project, "cat backlog.jsonl");
     project.write("sagas/gone.toml", ONE);
-    assert_eq!(project.saga(&["start", "gone"]).code, 0);
+    assert_eq!(project.beside(&["start", "gone"]).code, 0);
     project.remove("sagas/gone.toml");
     project.write("issues.sh", "cat backlog.jsonl\n\n");
 
@@ -11527,8 +11641,8 @@ mod the_press_stream {
     project.write("sagas/plan.toml", SIGNED);
     project.write("sagas/mine.toml", &SIGNED.replace("name = \"Plan\"", "name = \"Mine\""));
     assert_eq!(project.saga(&["start", "--session", "s2", "plan"]).code, 0);
-    assert_eq!(project.saga(&["start", "--session", "s1", "mine"]).code, 0);
     let sign_off = project.request("sign-off", "plan");
+    assert_eq!(project.beside(&["start", "--session", "s1", "mine"]).code, 0);
     let other = waiting(project.spawn(&["go", "--session", "s1"]));
     let owner = waiting(project.spawn(&["go", "--session", "s2"]));
 
@@ -11821,7 +11935,7 @@ mod the_press_stream {
     project.write("sagas/a.toml", &one_step(r#"{ gate = "command_succeed", run = "exit 1" }"#));
     project.write("sagas/b.toml", &one_step(r#"{ gate = "command_succeed", run = "touch ran-b" }"#));
     project.saga(&["start", "a"]);
-    project.saga(&["start", "b"]);
+    project.beside(&["start", "b"]);
 
     let run = project.saga(&["go", "--session", "s1"]);
 
@@ -11918,7 +12032,7 @@ mod the_press_stream {
     project.write("sagas/mine.toml", &SIGNED.replace("name = \"Plan\"", "name = \"Mine\""));
     assert_eq!(project.saga(&["start", "--session", "s2", "mine"]).code, 0);
     project.write("sagas/plan.toml", SIGNED);
-    assert_eq!(project.saga(&["start", "plan"]).code, 0);
+    assert_eq!(project.beside(&["start", "plan"]).code, 0);
     let sign_off = project.request("sign-off", "plan");
     let first = waiting(project.spawn(&["go", "--session", "s1"]));
     let second = waiting(project.spawn(&["go", "--session", "s2"]));
@@ -13961,7 +14075,7 @@ mod longship {
     project.write("sagas/a.toml", &saga_of(&[("Sign off", USER)]));
     project.write("sagas/b.toml", &saga_of(&[("Make ok", NEEDS_OK)]));
     assert_eq!(project.saga(&["start", "a"]).code, 0);
-    assert_eq!(project.saga(&["start", "b"]).code, 0);
+    assert_eq!(project.beside(&["start", "b"]).code, 0);
 
     let run = exited(project.spawn(&["go", "--session", "s1"]));
 
@@ -13987,7 +14101,7 @@ mod session_owned {
     let project = written("run");
     project.write("sagas/two.toml", WRITE);
     project.saga(&["start", "--session", "a", "run"]);
-    project.saga(&["start", "--session", "b", "two"]);
+    project.beside(&["start", "--session", "b", "two"]);
     let own = project.read(".saga/state/two.toml");
     project.write("done.txt", "");
 
@@ -14069,7 +14183,7 @@ mod session_owned {
     let project = written("run");
     project.write("sagas/two.toml", WRITE);
     project.saga(&["start", "--session", "a", "run"]);
-    project.saga(&["start", "--session", "c", "two"]);
+    project.beside(&["start", "--session", "c", "two"]);
 
     let current = project.saga(&["status", "--session", "b"]);
 
@@ -14113,7 +14227,7 @@ mod session_owned {
     let project = written("run");
     project.write("sagas/mine.toml", &WRITE.replace("name = \"Run\"", "name = \"Mine\""));
     project.saga(&["start", "--session", "a", "run"]);
-    project.saga(&["start", "mine"]);
+    project.beside(&["start", "mine"]);
 
     let driven = project.saga(&["go", "--session", "b"]);
 

@@ -47,7 +47,8 @@ The rest of the page takes the ideas first, [stops](#stops), [reviews](#reviews)
 
 ### Names and states
 
-- A project runs any number of sagas at once. Each is known by its name, the file stem of `start`'s argument, such as `plan` for `sagas/plan.toml`.
+- A project has one saga, and new work goes to its end as chapters. [`saga start`](#saga-start) refuses a second one, while sagas already started side by side carry on.
+- A saga is known by its name, the file stem of `start`'s argument, such as `plan` for `sagas/plan.toml`.
 - `--saga`, `status --list`, `end`, the state's path and the sort order all use that name. `start` exits 2 on a stem holding whitespace.
 - The saga file's TOML `name` is the heading people read. `sagas/plan.toml` holding `name = "Planning work"` is `plan` to `--saga` and `status --list`. It prints `Planning work: running step 1 of 2` in `status`, and `Planning work` atop `status --steps`, in the window's header and on its tab.
 - `go`, `stop` and `status` take `--saga <name>`, naming any started saga, and exit 2 with `no saga named <name> is started` when there is none.
@@ -362,11 +363,16 @@ Which file it reads:
 - `saga lint` and `saga status --preview` resolve a name the same way.
 - Every `start`, with `--force` or without, first reads the saga it is given, so a missing or invalid file exits 2 before any state changes.
 
-When a saga of that name is already started:
+A project has one saga, so `start` begins no second one:
+
+- When the saga is not started itself and another one is, in any state, it exits 2 and starts nothing, with `--force` or without: `this project already has a saga, <name>: add the work to it as a chapter, or for a reset run saga end --reason <text> <name> first`. With several started, it names each, split by commas.
+- `saga restore` still brings back a run you ask for beside another.
+
+When a saga of that name is already started, alone or beside others:
 
 - Without `--force` it exits 2 while that saga is not complete, one reopened by an appended step included.
 - It also exits 2 when that saga, complete or not, was started from another path, so `sagas/plan.toml` and `other/plan.toml` never share a state by accident.
-- It replaces a complete saga's state started from the same path.
+- It exits 2 on a complete saga too, and keeps its progress: `<name> is complete: add the next chapter at its end and run saga go, or for a reset run saga end --reason <text> <name> first`.
 - With `--force` it replaces that name's state in every case, running or complete, same path or another, and touches no other saga's state. The new run begins at its first step like any other.
 - A `start` that would replace a state that does not parse exits 2, with `--force` or without, with `<name> cannot be read: end it with saga end --reason <text> <name> first`. After that, `start` begins anew.
 

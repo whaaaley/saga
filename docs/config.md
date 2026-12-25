@@ -90,7 +90,7 @@ saga reads two files and no others:
 
 - It never walks up the folders above the project, and reads no `tools.config.json`.
 - `<path>` is an absolute path or one starting `~/`, which names the user's home. It matches the project folder it names, or, ending `/**`, every project inside that folder.
-- Every started saga of a project reads the same merged settings, so a project runs any number of sagas under one config.
+- Every started saga of a project reads the same merged settings.
 - A change to either file applies at the next command, needing no Accept. `saga status --inputs` lists both, each whether or not it exists, so the window watches each.
 - After its `state:` line, `saga start` prints one `config: <path>` line per config file it read, the global file first, and one `found: <path>` line per saga or chapter file read from the global folder, so the run shows where its settings came from.
 - saga writes into the project only: `saga init` writes only the project's `.saga/config.toml`, and never the global file.

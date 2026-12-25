@@ -13,6 +13,8 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const RESET: &str = "for a reset run saga end --reason <text> <name> first";
+
 pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outcome {
   let path = include::resolve_saga(argument)?;
   let name = include::stem(&path);
@@ -27,6 +29,10 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
   fs::create_dir_all(STATES).map_err(anyhow::Error::from)?;
   let _lock = store::lock()?;
   let replacing = Path::new(&store::state_path(&name)).exists();
+  let others = store::started()?;
+  if !replacing && !others.is_empty() {
+    return Err(anyhow::anyhow!("this project already has a saga, {}: add the work to it as a chapter, or {}", others.join(", "), RESET));
+  }
   if replacing && let Ok(old) = store::read_state(&name) {
     outcome::refuse_running(&old)?;
   }
@@ -41,9 +47,11 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
       return Err(anyhow::anyhow!("{} was started from {}; end it or start with --force", name, old.saga));
     }
     let complete = store::load(&name).map_or(old.complete(), |(_, loaded)| loaded.complete());
-    if !complete {
-      return Err(anyhow::anyhow!("{} is not complete; finish it or start with --force", name));
-    }
+    let refusal = match complete {
+      true => format!("{} is complete: add the next chapter at its end and run saga go, or {}", name, RESET),
+      false => format!("{} is not complete; finish it or start with --force", name),
+    };
+    return Err(anyhow::Error::msg(refusal));
   }
 
   let run = SystemTime::now().duration_since(UNIX_EPOCH).map_err(anyhow::Error::from)?.as_nanos() as u64;

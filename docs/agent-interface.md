@@ -309,7 +309,7 @@ chapter 1: Search
 
 ### `saga start [--force] [--session <id>] <saga>`
 
-Starts a run at its first step. Exit 0, or 2 when a run of that name is not complete or the file is bad.
+Starts a run at its first step. Exit 0, or 2 when the project already has a saga or the file is bad. New work goes to that saga's end as a chapter.
 
 ```text
 Search: running step 1 of 12

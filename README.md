@@ -278,7 +278,7 @@ No chapter is built into `saga`, so `tdd` is found once you have copied the [sta
 A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the next `saga go` takes the change and goes on.
 saga does not ask you before it takes a change.
 
-A finished saga waits for more. It keeps its tab, and a step added at its end carries on in the same run. Only `saga end` takes it away, keeping its record.
+A project has one saga, and new work goes to its end. A finished one waits for more. It keeps its tab, and a step added at its end carries on in the same run. Only `saga end` takes it away, keeping its record.
 
 To approve edits to certain files, such as a saga's own TOML, [set up countersign](docs/setup.md#countersign-for-files-that-matter), a separate tool whose questions appear in the saga window.
 
@@ -287,7 +287,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 | Command | What it does |
 | --- | --- |
 | `saga init` | asks for your reviewer command and saves it |
-| `saga start <saga>` | starts a saga at its first step |
+| `saga start <saga>` | starts the project's saga at its first step, and refuses a second one |
 | `saga status` | prints the step each saga is at |
 | `saga status --costs` | lists what costs the most time, tokens, CPU and memory, across all your projects |
 | `saga go` | runs every gate it can, until one needs the agent or you |

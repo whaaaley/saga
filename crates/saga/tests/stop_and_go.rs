@@ -100,6 +100,22 @@ impl Project {
     command
   }
 
+  // Starts a saga next to any already started, as a project from before the rule of one saga holds them,
+  // by setting the others' state aside while it starts.
+  fn beside(&self, args: &[&str]) -> Run {
+    let (state, aside) = (self.root.join(".saga/state"), self.root.join(".saga/aside"));
+    fs::create_dir_all(&state).unwrap();
+    fs::rename(&state, &aside).unwrap();
+    let run = self.saga(args);
+    for entry in fs::read_dir(&aside).unwrap() {
+      let entry = entry.unwrap();
+      fs::rename(entry.path(), state.join(entry.file_name())).unwrap();
+    }
+    fs::remove_dir(&aside).unwrap();
+    assert_eq!(run.code, 0, "{}", run.text);
+    run
+  }
+
   fn saga(&self, args: &[&str]) -> Run {
     Run::from(self.command(args).output().unwrap())
   }
@@ -110,7 +126,7 @@ impl Project {
 
   fn start(&self, name: &str, text: &str) {
     self.write(&format!("sagas/{}.toml", name), text);
-    let run = self.saga(&["start", name]);
+    let run = self.beside(&["start", name]);
     assert_eq!(run.code, 0, "{}", run.text);
   }
 
@@ -1876,9 +1892,10 @@ mod evidence {
   }
 
   #[test]
-  fn a_rejection_another_sagas_start_records_is_still_shown_first() {
+  fn a_rejection_a_refused_start_records_is_still_shown_first() {
     let project = unwatched(&[finding("one", FOUND, "certain")]);
-    project.start("other", &saga_of("Other", &[("Wait", NEEDS_OK)]));
+    project.write("sagas/other.toml", &saga_of("Other", &[("Wait", NEEDS_OK)]));
+    assert_eq!(project.saga(&["start", "other"]).code, 2);
     has(&project.status("ship"), "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\n");
 
     let shown = go(&project);
