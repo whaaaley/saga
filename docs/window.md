@@ -470,7 +470,7 @@ What it shows:
 
 Earlier runs of the same chapter:
 
-- While it follows the run in progress, the log draws above it the kept runs of each earlier step of the same chapter that ran a builder, reviewer or check, oldest at the top. The log then reads as one history with the live run at full strength.
+- While it follows the run in progress, the log draws above it the kept runs of each earlier step of the same chapter that ran a builder, reviewer or check, oldest at the top. The log then reads as one history with the live run at full strength. Each run is drawn once: when the last run is also an earlier step's, as after a review that a user gate follows, only the last one is drawn.
 - Each round's head row names its step after its kind, as `CHECK / step <n>` or `ROUND <k> / step <n>`, with no row above it, as `.saga/design/step-on-round-header.png` draws. Each run after the first is set apart by the gap a later round takes.
 - They are drawn as a selected step's runs are, but with every plain text in the muted color: the agent's prose, saga's lines, a check's printed lines, a round head's words, and a finding's place and text.
 - A command band's shell colors, a diff's colors, a bar's verdict color and a finding's red number keep their own. Nothing is drawn with opacity, as `.saga/design/consistency.png` draws.

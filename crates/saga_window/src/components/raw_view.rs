@@ -59,6 +59,7 @@ impl RawPane {
   }
 
   fn sync(&mut self, said: &str, past: &[Arc<AgentRun>], run: Option<&Arc<AgentRun>>) {
+    let past: Vec<Arc<AgentRun>> = past.iter().filter(|kept| !run.is_some_and(|run| run.same(kept))).cloned().collect();
     let shared = match (&self.run, run) {
       (Some(was), Some(now)) => Arc::ptr_eq(was, now),
       (was, now) => was.is_none() && now.is_none(),
@@ -80,7 +81,7 @@ impl RawPane {
       self.log.state.scroll_to_end();
     }
     self.said = String::from(said);
-    self.past = past.to_vec();
+    self.past = past;
     self.past_text = texts;
     self.lines = Rc::new(lines);
   }
@@ -220,6 +221,17 @@ mod tests {
   fn left_below(held: &Held) -> f32 {
     let scroll = &held.borrow().1.log.scroll;
     scroll.overflow() - scroll.scrolled()
+  }
+
+  #[test]
+  fn raw_mode_prints_a_run_once_that_is_both_an_earlier_step_s_and_the_last_one() {
+    let printed = |past: &[Arc<AgentRun>]| {
+      let mut pane = RawPane::new();
+      pane.sync("complete", past, Some(&run(5)));
+      pane.lines.clone()
+    };
+
+    assert_eq!(printed(&[earlier(7, 5), run(5)]), printed(&[earlier(7, 5)]));
   }
 
   #[gpui::test]

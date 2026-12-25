@@ -161,11 +161,23 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let named = div().text_color(rgb(TEXT)).child(agent_output::result_label(round));
   let slash = div().text_color(rgb(MUTED)).child("/");
   let shown = div().text_color(rgb(color)).child(String::from(agent_output::outcome_word(&outcome)));
-  let verdict = div().flex().font_weight(FontWeight::SEMIBOLD).child(named).child(slash.px_2()).child(shown);
-  let tokens = round.tokens.map(|(new, cached)| div().child(format!("{} +{} cached", parse::compact(new), parse::compact(cached))));
-  let took = div().child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
-  let facts = div().flex().text_color(rgb(MUTED)).children(tokens.map(|tokens| tokens.pr(px(16.)))).child(took);
-  let bar = div().flex().items_center().justify_between().h(px(RESULT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
+  let verdict = div()
+    .debug_selector(|| String::from("result-verdict"))
+    .flex_none()
+    .flex()
+    .font_weight(FontWeight::SEMIBOLD)
+    .child(named)
+    .child(slash.px_2())
+    .child(shown);
+  let tokens = round.tokens.map(|(new, cached)| format!("{} +{} cached", parse::compact(new), parse::compact(cached)));
+  let tokens = tokens.map(|tokens| fade::trailing(tokens, Fill { background: rgb(LINE), hovered: None }).debug_selector(|| String::from("result-tokens")));
+  let took = div()
+    .debug_selector(|| String::from("result-took"))
+    .flex_none()
+    .pl(px(RESULT_GAP))
+    .child(agent_output::elapsed(at.saturating_sub(round.started) / 1000));
+  let facts = div().flex_1().min_w(px(0.)).pl(px(RESULT_GAP)).flex().justify_end().text_color(rgb(MUTED)).children(tokens).child(took);
+  let bar = div().flex().items_center().h(px(RESULT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
   let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
@@ -440,6 +452,7 @@ pub(crate) fn draw_at(entry: &Entry, index: usize, scroll: &gpui::ScrollHandle) 
 }
 
 const RESULT_HEIGHT: f32 = 32.;
+const RESULT_GAP: f32 = 16.;
 
 const ENTRY_ESTIMATE: f32 = MONO_SIZE * LINE_RATIO;
 
@@ -474,7 +487,8 @@ impl SidebarLog {
       self.diff_scrolls.borrow_mut().clear();
       self.live_run = live_run;
     }
-    let entries = Stack::new(past, live);
+    let earlier: Vec<&Prepared> = past.iter().copied().filter(|kept| !live.is_some_and(|live| live.run.same(&kept.run))).collect();
+    let entries = Stack::new(&earlier, live);
     if entries.same(&self.entries) {
       return self.pane.unchanged();
     }
@@ -674,6 +688,58 @@ mod tests {
 
     let spaced: Vec<bool> = log.entries.entries().iter().filter_map(|entry| if let Entry::Round(_, spaced, _) = entry { Some(*spaced) } else { None }).collect();
     assert_eq!(spaced, vec![false, true]);
+  }
+
+  #[test]
+  fn a_run_that_is_both_an_earlier_step_s_and_the_last_one_is_drawn_once_as_the_last_one() {
+    let check = agent_output::parse("check step 4: Check\nended 1 2 check passed\nrun: started 1 check\nrun: ended 2 check passed\n").unwrap();
+    let review = "reviewer step 5: Review\nended 3 4 approved\nrun: started 3 reviewer round 1\nLooks right.\nrun: ended 4 approved\n";
+    let kept = agent_output::parse(review).unwrap();
+    let last = prepare(review, false, Path::new("")).unwrap();
+    let drawn = |past: &[&Prepared]| {
+      let mut log = SidebarLog::new();
+      log.sync(past, Some(&last));
+      log.entries.entries()
+    };
+    let (check, kept) = (earlier(check), earlier(kept));
+
+    assert_eq!(drawn(&[&check, &kept]), drawn(&[&check]));
+  }
+
+  #[test]
+  fn an_earlier_round_of_the_same_step_and_another_step_s_run_of_the_same_moment_are_both_drawn() {
+    let run = |step: usize, started: u64| {
+      let printed = format!("reviewer step {}: Review\nended {} 9 approved\nrun: started {} reviewer round 1\nLooks right.\n", step, started, started);
+      earlier(agent_output::parse(&printed).unwrap())
+    };
+    let last = run(5, 3);
+    let mut log = SidebarLog::new();
+
+    log.sync(&[&run(4, 3), &run(5, 1)], Some(&last));
+
+    assert_eq!(log.entries.entries().iter().filter(|entry| matches!(entry, Entry::Round(..))).count(), 3);
+  }
+
+  #[gpui::test]
+  fn a_narrow_result_bar_keeps_its_verdict_and_duration_apart_and_cuts_its_tokens(cx: &mut gpui::TestAppContext) {
+    let shown = Round {
+      ended: Some((272_000, String::from("approved"))),
+      tokens: Some((44_444, 816_900)),
+      started: 0,
+      ..round(1, Some("reviewer"))
+    };
+    let mut parts = |width: f32| {
+      let (shown, cx) = (shown.clone(), cx.add_empty_window());
+      let bar = move |_: &mut Window, _: &mut gpui::App| div().w(px(width)).font_family(MONO_FAMILY).child(result(&shown, Vec::new())).into_any_element();
+      cx.draw(point(px(0.), px(0.)), size(px(width), px(100.)), bar);
+      ["result-verdict", "result-tokens", "result-took"].map(|part| cx.debug_bounds(part).unwrap())
+    };
+    let ([verdict, tokens, took], wide) = (parts(287.), parts(448.));
+
+    assert_eq!((verdict.size.width, took.size.width), (wide[0].size.width, wide[2].size.width));
+    assert_eq!((f32::from(took.right()), f32::from(wide[2].right())), (287. - EDGE, 448. - EDGE));
+    assert!(tokens.left() - verdict.right() >= px(16.) && took.left() >= tokens.right(), "{:?} {:?} {:?}", verdict, tokens, took);
+    assert!(tokens.size.width > px(0.) && tokens.size.width < wide[1].size.width, "{:?} {:?}", tokens, wide[1]);
   }
 
   type Seen = Rc<RefCell<Option<Bounds<Pixels>>>>;
@@ -1097,7 +1163,7 @@ mod tests {
     draw_log(cx, &log);
     let held = log.borrow().pane.state.logical_scroll_top().item_ix;
     let entry = log.borrow().entries.get(held).cloned();
-    let earlier = live(&numbered(40));
+    let earlier = at_step(2, &live(&numbered(40)));
 
     log.borrow_mut().sync(&[&earlier], Some(&live(&numbered(260))));
     draw_log(cx, &log);
@@ -1244,6 +1310,11 @@ mod tests {
     live(&[&[started.as_str()], lines].concat().iter().map(|line| String::from(*line)).collect::<Vec<String>>())
   }
 
+  fn at_step(step: usize, run: &Prepared) -> Prepared {
+    let kept = AgentRun { step, ..(*run.run).clone() };
+    Prepared { run: Arc::new(kept), ..run.clone() }
+  }
+
   fn named(model: &str) -> String {
     format!("{{\"model\": \"{}\"}}", model)
   }
@@ -1265,7 +1336,8 @@ mod tests {
       }
     }
     let mut log = SidebarLog::new();
-    log.sync(past, Some(now));
+    let past: Vec<Prepared> = past.iter().enumerate().map(|(index, run)| at_step(index + 2, run)).collect();
+    log.sync(&past.iter().collect::<Vec<_>>(), Some(now));
     let run = (*now.run).clone();
     let cx = cx.add_empty_window();
     cx.draw(point(px(0.), px(0.)), size(px(width), px(400.)), move |_, cx| cx.new(|_| Shown(run, log, width)).into_any_element());

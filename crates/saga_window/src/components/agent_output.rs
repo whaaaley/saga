@@ -18,6 +18,12 @@ pub struct AgentRun {
   pub printed: String,
 }
 
+impl AgentRun {
+  pub(crate) fn same(&self, other: &AgentRun) -> bool {
+    (self.step, self.started) == (other.step, other.started)
+  }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tone {
   Action,
