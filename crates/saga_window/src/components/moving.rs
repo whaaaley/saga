@@ -43,6 +43,10 @@ pub fn opened(marks: Marks) -> impl IntoElement {
   canvas(|_, _, _| (), start).absolute().size_0()
 }
 
+pub fn forget(marks: &Marks) {
+  *marks.borrow_mut() = Kept::default();
+}
+
 pub fn closed() -> impl IntoElement {
   canvas(|_, _, _| (), |_, (), _, _| KEEPING.set(None)).absolute().size_0()
 }
@@ -61,6 +65,11 @@ pub fn mark(draw: Draw) -> Canvas<()> {
     }
   };
   canvas(|_, _, _| (), paint)
+}
+
+#[cfg(test)]
+pub fn kept(marks: &Marks) -> usize {
+  marks.borrow().marks.len()
 }
 
 fn covering(fading: Option<f32>) -> Canvas<()> {
@@ -140,7 +149,7 @@ fn repaint(parts: &[Marks], layer: EntityId, window: &mut Window, cx: &mut App) 
     }
   }
   if moves {
-    animation::keep_moving(layer, window, cx);
+    animation::keep_moving(layer, window);
   }
 }
 
@@ -307,11 +316,6 @@ mod tests {
     assert_eq!((drawn.get() - first.0, seen.get() - first.1), (0, 2));
   }
 
-  fn quarter_second(cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(std::time::Duration::from_millis(250));
-    cx.run_until_parked();
-  }
-
   fn next_frame(cx: &mut VisualTestContext) -> usize {
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
@@ -319,7 +323,7 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_mark_moves_on_every_frame_with_the_focus_and_four_times_a_second_without(cx: &mut TestAppContext) {
+  fn a_mark_moves_on_every_frame_with_or_without_the_focus(cx: &mut TestAppContext) {
     let (_, (_, seen), cx) = window(cx, true);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -331,22 +335,8 @@ mod tests {
     cx.deactivate_window();
     next_frame(cx);
     let left = seen.get();
-    assert_eq!([(); 4].map(|()| next_frame(cx)), [0; 4]);
-
-    for _ in 0..4 {
-      quarter_second(cx);
-    }
-    assert_eq!(seen.get() - left, 4);
-
-    cx.update(|window, _| window.activate_window());
-    quarter_second(cx);
-    next_frame(cx);
-    let back = seen.get();
-    let focused = [(); 4].map(|()| {
-      quarter_second(cx);
-      next_frame(cx)
-    });
-    assert_eq!((focused, seen.get() - back), ([1; 4], 4));
+    let unfocused = [(); 4].map(|()| next_frame(cx));
+    assert_eq!((unfocused, seen.get() - left), ([1; 4], 4));
   }
 
   #[gpui::test]

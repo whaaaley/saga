@@ -409,8 +409,9 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - Each row keeps the height it was last measured at. Rows not yet measured take an estimate, which the scrollbar settles from as they come into view.
 - A poll's changes keep the measured heights of the rows it did not change, though drawing the body again builds and lays out the rows in view.
 - The spinners, on the tabs and the running rows, and the active chapter's pulsing segment move on one shared clock that advances with every frame the display draws. A spinner makes a whole turn a second.
-- That is while the window has the focus. Without it they move four times a second, `UNUSED_STEP` in `crates/saga_window/src/animation.rs`, so a window left open beside other work costs little.
+- They move so whenever the window can be seen, with or without the focus. A window the desktop hides gets no frames, so nothing in it moves until it shows again.
 - The window asks for the next frame only while something moves. A window with nothing moving in view, or one the desktop hides, draws none.
+- A sidebar that closes takes its moving marks with it.
 - Such a frame draws those marks alone, over the issues, tabs, body and run log kept as they were last drawn. Each of those is drawn again when what it shows changes and on its own pulse or fade. The body and the run log are also drawn once a second, for their times. A poll that finds nothing new draws nothing else.
 
 ### Text and colors
@@ -876,4 +877,4 @@ The Stress pages hold more than any real saga, each several times the largest on
 - a button that scrolls them end to end, and one that adds lines to the log as a running check does;
 - a line saying how long a frame took to draw and how many were drawn a second over the last two seconds.
 
-The preview draws at the display's full rate even without focus, where `saga-window` moves its marks four times a second.
+The preview draws at the display's full rate even without focus, as `saga-window` does.

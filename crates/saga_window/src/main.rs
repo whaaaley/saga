@@ -1236,7 +1236,7 @@ impl SagaWindow {
 
   fn tabs_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
     if self.tabs_pulse() {
-      animation::keep_moving(window.current_view(), window, cx);
+      animation::keep_moving(window.current_view(), window);
     }
     self.tab_bar(cx)
   }
@@ -1244,7 +1244,7 @@ impl SagaWindow {
   fn body_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
     let pulsing = self.pulses.values().any(|at| at.elapsed() < animation::DING_FADE);
     if pulsing || self.first_read.reading() {
-      animation::keep_moving(window.current_view(), window, cx);
+      animation::keep_moving(window.current_view(), window);
     }
     cx.on_next_frame(window, |this, _, cx| this.read_pill(cx));
     let mut strip = self.other_requests(cx);
@@ -1802,7 +1802,7 @@ impl Render for SagaWindow {
   fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     animation::tick(std::time::Instant::now());
     if self.animates() {
-      animation::keep_moving(cx.entity_id(), window, cx);
+      animation::keep_moving(cx.entity_id(), window);
     }
     if let Some(launching) = self.launching.as_mut() {
       if let Some(line) = launching.frame() {
@@ -1891,6 +1891,11 @@ impl Render for SagaWindow {
     let window_width = f32::from(window.viewport_size().width);
     let issues = (self.issues_shown(window_width) && self.shown_tab().is_some()).then(|| cached(&parts.issues, |style| style.flex_none().h_full().w(px(issues_sidebar::ISSUES_SIDEBAR_WIDTH))));
     let log = self.log_width(window_width).map(|width| cached(&parts.log, |style| style.flex_none().h_full().w(px(width))));
+    for (part, showing) in [(&parts.issues, issues.is_some()), (&parts.log, log.is_some())] {
+      if !showing {
+        moving::forget(&part.read(cx).marks);
+      }
+    }
     shown = shown.relative().children(issues).child(left).children(log).child(parts.moving.clone());
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some() || self.viewing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
@@ -2411,6 +2416,7 @@ fn main() {
     cx.bind_keys(keybindings::bindings());
     let options = WindowOptions {
       window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(720.), px(760.)), cx))),
+      inactive_frame_interval: None,
       ..WindowOptions::default()
     };
     let opened = cx.open_window(options, |window, cx| {

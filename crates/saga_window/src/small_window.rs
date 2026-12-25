@@ -146,6 +146,25 @@ fn a_long_step_leaves_the_run_log_to_the_output_until_it_is_clicked(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_run_log_that_closes_takes_its_moving_marks_with_it(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(rejected(), 900., cx);
+  let toggled = |open: bool, cx: &mut VisualTestContext| {
+    opened.update(cx, |opened, cx| {
+      let read = crate::tabs::agent_read(fixtures::exited(0, "reviewer step 2: Review it\nrunning 1000\nReading it\n"), false, std::path::Path::new("/p")).unwrap();
+      opened.states.values_mut().for_each(|state| state.agent = read.prepared.clone());
+      opened.sidebar_open = open;
+      cx.notify();
+    });
+    cx.run_until_parked();
+    opened.read_with(cx, |opened, cx| crate::components::moving::kept(&opened.parts.as_ref().unwrap().log.read(cx).marks))
+  };
+  assert!(toggled(true, cx) > 0);
+
+  assert_eq!(toggled(false, cx), 0);
+  assert!(toggled(true, cx) > 0, "the marks move again once the run log is back");
+}
+
+#[gpui::test]
 fn a_long_step_in_a_wider_window_leaves_the_check_and_the_next_action_in_view(cx: &mut TestAppContext) {
   let cx = shown(rejected(), 900., cx);
   cx.simulate_resize(size(px(900.), px(600.)));
@@ -248,22 +267,15 @@ fn a_named_row_is_found_while_the_list_rests_at_its_end(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_waiting_tab_pulses_four_times_a_second_without_the_focus(cx: &mut TestAppContext) {
+fn a_waiting_tab_pulses_on_every_frame_with_or_without_the_focus(cx: &mut TestAppContext) {
   let cx = shown(waiting(), 640., cx);
   cx.update(|window, _| window.activate_window());
   cx.run_until_parked();
   assert_eq!([(); 6].map(|()| asks_for_a_frame(cx)), [true; 6]);
 
   cx.deactivate_window();
-  let _ = [(); 4].map(|()| asks_for_a_frame(cx));
 
-  assert_eq!([(); 4].map(|()| asks_for_a_frame(cx)), [false; 4]);
-
-  for _ in 0..2 {
-    cx.executor().advance_clock(Duration::from_millis(250));
-    cx.run_until_parked();
-    assert_eq!([(); 3].map(|()| asks_for_a_frame(cx)), [true, false, false], "the tab pulses again after a quarter of a second");
-  }
+  assert_eq!([(); 6].map(|()| asks_for_a_frame(cx)), [true; 6]);
 }
 
 #[gpui::test]

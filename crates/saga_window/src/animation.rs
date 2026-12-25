@@ -18,23 +18,8 @@ pub(crate) fn animation_step() -> f64 {
   f64::from_bits(SHOWN.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-pub(crate) const UNUSED_STEP: std::time::Duration = std::time::Duration::from_millis(250);
-
-thread_local! {
-  static WAKING: std::cell::RefCell<std::collections::HashSet<gpui::EntityId>> = std::cell::RefCell::default();
-}
-
-pub(crate) fn keep_moving(view: gpui::EntityId, window: &gpui::Window, cx: &mut gpui::App) {
-  if window.is_window_active() {
-    window.on_next_frame(move |_, cx| cx.notify(view));
-  } else if WAKING.with_borrow_mut(|waking| waking.insert(view)) {
-    cx.spawn(async move |cx| {
-      cx.background_executor().timer(UNUSED_STEP).await;
-      WAKING.with_borrow_mut(|waking| waking.remove(&view));
-      cx.update(|cx| cx.notify(view));
-    })
-    .detach();
-  }
+pub(crate) fn keep_moving(view: gpui::EntityId, window: &gpui::Window) {
+  window.on_next_frame(move |_, cx| cx.notify(view));
 }
 
 pub(crate) const DING_FADE: std::time::Duration = std::time::Duration::from_secs(1);
