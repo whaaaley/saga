@@ -317,8 +317,8 @@ Starts a run at its first step. Exit 0, or 2 when the project already has a saga
 
 ```text
 Search: running step 1 of 12
-state: /home/dustin/work/demo/.saga/state/feature.toml
-window: saga window /home/dustin/work/demo
+state: /home/you/work/demo/.saga/state/feature.toml
+window: saga window /home/you/work/demo
 prompt: Write the contract for saga search
 check: command `test -s PLAN.md` must pass
 
@@ -448,7 +448,7 @@ work 2 agent_review
 Needs `--saga`. Prints the absolute path of each `.png` in `.saga/design/` or `.saga/screens/` written since step `<n>`'s chapter began, and before the next chapter began and before step `<n>`'s sign-off passed, one per line in path order, or nothing; once the user's Accept passed step `<n>`, the copies saga kept of those pictures in its state folder. Exit 0, or 2 with `<name> holds no step <n>`.
 
 ```text
-/home/dustin/work/demo/.saga/screens/search-empty.png
+/home/you/work/demo/.saga/screens/search-empty.png
 ```
 
 #### `saga status --saga <name> --tokens`
@@ -501,8 +501,8 @@ sound on
 The absolute path of every file the window watches for that saga: the saga file, each included chapter in splice order, and both config files. Exit 0.
 
 ```text
-/home/dustin/work/demo/sagas/feature.toml
-/home/dustin/work/demo/chapters/tdd.toml
+/home/you/work/demo/sagas/feature.toml
+/home/you/work/demo/chapters/tdd.toml
 ```
 
 #### `saga status --saga <name> --agent-output`
@@ -567,7 +567,7 @@ Opens the window, which is the user's, not the agent's. Prints nothing for the a
 
 **Brief, on stdin:**
 ```text
-Review step 6 of the saga Search in /home/dustin/work/demo: Review the tests
+Review step 6 of the saga Search in /home/you/work/demo: Review the tests
 Find what this step changed in the working tree yourself, read it and run what you need, proving each finding against the code.
 Each finding holds six parts: rule, what the lines break, a rule of the project, what the step asks for, or what the code must do; at, the path:line; lines, the lines it rests on, copied from that file as they stand; problem, what is wrong with them; level; and harm.
 The level says how sure you are, not how much it matters: certain when the quoted lines alone show it, likely when it follows from them and something else you read or worked out, doubtful when you could not confirm it. A finding about something missing quotes the lines where it belongs and is likely at most.
@@ -611,7 +611,7 @@ The same command as the reviewer, in a fresh session, when a review left `likely
 
 **Brief, on stdin:**
 ```text
-Judge 2 claims about step 6 of the saga Search in /home/dustin/work/demo: Review the tests
+Judge 2 claims about step 6 of the saga Search in /home/you/work/demo: Review the tests
 Each claim may be wrong. Read the file it names and whatever else it rests on, test it there, and change nothing.
 claim 1
 rule: A second start never loses a project
