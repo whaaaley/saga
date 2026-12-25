@@ -66,7 +66,7 @@ impl Watch {
   }
 }
 
-fn next_look(waited: std::time::Duration, slowest: std::time::Duration) -> std::time::Duration {
+pub fn next_look(waited: std::time::Duration, slowest: std::time::Duration) -> std::time::Duration {
   (waited / 10).clamp(QUICKEST_LOOK.min(slowest), slowest)
 }
 

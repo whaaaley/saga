@@ -535,6 +535,7 @@ pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> a
   let (Ok(deadline), Ok(group), Ok(start)) = (deadline.parse::<u64>(), group.parse::<u32>(), start.parse::<u64>()) else {
     return Err(anyhow::Error::msg("review-timer takes an output file, a deadline, a process group and its leader's start time"));
   };
+  let since = std::time::Instant::now();
   loop {
     if !lease_held(output) {
       return Ok(0);
@@ -552,7 +553,8 @@ pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> a
       let ours = lease_held(output) && lib::process::start_time(group) == Some(start);
       return Ok(if ours { stop(group) } else { 0 });
     }
-    std::thread::sleep(std::time::Duration::from_millis((deadline - now).min(1000)));
+    let left = std::time::Duration::from_millis(deadline - now);
+    std::thread::sleep(lib::spawn::next_look(since.elapsed(), std::time::Duration::from_secs(1)).min(left));
   }
 }
 
