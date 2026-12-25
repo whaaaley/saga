@@ -718,6 +718,8 @@ fn run_log(name: &'static str, printed: &'static str, past: Option<&'static str>
       none_kept: None,
       latest,
       fade: scroll_fade::fade_height(SIDEBAR_HEIGHT),
+      opened: false,
+      open: unopened(),
     };
     agent_sidebar::agent_sidebar(input, &shown, &|text| columns::measure(cx, text, 14., FontWeight::NORMAL))
   })
@@ -793,6 +795,8 @@ impl LongLog {
       none_kept: None,
       latest,
       fade: scroll_fade::fade_height(SIDEBAR_HEIGHT),
+      opened: false,
+      open: unopened(),
     };
     agent_sidebar::agent_sidebar(input, &log, &|text| columns::measure(cx, text, 14., FontWeight::NORMAL))
   }
@@ -911,6 +915,8 @@ fn run_logs() -> Vec<State> {
       none_kept: Some(said),
       latest: None,
       fade: 0.,
+      opened: false,
+      open: unopened(),
     };
     agent_sidebar::agent_sidebar(input, &SidebarLog::new(), &|text| columns::measure(cx, text, 14., FontWeight::NORMAL))
   });

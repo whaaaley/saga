@@ -122,6 +122,30 @@ fn a_long_step_in_a_small_window_shows_its_first_lines_until_it_is_clicked(cx: &
 }
 
 #[gpui::test]
+fn a_long_step_leaves_the_run_log_to_the_output_until_it_is_clicked(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(rejected(), 900., cx);
+  let printed = format!("reviewer step 2: {LONG}\nrunning 1000\nBash scripts/check test\n");
+  opened.update(cx, |opened, cx| {
+    let read = crate::tabs::agent_read(fixtures::exited(0, &printed), false, std::path::Path::new("/p")).unwrap();
+    opened.states.values_mut().for_each(|state| state.agent = read.prepared.clone());
+    opened.sidebar_open = true;
+    cx.notify();
+  });
+  cx.run_until_parked();
+  let heights = |cx: &mut VisualTestContext| (drawn(cx, "run-step").size.height, drawn(cx, "band-step").size.height);
+  let (folded, band) = heights(cx);
+  assert!(folded <= px(LINE * 4.), "{folded:?}");
+
+  click(cx, "run-step");
+  let (whole, still) = heights(cx);
+  assert!(whole > px(LINE * 6.), "{whole:?}");
+  assert_eq!(still, band);
+
+  click(cx, "run-step");
+  assert_eq!(heights(cx).0, folded);
+}
+
+#[gpui::test]
 fn a_long_step_in_a_wider_window_leaves_the_check_and_the_next_action_in_view(cx: &mut TestAppContext) {
   let cx = shown(rejected(), 900., cx);
   cx.simulate_resize(size(px(900.), px(600.)));

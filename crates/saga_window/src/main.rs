@@ -4,6 +4,7 @@ use crate::columns::Widths;
 use crate::components::agent_sidebar::SidebarInput;
 use crate::components::band::BandInput;
 use crate::components::dialog::Close;
+use crate::components::long_text::{self, TextAt};
 use crate::components::pill::Clicked;
 use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
@@ -127,6 +128,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
+
+fn opening_text(cx: &Context<SagaWindow>) -> long_text::Open {
+  let entity = cx.entity().downgrade();
+  Rc::new(move |at, _, cx| {
+    let _ = entity.update(cx, |this, cx| {
+      this.lazy.borrow_mut().open_text(at);
+      cx.notify();
+    });
+  })
+}
 
 struct AgentPane {
   tab: Option<SagaTab>,
@@ -1663,15 +1674,9 @@ impl SagaWindow {
         cx.notify();
       });
     });
-    let entity = cx.entity().downgrade();
-    let open: components::long_text::Open = std::rc::Rc::new(move |at, _, cx| {
-      let _ = entity.update(cx, |this, cx| {
-        this.lazy.borrow_mut().open_text(at);
-        cx.notify();
-      });
-    });
+    let open = opening_text(cx);
     let active_number = parse::active_number(&status, complete);
-    let band_opened = lazy.texts.contains(&components::long_text::TextAt::Band(active_number));
+    let band_opened = lazy.texts.contains(&TextAt::Band(active_number));
     let shown_tab = self.shown_tab();
     let pulses: HashMap<usize, gpui::Rgba> = self
       .pulses
@@ -1769,6 +1774,8 @@ impl SagaWindow {
       none_kept,
       latest,
       fade: scroll_fade::fade_height(f32::from(self.lazy.borrow().scroll.view().size.height)),
+      opened: state.agent.as_ref().is_some_and(|agent| self.lazy.borrow().texts.contains(&TextAt::Run(agent.run.step))),
+      open: opening_text(cx),
     };
     Some(agent_sidebar::agent_sidebar(input, &pane.log, &|text| columns::measure(cx, text, 14., gpui::FontWeight::NORMAL)))
   }

@@ -7,13 +7,14 @@ use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::highlight;
 use crate::components::log_pane::LogPane;
+use crate::components::long_text::{self, TextAt};
 use crate::components::scroll_fade::scroll_fade;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::list_rows;
 use crate::parse;
 use crate::style::{AMBER, BAND, BLUE, EDGE, FOOT_HEIGHT, GREEN, HEADING_GAP, LINE, LINE_RATIO, MONO_FAMILY, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT};
-use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, div, px, relative, rgb};
+use gpui::{AnyElement, FontFeatures, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, relative, rgb};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
@@ -34,6 +35,8 @@ pub struct SidebarInput<'a> {
   pub none_kept: Option<String>,
   pub latest: Option<AnyElement>,
   pub fade: f32,
+  pub opened: bool,
+  pub open: long_text::Open,
 }
 
 fn top_bar(run: Option<&AgentRun>, time: Option<String>) -> AnyElement {
@@ -556,6 +559,15 @@ fn foot_part(content: impl IntoElement, name: String) -> gpui::Div {
   fade::trailing(content, Fill { background: rgb(PANEL), hovered: None }).debug_selector(move || name)
 }
 
+fn step_text(run: &AgentRun, width: f32, opened: bool, open: long_text::Open) -> AnyElement {
+  let (step, width) = (run.step, width - EDGE * 2.);
+  let text = long_text::long_text(run.title.clone(), width, opened).debug_selector(|| String::from("run-step")).text_color(rgb(MUTED));
+  if !long_text::is_long(&run.title, width) {
+    return text.into_any_element();
+  }
+  div().id("run-step").child(text).on_click(move |_, window, cx| open(TextAt::Run(step), window, cx)).into_any_element()
+}
+
 pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&str) -> f32) -> AnyElement {
   let sidebar = div()
     .flex_none()
@@ -581,7 +593,7 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&st
     .flex()
     .child(div().text_color(rgb(TEXT)).child(agent_output::agent_title(run)))
     .child(div().pl_1().text_color(rgb(MUTED)).child(format!("on step {}", run.step)));
-  let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(div().text_color(rgb(MUTED)).child(run.title.clone()));
+  let head = div().flex_none().p(px(EDGE)).border_b_1().border_color(rgb(LINE)).child(named).child(step_text(run, input.width, input.opened, input.open));
   let model = log.entries.model.as_ref();
   let footer = div()
     .flex_none()
@@ -841,6 +853,8 @@ mod tests {
         none_kept: None,
         latest: None,
         fade: 0.,
+        opened: false,
+        open: Rc::new(|_, _, _| {}),
       };
       let _ = agent_sidebar(input, &SidebarLog::new(), &|text| {
         count.set(count.get() + 1);
@@ -1292,6 +1306,8 @@ mod tests {
           none_kept: None,
           latest: None,
           fade: 100.,
+          opened: false,
+          open: Rc::new(|_, _, _| {}),
         };
         agent_sidebar(input, &self.1, &|_| 0.)
       }
@@ -1331,6 +1347,8 @@ mod tests {
           none_kept: None,
           latest: None,
           fade: 0.,
+          opened: false,
+          open: Rc::new(|_, _, _| {}),
         };
         agent_sidebar(input, &self.1, &|_| 0.)
       }

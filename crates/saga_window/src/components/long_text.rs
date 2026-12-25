@@ -8,6 +8,7 @@ pub type Open = Rc<dyn Fn(TextAt, &mut gpui::Window, &mut gpui::App)>;
 pub enum TextAt {
   List(usize),
   Band(usize),
+  Run(usize),
 }
 
 const SHOWN_LINES: usize = 3;

@@ -409,7 +409,7 @@ A chapter that needs others shows them in its heading line, after the rule and b
 
 ### A long step
 
-A step's text longer than four lines shows its first three with `Show all` under them, in a window of any width, so the band's check and next action stay in view. A click opens it, and `Show less` closes it, in the list and the band apart from each other.
+A step's text longer than four lines shows its first three with `Show all` under them, in a window of any width, so the band's check and next action stay in view. A click opens it, and `Show less` closes it, in the list, the band and the run log's top apart from each other.
 
 ### In a small window
 
@@ -459,7 +459,7 @@ What it shows:
 
 - Its top bar reads `RUN LOG` in small capitals, since it shows every check, builder and reviewer run. The bar is as tall as the tab bar, so its bottom line continues the tab bar's.
 - Once an agent has run, the bar's right end shows a dot and a time taken from the output's second line. A blue dot and how long the run has gone, as `48s` or `2m 14s`, go with `running`. A green dot and `ended <n>m ago` go with `ended`.
-- Under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's title under it.
+- Under the top bar a row names the agent and the step, `Builder on step <n>` or `Reviewer on step <n>`, with the step's title under it. A long title folds as [a step's text](#a-long-step) does, so the output stays in view.
 - The agent's lines run from the sidebar's foot upward in JetBrains Mono, each wrapped to the sidebar's width but for a diff's rows, which never wrap.
 - A line starting `Read `, `Edit `, `Write ` or `Bash ` is in the text color. Every other line, the agent's prose and its commands' output, is muted.
 - A review's JSON answer is never shown as printed. A reject lists the findings the reviewer gave, the worst harm first and numbered in that order: the place, then the problem ending `(harm: <harm>)`. A finding the answer gives no harm, which saga refuses, shows its problem alone.
