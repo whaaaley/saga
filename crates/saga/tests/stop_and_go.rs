@@ -13,6 +13,9 @@ const NEEDS_OK: &str = r#"{ gate = "command_succeed", run = "test -f ok" }"#;
 const REVIEW: &str = r#"{ gate = "agent_review" }"#;
 const USER: &str = r#"{ gate = "user_review" }"#;
 
+// Waits for the test to write `ok`, and ends when the test's folder is deleted.
+const WAITS: &str = "touch asking; while [ -f asking ] && [ ! -f ok ]; do sleep 0.05; done";
+
 const REVIEWER: &str = r#"brief=$(cat)
 printf '%s\n' "$brief" > brief.txt
 id=$(printf '%s\n' "$brief" | tail -n 1 | sed -n 's/^unlock id: //p')
@@ -2431,7 +2434,7 @@ mod a_when {
 
   #[test]
   fn a_running_when_is_named_and_an_interrupted_one_is_a_failure() {
-    let project = started(&[], &[step("One", "when = \"touch asking; while [ ! -f ok ]; do sleep 0.05; done\"", PASS)]);
+    let project = started(&[], &[step("One", &format!("when = \"{}\"", WAITS), PASS)]);
     let mut running = project.spawn(&["go", "--saga", "ship"]);
     assert!(eventually(|| project.root.join("asking").exists()));
 
@@ -2447,8 +2450,6 @@ mod a_when {
 
 mod a_dead_or_unseen_run {
   use super::*;
-
-  const WAITS: &str = "touch asking; while [ ! -f ok ]; do sleep 0.05; done";
 
   // One project for each gate that runs a command, with that gate running until `ok` is written.
   fn asking() -> Vec<(Project, Running, &'static str)> {

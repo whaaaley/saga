@@ -1439,7 +1439,7 @@ check = { gate = "file_exists", path = "closing.txt" }
   #[test]
   fn a_restart_while_a_check_runs_exits_2_and_the_check_still_lands() {
     let project = Project::new();
-    let check = r#"{ gate = "command_succeed", run = "touch checking; i=0; while [ ! -f go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done" }"#;
+    let check = r#"{ gate = "command_succeed", run = "touch checking; i=0; while [ -d .saga ] && [ ! -f go ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done" }"#;
     project.write("sagas/slow.toml", &one_step(check));
     project.saga(&["start", "slow"]);
 
@@ -5270,7 +5270,7 @@ mod history {
     let project = Project::new();
     project.write(
       "sagas/slow.toml",
-      "version = 1\nname = \"Slow\"\n\n[[step]]\nprompt = \"Wait\"\ncheck = { gate = \"command_succeed\", run = \"touch began; while [ ! -f go ]; do sleep 0.05; done; exit 1\" }\n",
+      "version = 1\nname = \"Slow\"\n\n[[step]]\nprompt = \"Wait\"\ncheck = { gate = \"command_succeed\", run = \"touch began; while [ -d .saga ] && [ ! -f go ]; do sleep 0.05; done; exit 1\" }\n",
     );
     project.saga(&["start", "slow"]);
     let mut run = project.spawn(&["go"]);
@@ -7337,7 +7337,7 @@ mod gates {
         "id=$(sed -n 's/^unlock id: //p')",
         "ps -o pgid= $$ | tr -d ' ' > group",
         "touch reviewing",
-        "i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done",
+        "i=0; while [ -d .saga ] && [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done",
         answer,
         "touch reviewed",
       ]
@@ -7620,7 +7620,7 @@ mod gates {
   mod check {
     use super::*;
 
-    const PAUSED: &str = r#"{ gate = "command_succeed", run = "echo x >> ran.txt; touch checking; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }"#;
+    const PAUSED: &str = r#"{ gate = "command_succeed", run = "echo x >> ran.txt; touch checking; i=0; while [ -d .saga ] && [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done" }"#;
 
     #[test]
     fn current_shows_the_check_running_while_reads_go_on() {
@@ -7727,7 +7727,10 @@ mod gates {
 
     #[test]
     fn an_output_check_ends_when_its_command_exits_though_a_background_process_holds_its_output() {
-      let project = started("one", &one_step(r#"{ gate = "command_succeed", run = "sleep 30 & echo 0", output = "0" }"#));
+      let project = started(
+        "one",
+        &one_step(r#"{ gate = "command_succeed", run = "(for _ in $(seq 600); do [ -d .saga ] || break; sleep 0.05; done) & echo 0", output = "0" }"#),
+      );
       let began = std::time::Instant::now();
 
       let run = project.advance(&[]);
@@ -8036,7 +8039,7 @@ mod gates {
     #[test]
     fn a_resent_verdict_applies_while_a_child_the_follow_up_left_holds_its_output_open() {
       let project = started("reviewed", REVIEWED);
-      let script = "if [ -e brief.txt ]; then id=$(sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; sleep 30 & else cat > brief.txt; echo thinking; fi\n";
+      let script = "if [ -e brief.txt ]; then id=$(sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; (for _ in $(seq 600); do [ -d .saga ] || break; sleep 0.05; done) & else cat > brief.txt; echo thinking; fi\n";
       project.write("scripts/lingering", script);
       configure(&project, "{ \"saga\": { \"hooks\": { \"read\": \"sh scripts/lingering\" } } }");
       let begun = std::time::Instant::now();
@@ -8050,7 +8053,7 @@ mod gates {
     #[test]
     fn a_follow_up_reviewer_outlives_its_waiter_and_keeps_the_review_in_flight() {
       let project = started("reviewed", REVIEWED);
-      let script = "if [ -e brief.txt ]; then cat > /dev/null; echo $$ > following; i=0; while [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; else cat > brief.txt; echo thinking; fi\n";
+      let script = "if [ -e brief.txt ]; then cat > /dev/null; echo $$ > following; i=0; while [ -d .saga ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; else cat > brief.txt; echo thinking; fi\n";
       project.write("scripts/slow", script);
       configure(&project, "{ \"saga\": { \"hooks\": { \"read\": \"sh scripts/slow\" } } }");
       let mut reviewing = project.spawn(&["go"]);
@@ -8274,7 +8277,10 @@ mod gates {
     #[test]
     fn a_printed_answer_applies_while_an_escaped_child_still_holds_the_output() {
       let project = started("reviewed", REVIEWED);
-      project.write("scripts/approve", "id=$(sed -n 's/^unlock id: //p'); setsid sleep 30 & printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"\n");
+      project.write(
+        "scripts/approve",
+        "id=$(sed -n 's/^unlock id: //p'); setsid sh -c 'for _ in $(seq 600); do [ -d .saga ] || break; sleep 0.05; done' & printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"\n",
+      );
       configure(&project, "{ \"saga\": { \"hooks\": { \"read\": \"sh scripts/approve\" } } }");
       let begun = std::time::Instant::now();
 
@@ -9617,7 +9623,7 @@ mod one_entry_at_a_time {
     let reviewed = "version = 1\nname = \"Reviewed\"\n\n[[step]]\nid = \"first\"\nprompt = \"Review it\"\ncheck = { gate = \"agent_review\" }\n\n[[step]]\nid = \"first-after\"\nneeds = [\"first\"]\nprompt = \"Write after\"\ncheck = { gate = \"file_exists\", path = \"after\" }\n\n[[step]]\nid = \"side\"\nneeds = []\nprompt = \"Write side\"\ncheck = { gate = \"file_exists\", path = \"side\" }\n";
     project.write("sagas/reviewed.toml", reviewed);
     assert_eq!(project.saga(&["start", "reviewed"]).code, 0);
-    project.write(".during", "touch reviewing; i=0; while [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
+    project.write(".during", "touch reviewing; i=0; while [ -d .saga ] && [ ! -f go ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done");
     project.write(".answer", "approve");
     let reviewing = project.spawn(&["go"]);
     assert!(wait_until(|| project.root.join("reviewing").exists()));
@@ -10094,7 +10100,7 @@ mod requests {
 
   const SIGNED: &str = "version = 1\nname = \"Signed\"\n\n[[step]]\nprompt = \"Show the user\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nprompt = \"Write the done file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
   // A first step whose check waits for `go`, so a test can edit while it runs, and a pending second step.
-  const GATED: &str = "version = 1\nname = \"Gated\"\n\n[[step]]\nprompt = \"Wait for go\"\ncheck = { gate = \"command_succeed\", run = \"touch started; while [ ! -f go ]; do sleep 0.05; done\" }\n\n[[step]]\nprompt = \"Write the done file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
+  const GATED: &str = "version = 1\nname = \"Gated\"\n\n[[step]]\nprompt = \"Wait for go\"\ncheck = { gate = \"command_succeed\", run = \"touch started; while [ -d .saga ] && [ ! -f go ]; do sleep 0.05; done\" }\n\n[[step]]\nprompt = \"Write the done file\"\ncheck = { gate = \"file_exists\", path = \"done.txt\" }\n";
   const CONFIG: &str = "{ \"saga\": { \"hooks\": { \"read\": \"sh scripts/review\" }, \"round_cap\": 5 } }";
 
   fn begun(project: &Project) {
@@ -11072,7 +11078,7 @@ mod agent_log {
 
   #[test]
   fn a_builder_descendant_holding_its_output_open_does_not_hold_advance() {
-    let project = built("cat > /dev/null; setsid sh -c 'sleep 20' & touch done.txt");
+    let project = built("cat > /dev/null; setsid sh -c 'for _ in $(seq 600); do [ -d .saga ] || break; sleep 0.05; done' & touch done.txt");
     let started = std::time::Instant::now();
 
     let run = project.advance(&[]);
@@ -12002,7 +12008,7 @@ mod the_press_stream {
     let first = project.saga(&["go", "--session", "s1"]);
     assert_eq!(first.code, 2, "{}", first.text);
     project.write(".answer", "reject\n1. the second finding");
-    project.write(".during", "for _ in $(seq 300); do [ -f release ] && break; sleep 0.05; done\n");
+    project.write(".during", "for _ in $(seq 300); do { [ -f release ] || [ ! -d .saga ]; } && break; sleep 0.05; done\n");
     project.remove(".last-id");
     let mut answer = project.spawn(&["go"]);
     let reviewing = (0..300).any(|_| {

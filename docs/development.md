@@ -92,7 +92,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 
 ### Tests that are skipped
 
-`scripts/tests.py`, which `scripts/check test` and `scripts/check cov` share, runs each test program once, all side by side. It skips one that already passed as it stands, printing `(cached)` beside it.
+`scripts/tests.py`, which `scripts/check test` and `scripts/check cov` share, runs each test program once, all side by side. It skips one that already passed as it stands, printing `(cached)` beside it. On Linux it also stops any process a test program still has running 10 seconds after it ends, and that program fails.
 
 - A pass still stands when nothing the program depends on differs by content: the program itself, its crate's binaries, what `[workspace.metadata.tests]` in `Cargo.toml` declares it reads and starts, the toolchain and the script.
 - When a test starts reading another file or calling another tool, add that to the table, or a later change to it could be missed. Name a file outside the project by its absolute path.
