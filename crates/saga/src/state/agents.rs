@@ -52,31 +52,73 @@ fn token_line(text: &str) -> Option<Counts> {
   serde_json::from_str::<TokenLine>(text).ok().map(|line| line.tokens)
 }
 
-fn session_line(text: &str) -> Option<&str> {
-  text.trim_end().strip_prefix("session: ").filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+#[derive(Clone)]
+struct Session {
+  id: String,
+  begun: bool,
 }
 
-fn total_line(text: &str) -> Option<(u64, u64)> {
-  let (new, cached) = text.trim_end().strip_prefix("tokens so far in this session: ")?.strip_suffix(" cached")?.split_once(" new, ")?;
-  Some((new.parse().ok()?, cached.parse().ok()?))
+fn session_line(text: &str) -> Option<Session> {
+  let words: Vec<&str> = text.trim_end().strip_prefix("session: ")?.split(' ').collect();
+  let (id, turn) = match words[..] {
+    [id] => (id, None),
+    [id, "turn", turn] => (id, Some(turn.parse::<u64>().ok()?)),
+    _ => return None,
+  };
+  let named = !id.is_empty() && !id.contains(char::is_whitespace);
+  named.then(|| Session {
+    id: String::from(id),
+    begun: turn == Some(1),
+  })
+}
+
+fn total_line(text: &str) -> Option<Counts> {
+  let mut parts = text.trim_end().strip_prefix("tokens so far in this session: ")?.split(", ").peekable();
+  let mut take = |unit: &str| {
+    let number = parts.peek()?.strip_suffix(unit)?.strip_suffix(' ')?.parse::<u64>().ok()?;
+    parts.next();
+    Some(number)
+  };
+  let total = Counts {
+    new: take("new")?,
+    cached: take("cached")?,
+    output: take("output").unwrap_or_default(),
+    calls: take("calls").unwrap_or_default(),
+  };
+  parts.next().is_none().then_some(total)
 }
 
 fn totals_path() -> PathBuf {
   PathBuf::from(FOLDER).join("totals.sessions")
 }
 
-fn spent_since(session: &str, new: u64, cached: u64) -> std::io::Result<Option<(u64, u64)>> {
+fn spent_since(session: &Session, total: Counts) -> std::io::Result<Option<Counts>> {
   let _held = locked(&totals_path().with_extension("sessions.lock"))?;
   let text = fs::read_to_string(totals_path()).unwrap_or_default();
-  let (own, others): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.split(' ').next() == Some(session));
+  let (own, others): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.split(' ').next() == Some(session.id.as_str()));
   let last = own.first().and_then(|line| {
     let mut numbers = line.split(' ').skip(1).map(str::parse::<u64>);
-    Some((numbers.next()?.ok()?, numbers.next()?.ok()?))
+    let mut next = || numbers.next()?.ok();
+    Some(Counts {
+      new: next()?,
+      cached: next()?,
+      output: next()?,
+      calls: next()?,
+    })
   });
+  let last = if session.begun { Some(Counts::default()) } else { last };
   let mut lines: Vec<String> = others.iter().map(|line| format!("{}\n", line)).collect();
-  lines.push(format!("{} {} {}\n", session, new, cached));
+  lines.push(format!("{} {} {} {} {}\n", session.id, total.new, total.cached, total.output, total.calls));
   fs::write(totals_path(), lines.concat())?;
-  Ok(last.and_then(|(last_new, last_cached)| Some((new.checked_sub(last_new)?, cached.checked_sub(last_cached)?))))
+  let since = |last: Counts| {
+    Some(Counts {
+      new: total.new.checked_sub(last.new)?,
+      cached: total.cached.checked_sub(last.cached)?,
+      output: total.output.saturating_sub(last.output),
+      calls: total.calls.saturating_sub(last.calls),
+    })
+  };
+  Ok(last.and_then(since))
 }
 
 pub(crate) type Count = (String, usize, usize, u64, u64);
@@ -117,7 +159,7 @@ pub(crate) fn now_millis() -> u64 {
 
 #[derive(Default)]
 struct Told {
-  session: Option<String>,
+  session: Option<Session>,
   spent: Counts,
   used: Used,
 }
@@ -226,12 +268,12 @@ impl Log {
 
   fn count(&self, (name, place, round): &(String, (String, usize), usize), text: &str) -> std::io::Result<()> {
     let Ok(mut told) = self.told.lock() else { return Ok(()) };
-    if let Some(id) = session_line(text) {
-      told.session = Some(String::from(id));
+    if let Some(session) = session_line(text) {
+      told.session = Some(session);
     }
     let spent = match (token_line(text), total_line(text), told.session.as_ref()) {
       (Some(spent), _, _) => Some(spent),
-      (None, Some((new, cached)), Some(id)) => spent_since(id, new, cached)?.map(|(new, cached)| Counts { new, cached, ..Counts::default() }),
+      (None, Some(total), Some(session)) => spent_since(session, total)?,
       _ => None,
     };
     let Some(spent) = spent else { return Ok(()) };

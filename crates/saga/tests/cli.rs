@@ -9366,6 +9366,73 @@ mod token_counts {
     format!("echo 'session: {}'; echo 'tokens so far in this session: {} new, {} cached'", session, new, cached)
   }
 
+  fn ending(session: &str, total: &str) -> String {
+    format!("echo 'session: {}'; echo 'tokens so far in this session: {}'", session, total)
+  }
+
+  #[test]
+  fn a_total_with_output_and_calls_counts_what_each_grew_by() {
+    let project = reviewing();
+    let rounds = [
+      ending("a1", "1571 new, 9472 cached, 40 output, 3 calls"),
+      ending("a1", "1590 new, 20512 cached, 52 output, 5 calls"),
+      ending("a1", "1609 new, 31568 cached, 60 output"),
+    ];
+
+    rounds_spent(&project, &rounds);
+
+    assert_eq!(run_ends(&project), ["0 0 0 0", "19 11040 12 2", "19 11056 8 0"]);
+  }
+
+  #[test]
+  fn a_session_on_its_first_turn_counts_its_whole_total() {
+    let project = reviewing();
+    let rounds = [
+      ending("c1 turn 1", "12685 new, 0 cached, 22 output"),
+      ending("c1 turn 2", "15134 new, 10468 cached, 44 output"),
+      ending("d1 turn 3", "17437 new, 21314 cached, 66 output"),
+    ];
+
+    rounds_spent(&project, &rounds);
+
+    assert_eq!(run_ends(&project), ["12685 0 22 0", "2449 10468 22 0", "0 0 0 0"]);
+  }
+
+  #[test]
+  fn a_total_with_calls_and_no_output_counts_the_calls() {
+    let project = reviewing();
+    let rounds = [ending("b1", "10 new, 20 cached, 3 calls"), ending("b1", "15 new, 26 cached, 7 calls")];
+
+    rounds_spent(&project, &rounds);
+
+    assert_eq!(run_ends(&project), ["0 0 0 0", "5 6 0 4"]);
+  }
+
+  #[test]
+  fn a_total_line_in_another_form_counts_nothing() {
+    let project = reviewing();
+    let rounds = [ending("a1 turn 1", "10 new, 20 cached, 3 calls, 4 output"), ending("a1 turn 1", "10 new")];
+
+    rounds_spent(&project, &rounds);
+
+    assert_eq!(run_ends(&project), ["0 0 0 0"; 2]);
+  }
+
+  #[test]
+  fn a_session_line_in_another_form_names_no_session() {
+    let project = reviewing();
+    let rounds = [
+      ending("a1", "10 new, 20 cached"),
+      ending("a1 turn one", "30 new, 50 cached"),
+      ending("a1 again", "60 new, 90 cached"),
+      ending("a1", "61 new, 92 cached"),
+    ];
+
+    rounds_spent(&project, &rounds);
+
+    assert_eq!(run_ends(&project), ["0 0 0 0", "0 0 0 0", "0 0 0 0", "51 72 0 0"]);
+  }
+
   fn rounds_spent(project: &Project, rounds: &[String]) -> String {
     for (at, round) in rounds.iter().enumerate() {
       project.write(".during", round);

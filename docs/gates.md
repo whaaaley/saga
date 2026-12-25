@@ -395,12 +395,14 @@ A reviewer or builder can report what it spent, by printing one line that is a J
 - An agent that knows only its session's running total prints these two lines instead, and saga works out what the run spent:
 
   ```text
-  session: 01a2a952
-  tokens so far in this session: 1590 new, 20512 cached
+  session: 01a2a952 turn 3
+  tokens so far in this session: 1590 new, 20512 cached, 310 output, 9 calls
   ```
 
   - saga keeps the last total of each session and counts the difference, so the example adds 19 new and 11,040 cached after an earlier total of 1,571 and 9,472. The totals last past `saga end`, as the session does.
-  - A session's first total counts nothing, since saga can't tell a new session from one that has run for days. The same holds for a total lower than the last one. The next total counts on from it.
+  - `turn <n>` says how many runs the session has had, this one included. On turn 1 the session has just begun, so its total counts in full. An agent that can't tell leaves `turn` out.
+  - `, <n> output` and `, <n> calls` may be left out, each on its own, by an agent that can't tell. They count as 0 then.
+  - A session first seen later than turn 1, or with no turn, counts nothing for its first total, since saga can't tell what was spent before. The same holds for a total lower than the last one. The next total counts on from it.
   - The session id is one word, on a line before the total. A total without one is only logged.
 - saga parses it with serde_json against one schema: `tokens` holds those four keys and no other, each a whole number of at least 0, and the object holds nothing else. Any other line, a malformed one included, is only logged.
 - It adds them to the token count of the step's round under way, the round `saga status` prints. saga keeps that in the saga's state for every run and follow-up of the round and never empties it. A check or builder run of a step with no review counts as round 1.
