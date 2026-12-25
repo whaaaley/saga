@@ -8,7 +8,8 @@ cd "$(dirname "$0")/../.."
 # SAGA_VERSION is the tag the release made, which both binaries print for --version; a build without it is no release.
 : "${SAGA_VERSION:?SAGA_VERSION must name the release tag}"
 export SAGA_VERSION
-cargo build --release --workspace
+# The two programs by name, since the workspace also holds the component preview, which no release ships.
+cargo build --release --locked --bin saga --bin saga-window
 for binary in saga saga-window; do
   printed=$("target/release/$binary" --version)
   if [ "$printed" != "$binary $SAGA_VERSION" ]; then
