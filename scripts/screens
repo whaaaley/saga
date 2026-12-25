@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
-# Screenshots saga-window opened on a saga tab with a row in view, in a headless sway of its own, pressing no key.
-# usage: scripts/screens <name> --tab <saga> --show <step|chapter:k|milestone:k>
-# The window prints `shown <row>` once the row sits in view, and the capture waits for that line, never a fixed sleep.
+# Screenshots saga-window in a headless sway of its own, opened on a saga tab with a row in view, or on the log.
+# usage: scripts/screens <name> --tab <saga> --show <step|chapter:k|milestone:k> [<project>...]
+#        scripts/screens <name> --log [<project>...]
+# The saga is one of the project it runs in, and each project named has its tabs beside it.
+# The window prints `shown <row>` once the row sits in view, and the capture waits for that line, never a fixed sleep. It prints nothing for the log, which gets three seconds.
+# CAPTURE_SIZE sets the window's size, and CAPTURE_KEYS types keys once the window shows, as wtype names them: "-M ctrl -k r".
 set -euo pipefail
 
-usage="usage: scripts/screens <name> --tab <saga> --show <step|chapter:k|milestone:k>"
-if [ $# -ne 5 ] || [ "$2" != --tab ] || [ "$4" != --show ]; then
+usage="usage: scripts/screens <name> --tab <saga> --show <step|chapter:k|milestone:k> [<project>...], or scripts/screens <name> --log [<project>...]"
+if [ "${2:-}" = --log ]; then
+  opened=() row=
+  taken=2
+elif [ "${2:-}" = --tab ] && [ "${4:-}" = --show ] && [ $# -ge 5 ]; then
+  opened=(--tab "$3" --show "$5") row=$5
+  taken=5
+else
   echo "$usage" >&2
   exit 2
 fi
-name=$1 saga=$3 row=$5
+name=$1
+shift "$taken"
 root=$(cd "$(dirname "$0")/.." && pwd)
 project=$(pwd)
 work=$(mktemp -d)
@@ -46,11 +56,12 @@ for folder in chapters sagas; do
   [ ! -d "$config/$folder" ] || ln -s "$config/$folder" "$work/config/saga/$folder"
 done
 export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
-XDG_CONFIG_HOME=$work/config "$root/target/release/saga-window" --tab "$saga" --show "$row" "$project" > "$work/window.out" 2> "$work/window.err" &
+XDG_CONFIG_HOME=$work/config "$root/target/release/saga-window" "${opened[@]}" "$project" "$@" > "$work/window.out" 2> "$work/window.err" &
 window=$!
 pids+=("$window")
 waited=0
-until grep -qx "shown $row" "$work/window.out"; do
+[ -n "$row" ] || sleep 3
+until [ -z "$row" ] || grep -qsx "shown $row" "$work/window.out"; do
   if ! kill -0 "$window" 2> /dev/null; then
     cat "$work/window.err" >&2
     exit 2
@@ -62,6 +73,11 @@ until grep -qx "shown $row" "$work/window.out"; do
   sleep 0.1
   waited=$((waited + 1))
 done
+if [ -n "${CAPTURE_KEYS:-}" ]; then
+  read -r -a keys <<< "$CAPTURE_KEYS"
+  # The window says nothing about a key, so it gets a second to meet this keyboard, and another to draw what the key changed.
+  wtype -s 1000 "${keys[@]}" -s 1000
+fi
 mkdir -p "$project/.saga/screens"
 grim "$project/.saga/screens/$name.png"
 echo "shot .saga/screens/$name.png"

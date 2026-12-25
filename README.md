@@ -13,11 +13,21 @@ Your agent works on one step at a time, and moves on only when that step's check
 saga runs the checks itself, and hands the work to a reviewer, which is a second agent that looks for what is wrong with it.
 It stops for you only where you asked it to.
 
-![The saga window: a CSV export saga in its second review, with the findings of the first round answered and the reviewer's output in the sidebar](assets/window.png)
+![The saga window: five sagas in the tab bar, one of them waiting for you, and a CSV export saga in its second review with the first round's findings answered](assets/window.png)
 
 **And it's fast.** saga runs twenty steps in 119 ms, 3 to 35 times faster than [the runners we compared it with](#time).
 
 <img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
+
+### The window at a glance
+
+**Every project in one log.** You see each step as it passes, what a review found, and what waits for you.
+
+![The log of the saga window: lines of five sagas in five projects, newest first, with an amber line for the one that waits for you](assets/window-log.png)
+
+**Your issues beside the work.** The list comes from the tracker you already use, and a lock marks an issue that waits for another.
+
+![The saga window with the issues open at its left: one in progress and six to come, beside the steps of the CSV export saga](assets/window-issues.png)
 
 ## Quick start
 
@@ -306,10 +316,11 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 `saga window` shows the sagas of the project you are in, and `saga window --all` those of all your projects.
 `saga window -a <project>` adds a project to the window you used last.
 
-- It opens on a log of every saga in it: each step and chapter as it passes, what a review found, and what waits for you, newest first. Click a line to go to that step.
+- It opens on the log, newest first. Click a line to go to that step.
 - Each saga has a tab, where every step is listed under its chapter with its gate, and with each round of findings a review gave.
 - A question opens one dialog with two buttons, Accept and Reject. From the log, click its amber line or press Ctrl+Enter. After a Reject, you tell your agent in the chat what to change.
 - The sidebar shows what the reviewer, the builder and each check print, as they print it. Its foot names the model that reviews, once the reviewer has said which one it is.
+- The issues at the left come from a command you name, as [`saga issues`](docs/commands.md#saga-issues) states. Ctrl+B hides or shows them.
 - When a step produces designs or screenshots, they open next to its Accept and Reject buttons, so you judge the picture rather than a description.
 - Ctrl+? lists the keyboard shortcuts.
 
@@ -436,7 +447,7 @@ scripts/
   screens                     builds the window and takes pictures of it
   loc.sh                      draws results-size.svg
   ci/                         builds the release archives
-  dev/                        previews the window's components, and makes its icons and sounds
+  dev/                        previews the window's components, takes the pictures above, and makes its sounds
 SKILL.md                      the agent skill for working a saga
 AGENTS.md, CLAUDE.md          where a coding agent working on saga starts
 .canon/                       saga's rules, checked by canon, a separate tool that tests a repository against written rules

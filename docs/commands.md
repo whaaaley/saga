@@ -791,11 +791,13 @@ Edits that break a run:
 - Such a window checks the tab and row through the CLI before it opens, and reopens that tab when it was closed. It neither sends its projects to a window already running nor listens for another's, so it always opens itself on what it was asked to show.
 - A `--tab` naming no started saga exits 2 before the window opens with `no started saga <saga>`, and a `--show` row the saga does not hold with `<saga> holds no <row>`. When saga refuses to read that saga, it exits 2 with saga's own reason. A `--show` without `--tab` or of any other form, and a flag without its value, exit 2 with the usage.
 
-`scripts/screens <name> --tab <saga> --show <row>` takes such a screenshot into `.saga/screens/<name>.png`:
+`scripts/screens <name> --tab <saga> --show <row> [<project>...]` takes such a screenshot into `.saga/screens/<name>.png`, and `scripts/screens <name> --log [<project>...]` takes one of the log. The project it runs in comes first, and each project named has its tabs beside it:
 
 - It builds `saga` and `saga-window` first, since the window runs the `saga` beside it.
 - It launches a test `saga-window` with those flags on its own runtime folder, so the user's window is never replaced. Of the user's config it sees only the shared `chapters/` and `sagas/`, so `shortcuts_on_start` never covers the capture with the shortcuts dialog.
-- It captures the output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws. Then it closes the test window and its display, pressing no key and moving no focus or workspace.
+- It captures the output with `grim` once the window prints `shown <row>` on standard output, which it does once the row sits in view after its first read draws. The log prints no such line, so it gets three seconds. Then it closes the test window and its display, moving no focus or workspace.
+- `CAPTURE_SIZE` sets the window's size, `1920x1200` when unset. `CAPTURE_KEYS` types keys into the test window alone before the capture, as `wtype` names them, such as `-M ctrl -k r`.
+- `scripts/dev/pictures` takes the README's three pictures through it, of made-up projects whose sagas really run.
 - It exits 2 with the window's refusal when the flags are refused. It exits 2 with `the window never showed <row>` when no such line comes within `SCREENS_WAIT` seconds, `120` when unset, since a debug build's first read of a large project takes most of a minute. It captures nothing either way.
 
 #### Previewing a saga before it starts

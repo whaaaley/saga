@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Takes the README's three pictures of saga-window, on five made-up projects whose sagas really run, with scripts standing in for the agents.
+# usage: scripts/dev/pictures
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+work=$(mktemp -d)
+going=$work/going
+begun=()
+touch "$going"
+cleanup() {
+  rm -f "$going"
+  wait
+  rm -rf "$work"
+}
+trap cleanup EXIT
+nice -n 19 cargo build --release --locked -p saga -p saga_window -q
+export GOING=$going PATH=$root/target/release:$PATH XDG_STATE_HOME=$work/state XDG_CONFIG_HOME=$work/config
+mkdir -p "$work/state" "$work/config/saga"
+
+# Starts a made-up project and its saga: project <folder> <saga> <title>
+project() {
+  saga=$2
+  mkdir -p "$work/$1/.saga/sagas" "$work/$1/.saga/chapters"
+  cd "$work/$1"
+  git init -q
+  cat > .saga/config.toml << 'TOML'
+[saga]
+kinds = { feature = "green", bugfix = "red", design = "blue" }
+
+[saga.hooks]
+read = "sh .saga/review.sh"
+issues = "cat .saga/issues.jsonl"
+TOML
+  : > .saga/issues.jsonl
+  printf 'version = 1\nname = "%s"\n' "$3" > ".saga/sagas/$saga.toml"
+}
+
+# Adds a chapter to that saga: chapter <title> <kind>, and the steps that follow it go in.
+chapter() {
+  file=.saga/chapters/$(tr 'A-Z ' 'a-z-' <<< "$1").toml
+  printf '\n[[step]]\nlabel = "%s"\nkind = "%s"\nsaga = "%s"\n' "$1" "$2" "$(basename "$file" .toml)" >> ".saga/sagas/$saga.toml"
+  printf 'version = 1\nname = "%s"\n' "$1" > "$file"
+}
+
+# Adds a step to that chapter: step <title> <gate> [<command>]
+step() {
+  printf '\n[[step]]\nlabel = "%s"\nprompt = "%s"\ncheck = { gate = "%s"%s }\n' "$1" "$1" "$2" "${3:+, run = \"$3\"}" >> "$file"
+}
+
+# Starts the saga and runs it beside the others until a step stops it. Its first steps only sleep, each its own while, so the log reads as work does.
+begin() {
+  saga start "$saga" > /dev/null 2>&1
+  saga go > /dev/null 2>&1 &
+  begun+=($!)
+}
+
+# Runs the saga in this folder up to an agent or a check that waits for the pictures to be taken.
+leave_going() {
+  saga go > /dev/null 2>&1 &
+}
+
+project reports csv-export "CSV export"
+chapter "Contract" design
+step "Write what the export holds into the docs" command_succeed "sleep 2"
+step "Agree on the column names" command_succeed "sleep 3"
+chapter "Tests" feature
+step "Write the failing tests for the exporter" command_succeed "sleep 5"
+chapter "Exporter" feature
+step "Write the exporter until its tests pass" command_succeed "sleep 6"
+step "Review the exporter until it comes back clean" agent_review
+chapter "Ship" feature
+step "Add the export button to the report page" command_succeed false
+step "Show the user the exported file" user_review
+step "Commit it" command_succeed false
+mkdir src
+cat > src/export.ts << 'TS'
+export function toCsv(rows: string[][]): string {
+  const lines = rows.map((row) => row.join())
+  return lines.join("\n")
+}
+TS
+cat > .saga/review.sh << 'SH'
+id=$(grep -oE '"id": *"[^"]+"' | head -1 | cut -d '"' -f 4)
+if [ ! -e .saga/first ]; then
+  touch .saga/first
+  echo "Reading src/export.ts and src/export.test.ts."
+  echo "The writer joins fields with a comma and never quotes one, so an address holding a comma lands in two columns."
+  finding() {
+    printf '{"rule": "The export opens in any spreadsheet", "at": "src/export.ts:%s", "lines": "%s", "problem": "%s", "level": "certain", "harm": "%s"}' "$@"
+  }
+  first=$(finding 2 'const lines = rows.map((row) => row.join())' "A field holding a comma or a quote is written unquoted, so its row gains a column" high)
+  second=$(finding 1 'export function toCsv(rows: string[][]): string {' "An empty report writes no header row, which the contract promises" medium)
+  printf '{"verdict": "reject", "id": "%s", "findings": [%s, %s]}\n' "$id" "$first" "$second"
+  exit
+fi
+echo "Checking both findings against the fix in src/export.ts."
+echo "A field with a comma or a quote is now quoted. Trying a report with an address of \"12 Main St, Apt 4\"."
+echo "The header row is written before the first record. Running the tests once more."
+while [ -e "$GOING" ]; do sleep 0.2; done
+SH
+cat > .saga/issues.jsonl << 'JSON'
+{"id":"#41","title":"Export a report as CSV","status":"in_progress","priority":1,"labels":["reports"]}
+{"id":"#38","title":"Totals are off by a cent on refunds","status":"open","priority":0,"labels":["bug","reports"]}
+{"id":"#44","title":"Email the export once a week","status":"open","priority":2,"labels":["reports"],"deps":["#41"]}
+{"id":"#45","title":"Export a report as a spreadsheet","status":"open","priority":2,"labels":["reports"],"deps":["#41"]}
+{"id":"#29","title":"Remember the last date range","status":"open","priority":3,"labels":["settings"]}
+{"id":"#33","title":"The date picker opens off screen on a phone","status":"open","priority":3,"labels":["bug"]}
+{"id":"#36","title":"Print a report on one page","status":"open","priority":4,"labels":["reports"]}
+JSON
+begin
+
+project team invite-emails "Invite emails"
+chapter "Email" feature
+step "Write the invite email" command_succeed "sleep 4"
+step "Test the links in it" command_succeed "sleep 6"
+step "Show the user the invite email" user_review
+chapter "Ship" feature
+step "Commit it" command_succeed false
+begin
+
+project notes faster-search "Faster search"
+chapter "Index" feature
+step "Measure a search of 10,000 notes" command_succeed "sleep 3"
+step "Index the titles first" command_succeed "sleep 4"
+step "Measure it again" command_succeed "sleep 8"
+begin
+
+project website login-fix "Login fix"
+echo false > .saga/test.sh
+chapter "Bug" bugfix
+step "Write a test that signs in twice at once" command_succeed "sleep 7"
+step "Make that test pass" command_succeed "sh .saga/test.sh"
+step "Commit it" command_succeed false
+begin
+
+project journal dark-mode "Dark mode"
+echo 'while [ -e "$GOING" ]; do sleep 0.2; done; false' > .saga/test.sh
+chapter "Colors" design
+step "Draw both themes side by side" command_succeed "sleep 5"
+step "Move every color into one file" command_succeed "sleep 6"
+chapter "Switch" feature
+step "Add the switch to the settings page" command_succeed "sh .saga/test.sh"
+step "Commit it" command_succeed false
+saga start "$saga" > /dev/null
+leave_going
+
+wait "${begun[@]}" || true
+cd "$work/reports"
+leave_going
+others=("$work/team" "$work/journal" "$work/website" "$work/notes")
+export CAPTURE_SIZE=1200x800
+
+# Takes one picture into assets/: picture <name> <what scripts/screens opens>...
+picture() {
+  "$root/scripts/screens" "$@" "${others[@]}"
+  cp ".saga/screens/$1.png" "$root/assets/$1.png"
+}
+
+picture window --tab csv-export --show chapter:2
+picture window-log --log
+# At this size the window shows the issues once Ctrl+R has closed the run log.
+CAPTURE_KEYS="-M ctrl -k r" picture window-issues --tab csv-export --show chapter:2

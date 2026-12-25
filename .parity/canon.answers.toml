@@ -266,6 +266,12 @@ behavior = "aligning would try commands of tools saga does not compare itself wi
 why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
 verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
+[files."scripts/dev/pictures"]
+
+[[files."scripts/dev/pictures".file]]
+why = "saga-window is a GUI the Go tools do not have; this script takes the README's pictures of it"
+verdict = "project"
+behavior = "aligning would drop a tool the window's work uses"
 [files."scripts/dev/preview"]
 
 [[files."scripts/dev/preview".file]]

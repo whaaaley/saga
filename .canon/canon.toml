@@ -1056,11 +1056,11 @@ Modeled on canon's rule that scripts holds only its own scripts.
 
 [[rule]]
 title = "assets holds only images, fonts and their licenses"
-paths = ["assets/**", "!assets/**/*.svg", "!assets/**/*.otf", "!assets/**/*.ttf", "!assets/fonts/OFL.txt", "!assets/fonts/JetBrainsMono-OFL.txt", "!assets/icons/LICENSE", "!assets/design/*.fig", "!assets/window.png"]
+paths = ["assets/**", "!assets/**/*.svg", "!assets/**/*.otf", "!assets/**/*.ttf", "!assets/fonts/OFL.txt", "!assets/fonts/JetBrainsMono-OFL.txt", "!assets/icons/LICENSE", "!assets/design/*.fig", "!assets/window.png", "!assets/window-log.png", "!assets/window-issues.png"]
 kind = "file"
 forbidden = true
 why = """
-assets/ holds the window's icons, its bundled fonts and their licenses, and the Figma sources of its design in assets/design/, nothing a build generates.
+assets/ holds the window's icons, its bundled fonts and their licenses, and the Figma sources of its design in assets/design/, nothing a build generates. The README's three pictures of the window are there too, which scripts/dev/pictures takes.
 Modeled on canon's rule that assets holds only SVG files.
 """
 
