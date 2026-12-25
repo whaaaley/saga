@@ -9,7 +9,7 @@ use crate::progression::types::{Finding, Judged, State};
 use crate::requests::question;
 use crate::state::agents::Count;
 use crate::state::{agents, history, owners, signed, store};
-use crate::{Outcome, USAGE};
+use crate::{Outcome, usage};
 use anyhow::Context;
 use std::fs;
 
@@ -197,7 +197,7 @@ pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
 }
 
 pub(crate) fn inputs(chosen: Option<String>) -> Outcome {
-  let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
+  let Some(name) = chosen else { return Err(anyhow::Error::msg(usage())) };
   store::check_started(&name)?;
   let state = store::read_state(&name)?;
   print_inputs(&state.saga)
@@ -218,7 +218,7 @@ pub(crate) fn print_inputs(path: &str) -> Outcome {
 }
 
 pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcome {
-  let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
+  let Some(name) = chosen else { return Err(anyhow::Error::msg(usage())) };
   store::check_started(&name)?;
   if !crate::features::window_enabled(crate::features::SIDEBAR)? {
     println!("sidebar off");
@@ -238,7 +238,7 @@ pub(crate) fn agent_output(chosen: Option<String>, step: Option<&str>) -> Outcom
 }
 
 pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
-  let (Some(name), Ok(number)) = (chosen, step.parse::<usize>()) else { return Err(anyhow::Error::msg(USAGE)) };
+  let (Some(name), Ok(number)) = (chosen, step.parse::<usize>()) else { return Err(anyhow::Error::msg(usage())) };
   store::check_started(&name)?;
   let (saga, state) = store::load(&name)?;
   let Some(index) = number.checked_sub(1).filter(|index| signed::place(&saga, *index).is_some()) else {
@@ -253,7 +253,7 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
 }
 
 pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
-  let Some(name) = chosen else { return Err(anyhow::Error::msg(USAGE)) };
+  let Some(name) = chosen else { return Err(anyhow::Error::msg(usage())) };
   store::check_started(&name)?;
   let parsed = cursor.split_once(':').and_then(|(run, seq)| Some((run.parse::<u64>().ok()?, seq.parse::<usize>().ok()?)));
   let Some((run, after)) = parsed else {

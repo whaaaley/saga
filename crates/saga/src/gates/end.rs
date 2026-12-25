@@ -3,7 +3,7 @@ use crate::gates::{check, outcome, review};
 use crate::output::{print, texts, warn};
 use crate::requests::pin;
 use crate::state::{history, runners, store};
-use crate::{Outcome, USAGE};
+use crate::{Outcome, usage};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -92,7 +92,7 @@ pub(crate) fn end_saga(flags: EndFlags) -> Outcome {
   let name = flags.name.as_str();
   let _lock = store::lock()?;
   store::check_started(name)?;
-  let Some(reason) = flags.reason else { return Err(anyhow::Error::msg(USAGE)) };
+  let Some(reason) = flags.reason else { return Err(anyhow::Error::msg(usage())) };
   if reason.chars().any(char::is_control) {
     return Err(anyhow::Error::msg("an end reason is one line: it holds no newline or other control character"));
   }

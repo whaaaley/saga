@@ -28,6 +28,7 @@ saga end --reason "done" greeting
 | [`saga window`](#saga-window) | opens the window | you |
 | [`saga watch`](#saga-watch) | tells the window on Windows what changed inside WSL | that window |
 | [`saga --version`](#saga---version) | prints the version | anyone |
+| [`saga --help`](#saga---help) | prints how each command is written | anyone |
 
 Every command exits with one of four codes:
 
@@ -321,6 +322,12 @@ saga v0.3.0
 - Any other build, as `cargo install --path crates/saga` from a clone, prints `<workspace version> (devel)`, as `saga 0.1.0 (devel)`, so a build that is not a release never reads as one.
 - `saga-window --version` and `saga-window -v` print `saga-window <version>` the same way, from the same `SAGA_VERSION`, opening no window and reading no config. `saga window --version` and `saga window -v` pass their arguments on to `saga-window`, so they print that same line.
 - The flag stands alone. With any other word beside it, `saga --version` or `saga-window --version` exits 2 with its usage, as every unknown form does. The saga usage lists `saga --version`.
+
+### `saga --help`
+
+- `saga --help`, `saga help`, and `--help` alone after any command print every form of every command, one a line under `usage:`, and exit 0 with no hint block. A command given `--help` does nothing else, `saga reject --help` and `saga window --help` included.
+- They need no project, take no lock, write nothing, and run inside a check as well.
+- Bad usage is refused with the same forms on one line, `saga: usage: saga <form> | <form>`, and exit 2.
 
 ### `saga init`
 

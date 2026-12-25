@@ -97,7 +97,33 @@ mod state {
   pub(crate) mod store;
 }
 
-const USAGE: &str = "usage: saga --version | init | lint <saga> | start [--force] [--session <id>] <saga> | go [--saga <name>] [--session <id>] | go --saga <name> --carry-on | stop [--saga <name>] | accept [--id <id>] | reject [--id <id>] <reason> | status [--saga <name>] [--session <id>] | status --list | status [--saga <name>] --steps | status [--saga <name>] --marks | status --saga <name> --screens <n> | status --saga <name> --tokens | status [--saga <name>] --costs | status --preview [--marks | --inputs] <saga> | end [--run <id>] --reason <text> <name> | restore [--run <id>] <name> | issues | window [<project>...]";
+const FORMS: [&str; 21] = [
+  "--version",
+  "init",
+  "lint <saga>",
+  "start [--force] [--session <id>] <saga>",
+  "go [--saga <name>] [--session <id>]",
+  "go --saga <name> --carry-on",
+  "stop [--saga <name>]",
+  "accept [--id <id>]",
+  "reject [--id <id>] <reason>",
+  "status [--saga <name>] [--session <id>]",
+  "status --list",
+  "status [--saga <name>] --steps",
+  "status [--saga <name>] --marks",
+  "status --saga <name> --screens <n>",
+  "status --saga <name> --tokens",
+  "status [--saga <name>] --costs",
+  "status --preview [--marks | --inputs] <saga>",
+  "end [--run <id>] --reason <text> <name>",
+  "restore [--run <id>] <name>",
+  "issues",
+  "window [<project>...]",
+];
+
+fn usage() -> String {
+  format!("usage: saga {}", FORMS.join(" | "))
+}
 
 type Outcome = anyhow::Result<i32>;
 
@@ -106,6 +132,11 @@ fn main() {
   let words: Vec<&str> = args.iter().map(|arg| arg.as_str()).collect();
   if matches!(words.as_slice(), ["--version"] | ["-v"]) {
     println!("saga {}", saga_format::version::build_version(option_env!("SAGA_VERSION")));
+    return;
+  }
+
+  if matches!(words.as_slice(), ["help"] | ["--help"] | [_, "--help"]) {
+    println!("usage:\n  saga {}", FORMS.join("\n  saga "));
     return;
   }
 
@@ -118,12 +149,12 @@ fn main() {
     ["review-timer", output, deadline, group, start] => gates::review::timer(output, deadline, group, start),
     ["init"] if std::env::var_os("SAGA_CHECK").is_some() => Err(anyhow::Error::msg(IN_CHECK)),
     ["init"] => init::init(),
-    ["init", ..] => Err(anyhow::Error::msg(USAGE)),
+    ["init", ..] => Err(anyhow::Error::msg(usage())),
     ["lint", saga] => lint::lint(saga),
-    ["lint", ..] => Err(anyhow::Error::msg(USAGE)),
+    ["lint", ..] => Err(anyhow::Error::msg(usage())),
     ["status", "--preview", view @ ("--marks" | "--inputs"), saga] if !saga.starts_with('-') => status::preview(Some(view), saga),
     ["status", "--preview", saga] if !saga.starts_with('-') => status::preview(None, saga),
-    ["status", "--preview", ..] => Err(anyhow::Error::msg(USAGE)),
+    ["status", "--preview", ..] => Err(anyhow::Error::msg(usage())),
     _ => run(words),
   };
 
@@ -175,7 +206,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["start", "--force", "--session", session, saga] if bare => start::start(saga, true, Some(state::owners::checked(session)?)),
     ["start", "--session", session, saga] if bare => start::start(saga, false, Some(state::owners::checked(session)?)),
     ["go"] => go::go(chosen),
-    ["go", "--carry-on"] => chosen.map_or_else(|| Err(anyhow::Error::msg(USAGE)), |name| go::carry_on(&name)),
+    ["go", "--carry-on"] => chosen.map_or_else(|| Err(anyhow::Error::msg(usage())), |name| go::carry_on(&name)),
     ["go", "--session", session] => match chosen {
       Some(name) => go::take(&name, state::owners::checked(session)?),
       None => go::go_session(state::owners::checked(session)?),
@@ -203,7 +234,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["issues"] if bare => issues::issues(),
     ["restore", name] if bare => restore::restore(name, None),
     ["restore", "--run", run, name] if bare => restore::restore(name, Some(run)),
-    ["end", flags @ ..] => end::end_flags(chosen, flags).map_or_else(|| Err(anyhow::Error::msg(USAGE)), end::end_saga),
-    _ => Err(anyhow::Error::msg(USAGE)),
+    ["end", flags @ ..] => end::end_flags(chosen, flags).map_or_else(|| Err(anyhow::Error::msg(usage())), end::end_saga),
+    _ => Err(anyhow::Error::msg(usage())),
   }
 }

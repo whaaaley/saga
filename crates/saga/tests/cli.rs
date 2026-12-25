@@ -398,6 +398,34 @@ mod usage {
   }
 
   #[test]
+  fn help_prints_one_form_a_line_and_exits_0() {
+    let project = Project::new();
+    let before = Command::new("find").arg(&project.root).output().unwrap().stdout;
+
+    for args in [
+      &["--help"][..],
+      &["help"][..],
+      &["lint", "--help"][..],
+      &["start", "--help"][..],
+      &["go", "--help"][..],
+      &["reject", "--help"][..],
+      &["restore", "--help"][..],
+      &["end", "--help"][..],
+      &["window", "--help"][..],
+    ] {
+      let output = project.command(args).env("SAGA_CHECK", "1").output().unwrap();
+      let printed = String::from_utf8_lossy(&output.stdout);
+
+      assert_eq!(output.status.code(), Some(0), "{args:?}: {printed}");
+      assert!(printed.starts_with("usage:\n  saga --version\n"), "{args:?}: {printed}");
+      assert!(printed.contains("\n  saga status --preview [--marks | --inputs] <saga>\n"), "{args:?}: {printed}");
+      assert!(printed.ends_with("\n  saga window [<project>...]\n"), "{args:?}: {printed}");
+      assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{args:?}");
+    }
+    assert_eq!(Command::new("find").arg(&project.root).output().unwrap().stdout, before);
+  }
+
+  #[test]
   fn an_unknown_command_exits_2() {
     let project = Project::new();
 
