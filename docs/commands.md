@@ -384,7 +384,7 @@ When a saga of that name is already started, alone or beside others:
 ```text
 $ saga go
 Greeting: stopped at step 1 of 2, for the agent
-stop: check failed: `sh greet.sh` printed other output
+stop: check failed: printed other output
   expected output hello, got hi
   (full output in the agent log and the window's sidebar)
 prompt: Write greet.sh, which prints hello

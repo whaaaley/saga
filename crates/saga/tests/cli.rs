@@ -3152,7 +3152,7 @@ by = "user"
       let run = hold_by_failing(&project);
 
       assert_eq!(run.code, 2);
-      assert!(run.text.contains("stop: stuck: failed 5 times: `exit 1` exited with "), "{}", run.text);
+      assert!(run.text.contains("stop: stuck: failed 5 times: exit status: 1, expected 0"), "{}", run.text);
       assert!(status_line(&project, "stuck", 2).starts_with("  locked "));
     }
 
@@ -3185,7 +3185,7 @@ by = "user"
 
       hold_by_failing(&project);
 
-      let line = format!("\n    stop     stuck: failed {} times: `exit 1` exited with ", HOLD_AFTER);
+      let line = format!("\n    stop     stuck: failed {} times: exit status: 1, expected 0", HOLD_AFTER);
       assert!(project.saga(&["status", "--steps"]).text.contains(&line), "{}", project.saga(&["status", "--steps"]).text);
     }
 
@@ -10390,7 +10390,7 @@ mod building {
     let run = project.advance(&[]);
 
     assert!(run.text.contains("the builder failed: no such model\n"), "{}", run.text);
-    assert!(run.text.contains("exited with exit status: 1, expected 0"), "{}", run.text);
+    assert!(run.text.contains("exit status: 1, expected 0"), "{}", run.text);
     assert!(project.read(".saga/history/built.log").contains("Check failed on step 1: the builder failed: no such model\n"));
   }
 
@@ -13876,7 +13876,7 @@ mod longship {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("Ship: stopped at step 2 of 2, for the agent\n"), "{}", run.text);
     assert!(run.text.contains("since your last answer:\n  passed 1. First\n"), "{}", run.text);
-    assert!(run.text.contains("stop: check failed: `test -f ok` exited with"), "{}", run.text);
+    assert!(run.text.contains("stop: check failed: exit status: 1, expected 0\n"), "{}", run.text);
     assert!(run.text.ends_with("next: fix what failed, then run saga go\n"), "{}", run.text);
   }
 

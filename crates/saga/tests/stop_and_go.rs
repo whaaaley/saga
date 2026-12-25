@@ -334,7 +334,7 @@ mod the_agents_stop {
     assert_eq!(go.code, 2, "{}", go.text);
     has(
       &go.text,
-      "Ship: stopped at step 2 of 2, for the agent\nsince your last answer:\n  passed 1. First\nstop: check failed: `test -f ok` exited with",
+      "Ship: stopped at step 2 of 2, for the agent\nsince your last answer:\n  passed 1. First\nstop: check failed: exit status: 1, expected 0\nprompt: Second\n",
     );
     has(&go.text, "prompt: Second\ncheck: command `test -f ok` must pass\n\nhint: saga runs this check again when you go\nskill: ");
     assert!(go.text.ends_with("next: fix what failed, then run saga go\n"), "{}", go.text);
@@ -349,7 +349,7 @@ mod the_agents_stop {
     let status = project.saga(&["status"]);
 
     assert_eq!(status.code, 1, "{}", status.text);
-    has(&status.text, "Ship: stopped at step 1 of 1, for the agent\nstop: check failed: `test -f ok` exited with");
+    has(&status.text, "Ship: stopped at step 1 of 1, for the agent\nstop: check failed: exit status: 1, expected 0\n");
     has(&status.text, "prompt: Second\ncheck: command `test -f ok` must pass\n");
     assert!(status.text.ends_with("next: fix what failed, then run saga go\n"), "{}", status.text);
   }

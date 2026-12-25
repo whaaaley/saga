@@ -107,7 +107,7 @@ Say your agent makes a typo in the [first run](#first-run)'s script and reports 
 
 ```text
 Greeting: stopped at step 1 of 2, for the agent
-stop: check failed: `sh greet.sh` printed other output
+stop: check failed: printed other output
   expected output hello, got helo
 ```
 

@@ -117,7 +117,7 @@ fn judged(run: &str, output: Option<(&str, String)>, ended: Ended) -> Answer {
     Ok(None) => return Answer::Reject(String::from("check timed out")),
     Err(error) => return Answer::Reject(unwaited(run, &error)),
   };
-  let (met, exited) = (status.success(), exited(run, status));
+  let (met, exited) = (status.success(), exited(status));
   let Some((wanted, printed)) = output else {
     return if met { Answer::Approve } else { Answer::Reject(exited) };
   };
@@ -126,7 +126,7 @@ fn judged(run: &str, output: Option<(&str, String)>, ended: Ended) -> Answer {
   if !met {
     return Answer::Reject(format!("{}\n{}", exited, compared));
   }
-  if actual == wanted { Answer::Approve } else { Answer::Reject(format!("`{}` printed other output\n{}", run, compared)) }
+  if actual == wanted { Answer::Approve } else { Answer::Reject(format!("printed other output\n{}", compared)) }
 }
 
 fn unwaited(run: &str, error: &std::io::Error) -> String {
@@ -144,8 +144,8 @@ fn ran(child: &mut std::process::Child, log: &Log, (out, err): (&Printed, &Print
   Ok(waited.exit)
 }
 
-fn exited(run: &str, status: std::process::ExitStatus) -> String {
-  format!("`{}` exited with {}, expected 0", run, status)
+fn exited(status: std::process::ExitStatus) -> String {
+  format!("{}, expected 0", status)
 }
 
 pub(crate) fn ask(launched: Launched, run: &str) -> Answer {
@@ -158,7 +158,7 @@ pub(crate) fn ask(launched: Launched, run: &str) -> Answer {
 fn asked(run: &str, ended: Ended, printed: &str, errors: &str) -> Answer {
   let why = match ended {
     Ok(Some(status)) if status.success() => return if printed.trim().is_empty() { Answer::Nothing } else { Answer::Approve },
-    Ok(Some(status)) => exited(run, status),
+    Ok(Some(status)) => format!("`{}` exited with {}", run, exited(status)),
     Ok(None) => String::from("timed out"),
     Err(error) => unwaited(run, &error),
   };

@@ -44,7 +44,7 @@ The hook prints what `saga status --session <id>` prints while any saga is not c
 
 ```text
 Search: stopped at step 4 of 12, for the agent
-stop: check failed: `! scripts/check test` exited with exit status: 1, expected 0
+stop: check failed: exit status: 1, expected 0
 prompt: Write the failing tests for saga search
 check: command `! scripts/check test` must pass
 
@@ -79,7 +79,7 @@ next: fix each finding, then run saga go
 Search: stopped at step 7 of 12, for the agent
 since your last answer:
   reviewed 6. Review the tests (approved, 2 rounds)
-stop: check failed: `scripts/check test` exited with exit status: 101, expected 0
+stop: check failed: exit status: 101, expected 0
   <last 40 lines of its output>
   (full output in the agent log and the window's sidebar)
 prompt: Implement saga search
@@ -150,7 +150,7 @@ next: tell the user why it is stuck, then stop; run saga go once you have their 
 At the round cap the line reads:
 
 ```text
-stop: stuck: failed 5 times: `scripts/check test` exited with exit status: 101, expected 0
+stop: stuck: failed 5 times: exit status: 101, expected 0
 ```
 
 ### 6. The user answers in the window (wake through `saga go --session`)
@@ -160,7 +160,7 @@ After an Accept the waiting driver goes on by itself, and the agent wakes only a
 ```text
 the user pressed accept on the sign-off request of saga: search: step 9. Show the user the results page
 Search: stopped at step 10 of 12, for the agent
-stop: check failed: `scripts/check test` exited with exit status: 101, expected 0
+stop: check failed: exit status: 101, expected 0
 ...
 ```
 
