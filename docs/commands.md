@@ -23,7 +23,7 @@ saga end --reason "done" greeting
 | [`saga end`, `saga restore`](#saga-end) | finishes a saga for good, or brings one back | you or the agent |
 | [`saga accept`, `saga reject`](#saga-accept-and-saga-reject) | answer a sign-off | you, through the window's buttons |
 | [`saga lint`](#saga-lint) | names weak checks and edits that break a run | anyone |
-| [`saga init`](#saga-init) | sets your reviewer | you |
+| [`saga init`](#saga-init) | sets your reviewer, and shows the stop hook | you |
 | [`saga issues`](#saga-issues) | prints the project's backlog | the window |
 | [`saga window`](#saga-window) | opens the window | you |
 | [`saga watch`](#saga-watch) | tells the window on Windows what changed inside WSL | that window |
@@ -332,13 +332,22 @@ saga v0.3.0
 
 ### `saga init`
 
-`saga init` asks for your reviewer command and saves it.
+`saga init` asks for your reviewer command, saves it for every project, and shows the stop hook to set.
 
 - It asks when the merged config names none: it prints `read hook (the command a run hands each review step to, such as via claude --read-only):` and reads one line from standard input.
-- A non-empty answer is written as `hooks.read` in the `[saga]` table of the project's `.saga/config.toml`, created when missing, keeping every other key the file holds. It prints `wrote .saga/config.toml`.
-- An empty answer, or standard input at its end, as when an agent runs it with nothing piped in, writes nothing and prints `hint: set saga.hooks.read in .saga/config.toml or the global config before a run reaches a review`.
+- A non-empty answer is written as `hooks.read` in the `[saga]` table of the global config, created when missing, keeping every other key the file holds. It prints `wrote <path>`. Every other project then has its reviewer, and `saga init` asks nothing there.
+- The answer goes into the project's `.saga/config.toml` instead when that file holds a blank `hooks.read`, which would hide the global one, or when neither `XDG_CONFIG_HOME` nor `HOME` is set, so there is no global config.
+- An empty answer, or standard input at its end, as when an agent runs it with nothing piped in, writes nothing and prints `hint: set saga.hooks.read in <path> before a run reaches a review`, `<path>` being the file it would have written.
 - When the merged config's `hooks.read` holds a command with anything but whitespace, it asks nothing and prints `kept the saga config`. One holding only whitespace counts as unset, is asked for, and is replaced by a non-empty answer.
-- It exits 2 with the usage when given any argument, with `cannot read <path>: <reason>` for a config file a run would refuse as unreadable, changing nothing in it, and naming the path for a `.saga/config.toml` it cannot create or write.
+- It exits 2 with the usage when given any argument, with `cannot read <path>: <reason>` for a config file a run would refuse as unreadable, changing nothing in it, and naming the path of a config file it cannot create or write.
+
+Then it prints the stop hook, the command that keeps a saga going when the agent stops, and where to find the lines for Claude Code. It prints this in every project, and sets no hook itself, since saga changes no other program's settings:
+
+```text
+stop hook: saga go --session <id>
+  set the program that runs your agent to run it in the background each time the agent stops, and to wake the agent when it exits 2
+  for Claude Code, copy the two hooks from https://github.com/whaaaley/saga/blob/main/docs/harness.md#claude-code-hooks
+```
 
 It sets up nothing else:
 

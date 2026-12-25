@@ -93,7 +93,7 @@ saga reads two files and no others:
 - Every started saga of a project reads the same merged settings.
 - A change to either file applies at the next command, needing no Accept. `saga status --inputs` lists both, each whether or not it exists, so the window watches each.
 - After its `state:` line, `saga start` prints one `config: <path>` line per config file it read, the global file first, and one `found: <path>` line per saga or chapter file read from the global folder, so the run shows where its settings came from.
-- saga writes into the project only: `saga init` writes only the project's `.saga/config.toml`, and never the global file.
+- saga writes to a config file only in `saga init`, and only the reviewer you give it when none is set.
 - The window's saved tabs sit beside the global file in `tabs.toml`, as [What it remembers](window.md#what-it-remembers) states, so `config.toml` holds only settings.
 
 ### How the places combine

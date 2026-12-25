@@ -104,7 +104,7 @@ fn acknowledged(said: &Said) -> String {
     Said::TookEdit(changes) => std::iter::once(String::from("took the edited saga")).chain(changes.iter().map(|change| format!("  {}", change))).collect::<Vec<_>>().join("\n"),
     Said::KeptConfig => String::from("kept the saga config"),
     Said::ReadPrompt => String::from("read hook (the command a run hands each review step to, such as via claude --read-only): "),
-    Said::ReadUnset(config) => format!("hint: set saga.hooks.read in {} or the global config before a run reaches a review", config),
+    Said::ReadUnset(config) => format!("hint: set saga.hooks.read in {} before a run reaches a review", config),
     Said::Wrote(path) => format!("wrote {}", path),
   }
 }
@@ -477,10 +477,7 @@ mod tests {
   fn each_command_acknowledgement_renders_its_line() {
     let cases = [
       (Said::KeptConfig, vec!["kept the saga config"]),
-      (
-        Said::ReadUnset(String::from(".saga/config.toml")),
-        vec!["hint: set saga.hooks.read in .saga/config.toml or the global config before a run reaches a review"],
-      ),
+      (Said::ReadUnset(String::from(".saga/config.toml")), vec!["hint: set saga.hooks.read in .saga/config.toml before a run reaches a review"]),
       (Said::Wrote(String::from(".saga/config.toml")), vec!["wrote .saga/config.toml"]),
       (Said::TookEdit(Vec::new()), vec!["took the edited saga"]),
     ];

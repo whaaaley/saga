@@ -278,10 +278,14 @@ The [Claude Code hooks](harness.md#claude-code-hooks) are the harness points:
 
 ### `saga init`
 
-Asks for the agent review command when none is set, and writes it to `.saga/config.toml`. Exit 0, or 2 on any argument or an unwritable path.
+Asks for the agent review command when none is set, writes it to the global config, and shows the stop hook to set. Exit 0, or 2 on any argument or an unwritable path.
 
 ```text
 kept the saga config
+
+stop hook: saga go --session <id>
+  set the program that runs your agent to run it in the background each time the agent stops, and to wake the agent when it exits 2
+  for Claude Code, copy the two hooks from https://github.com/whaaaley/saga/blob/main/docs/harness.md#claude-code-hooks
 
 hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>
 skill: read saga's SKILL.md before acting on this output

@@ -5492,7 +5492,7 @@ mod init {
   use super::*;
 
   const PROMPT: &str = "read hook (the command a run hands each review step to, such as via claude --read-only): ";
-  const UNSET_HINT: &str = "hint: set saga.hooks.read in .saga/config.toml or the global config before a run reaches a review";
+  const GLOBAL: &str = "config-home/saga/config.toml";
 
   fn init_answering(project: &Project, answer: &str) -> Run {
     let mut child = project.command(&["init"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -5500,8 +5500,14 @@ mod init {
     Run::from(child.wait_with_output().unwrap())
   }
 
-  fn local_config(project: &Project) -> toml::Table {
-    toml::from_str(&project.read(".saga/config.toml")).unwrap()
+  fn config(project: &Project, path: &str) -> toml::Table {
+    toml::from_str(&project.read(path)).unwrap()
+  }
+
+  // Whether `saga init` said it did something to the global config, whose path it prints whole.
+  fn says(project: &Project, run: &Run, before: &str, after: &str) -> bool {
+    let root = [project.root.clone(), fs::canonicalize(&project.root).unwrap()];
+    root.iter().any(|root| run.text.contains(&format!("{}{}{}\n", before, root.join(GLOBAL).display(), after)))
   }
 
   #[test]
@@ -5526,18 +5532,19 @@ mod init {
     use std::os::unix::fs::PermissionsExt;
     let project = Project::new();
     fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
-    let folder = project.root.join(".saga");
+    let folder = project.root.join("config-home/saga");
+    fs::create_dir_all(&folder).unwrap();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
 
     let run = init_answering(&project, "codex exec -\n");
 
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("cannot write .saga/config.toml"), "{}", run.text);
+    assert!(run.text.contains("cannot write ") && run.text.contains(GLOBAL), "{}", run.text);
   }
 
   #[test]
-  fn init_asks_for_the_agent_review_and_writes_it_into_a_new_local_config() {
+  fn init_asks_for_the_agent_review_and_writes_it_for_every_project() {
     let project = Project::new();
     fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
 
@@ -5545,21 +5552,38 @@ mod init {
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains(PROMPT), "{}", run.text);
-    assert!(run.text.contains("wrote .saga/config.toml\n"), "{}", run.text);
-    assert_eq!(local_config(&project)["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
+    assert!(says(&project, &run, "wrote ", ""), "{}", run.text);
+    assert_eq!(config(&project, GLOBAL)["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
+    assert!(!project.root.join(".saga/config.toml").exists());
+    assert!(init_answering(&project, "other -\n").text.contains("kept the saga config\n"));
   }
 
   #[test]
-  fn init_keeps_every_other_key_of_the_local_config_it_writes_into() {
+  fn init_keeps_every_other_key_and_comment_of_the_config_it_writes_into() {
     let project = Project::new();
-    project.write(".saga/config.toml", "[saga]\nround_cap = 7\n\n[saga-window]\nsound = false\n");
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
+    project.write(GLOBAL, "# mine\n[saga]\nround_cap = 7\n\n[saga-window]\nsound = false\n");
 
     init_answering(&project, "codex exec -\n");
 
-    let config = local_config(&project);
+    assert!(project.read(GLOBAL).starts_with("# mine\n"));
+    let config = config(&project, GLOBAL);
     assert_eq!(config["saga"]["round_cap"].as_integer(), Some(7));
     assert_eq!(config["saga-window"]["sound"].as_bool(), Some(false));
     assert_eq!(config["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
+  }
+
+  #[test]
+  fn a_project_config_with_no_reviewer_of_its_own_is_left_alone() {
+    let project = Project::new();
+    let own = "[saga]\nround_cap = 7\n\n[saga.hooks]\nwrite = \"true\"\n";
+    project.write(".saga/config.toml", own);
+
+    let run = init_answering(&project, "codex exec -\n");
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(project.read(".saga/config.toml"), own);
+    assert_eq!(config(&project, GLOBAL)["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
   }
 
   #[test]
@@ -5570,8 +5594,8 @@ mod init {
     let run = init_answering(&project, "\n");
 
     assert_eq!(run.code, 0, "{}", run.text);
-    assert!(run.text.contains(UNSET_HINT), "{}", run.text);
-    assert!(!project.root.join(".saga/config.toml").exists());
+    assert!(says(&project, &run, "hint: set saga.hooks.read in ", " before a run reaches a review"), "{}", run.text);
+    assert!(!project.root.join(".saga/config.toml").exists() && !project.root.join(GLOBAL).exists());
   }
 
   #[test]
@@ -5581,7 +5605,7 @@ mod init {
 
     let run = init_answering(&project, "");
 
-    assert!(run.text.contains(UNSET_HINT), "{}", run.text);
+    assert!(says(&project, &run, "hint: set saga.hooks.read in ", " before a run reaches a review"), "{}", run.text);
     assert!(!project.root.join(".saga/config.toml").exists());
   }
 
@@ -5609,14 +5633,47 @@ mod init {
   }
 
   #[test]
-  fn a_whitespace_agent_review_is_asked_for_and_replaced() {
+  fn a_whitespace_agent_review_is_asked_for_and_replaced_where_it_stands() {
     let project = Project::new();
     project.write(".saga/config.toml", "[saga]\nhooks.read = \"  \"\n");
 
     let run = init_answering(&project, "codex exec -\n");
 
     assert!(run.text.contains(PROMPT), "{}", run.text);
-    assert_eq!(local_config(&project)["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
+    assert_eq!(config(&project, ".saga/config.toml")["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
+    assert!(!project.root.join(GLOBAL).exists());
+  }
+
+  #[test]
+  fn with_no_home_the_answer_goes_into_the_project() {
+    let project = Project::new();
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
+    let mut command = project.command(&["init"]);
+    let mut child = command.env_remove("XDG_CONFIG_HOME").env_remove("HOME").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"codex exec -\n").unwrap();
+
+    let run = Run::from(child.wait_with_output().unwrap());
+
+    assert!(run.text.contains("wrote .saga/config.toml\n"), "{}", run.text);
+    assert_eq!(config(&project, ".saga/config.toml")["saga"]["hooks"]["read"].as_str(), Some("codex exec -"));
+  }
+
+  #[test]
+  fn init_shows_the_stop_hook_whether_or_not_it_asked() {
+    let stop_hook = [
+      "stop hook: saga go --session <id>",
+      "  set the program that runs your agent to run it in the background each time the agent stops, and to wake the agent when it exits 2",
+      "  for Claude Code, copy the two hooks from https://github.com/whaaaley/saga/blob/main/docs/harness.md#claude-code-hooks",
+    ]
+    .join("\n");
+    let project = Project::new();
+    let kept = project.saga(&["init"]);
+    fs::remove_file(project.root.join(".saga/config.toml")).unwrap();
+    let asked = init_answering(&project, "codex exec -\n");
+
+    for run in [kept, asked] {
+      assert!(run.text.contains(&format!("\n\n{}\n\nhint: ", stop_hook)), "{}", run.text);
+    }
   }
 
   #[test]

@@ -185,7 +185,7 @@ cp -n library/via.toml ~/.config/via/
 
 If you already have a `~/.config/via/via.toml`, add the targets of `library/via.toml` to it by hand.
 
-Then name the reviewer in saga's config, `~/.config/saga/config.toml`, or under `XDG_CONFIG_HOME` if you set it. One entry there serves every project:
+Then run `saga init` and give it your reviewer, `via claude --read-only`. It writes this to saga's config, `~/.config/saga/config.toml`, or under `XDG_CONFIG_HOME` if you set it. One entry there serves every project:
 
 ```toml
 [saga]
@@ -286,7 +286,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 
 | Command | What it does |
 | --- | --- |
-| `saga init` | asks for your reviewer command and saves it |
+| `saga init` | asks for your reviewer command, saves it for every project, and shows the stop hook to set |
 | `saga start <saga>` | starts the project's saga at its first step, and refuses a second one |
 | `saga status` | prints the step each saga is at |
 | `saga status --costs` | lists what costs the most time, tokens, CPU and memory, across all your projects |
