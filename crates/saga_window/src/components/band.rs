@@ -35,7 +35,6 @@ fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
 pub struct BandInput<'a> {
   pub current: Option<&'a Current>,
   pub chapters: &'a [ChapterLine],
-  pub total: usize,
   pub active: usize,
   pub mark: Option<Mark>,
   pub failure: Option<String>,
@@ -47,14 +46,13 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
   let BandInput {
     current,
     chapters,
-    total,
     active,
     mark,
     failure,
     opened,
     open,
   } = input;
-  let mut listed = sign_off::band(current, total, mark);
+  let mut listed = sign_off::band(current, chapters, mark);
   if let Some(current) = current {
     listed.insert(0, (String::from("step"), String::from(current.prompt.lines().next().unwrap_or_default())));
   }
@@ -182,7 +180,6 @@ mod tests {
       let input = BandInput {
         current: current.as_ref(),
         chapters: &[],
-        total: 1,
         active: 1,
         mark: None,
         failure: None,

@@ -191,6 +191,7 @@ pub(super) const ROW_PASSED: &str = "S\n  passed  5. Make every test compile\n";
 pub(super) const ROW_ACTIVE: &str = "S\n  active  5. Make every test pass\n";
 pub(super) const ROW_RUNNING_CURRENT: &str = "S: running step 5 of 10\nrunning: check\nprompt: Make every test pass\ncheck: command scripts/check test\nnext: stop\n";
 pub(super) const ROW_LOCKED: &str = "S\n  locked  7. Implement the export until every test passes\n";
+pub(super) const ROW_SKIPPED: &str = "S\n  skipped 8. Run the benchmarks\n    reason   nothing from: git diff --name-only HEAD~1 -- src\n";
 pub(super) const ROW_LONG: &str = "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns until it comes back clean (2 rounds)\n";
 pub(super) const ROW_SIGN_OFF: &str = "S\n  active  9. Show the user the running window\n    stop     sign-off: Show the user the running window\n    asks     sign-off 91b7\n";
 pub(super) const ROW_STUCK: &str = "S\n  active  5. Make every test pass\n    stop     stuck: failed 5 times: scripts/check test exited 101\n";

@@ -4,6 +4,7 @@ use crate::progression::types::{State, Stopped};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Ready {
+  When,
   Check,
   Review,
 }
@@ -42,7 +43,16 @@ pub(crate) struct Facts<'a> {
   pub(crate) complete: bool,
   pub(crate) unmet: Option<String>,
   pub(crate) stopped: Option<&'a Stopped>,
-  pub(crate) reviews: bool,
+  pub(crate) ready: Ready,
+}
+
+fn ready(saga: &Saga, state: &State) -> Ready {
+  let reviews = state.fixing().is_none() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| matches!(chapter.check, Check::Verdict {}));
+  match progress::pending(saga, state) {
+    Some(_) => Ready::When,
+    None if reviews => Ready::Review,
+    None => Ready::Check,
+  }
 }
 
 pub(crate) fn facts<'a>(saga: &Saga, state: &'a State) -> Facts<'a> {
@@ -51,14 +61,13 @@ pub(crate) fn facts<'a>(saga: &Saga, state: &'a State) -> Facts<'a> {
     None if progress::asks_user(saga, state) => Some(&Stopped::SignOff),
     stopped => stopped,
   };
-  let reviews = state.fixing().is_none() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| matches!(chapter.check, Check::Verdict {}));
   Facts {
     running: state.running().is_some(),
     paused: state.paused,
     complete: state.complete(),
     unmet: progress::unmet(saga, state),
     stopped,
-    reviews,
+    ready: ready(saga, state),
   }
 }
 
@@ -80,7 +89,7 @@ pub(crate) fn decide(facts: Facts) -> Decision {
     Some(Stopped::Rejected { by_user }) => Decision::Stop(Stop::Rejected { by_user: *by_user }),
     Some(Stopped::SignOff) => Decision::Stop(Stop::Asks),
     Some(Stopped::Escalated { reason: why } | Stopped::Capped { why }) => Decision::Stop(Stop::Stuck(why.clone())),
-    None => Decision::Ready(if facts.reviews { Ready::Review } else { Ready::Check }),
+    None => Decision::Ready(facts.ready),
   }
 }
 
@@ -97,7 +106,7 @@ pub(crate) fn verdict_of(answer: crate::gates::outcome::Answer, review: bool) ->
     Answer::Approve => Ok((Verdict::Approve, String::new())),
     Answer::Reject(text) => Ok((Verdict::Reject, text)),
     Answer::Escalate(reason) if review => Ok((Verdict::Escalate, reason)),
-    Answer::Escalate(_) => Err(anyhow::Error::msg("a check gate takes approve or reject")),
+    Answer::Escalate(_) | Answer::Nothing => Err(anyhow::Error::msg("a check gate takes approve or reject")),
   }
 }
 
@@ -177,14 +186,14 @@ mod tests {
       complete: false,
       unmet: None,
       stopped: None,
-      reviews: false,
+      ready: Ready::Check,
     }
   }
 
   #[test]
   fn an_idle_step_is_ready_for_its_own_gate() {
     assert_eq!(decide(idle()), Decision::Ready(Ready::Check));
-    assert_eq!(decide(Facts { reviews: true, ..idle() }), Decision::Ready(Ready::Review));
+    assert_eq!(decide(Facts { ready: Ready::Review, ..idle() }), Decision::Ready(Ready::Review));
   }
 
   #[test]
@@ -196,7 +205,7 @@ mod tests {
       paused: from < 5,
       unmet: (from < 6).then(|| String::from("entry b needs a")),
       stopped: Some(&failed),
-      reviews: true,
+      ready: Ready::Review,
     };
 
     assert_eq!(decide(all(2)), Decision::InFlight);

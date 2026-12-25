@@ -67,10 +67,11 @@ impl<'a, G: Gates> Live<'a, G> {
 
   fn check(&mut self, (guard, saga, state): (G::Guard, Saga, State), answering: bool) -> anyhow::Result<Acted> {
     let manner = Manner { chained: self.chained, answering };
+    let asks = machine::pending(&saga, &state).is_some();
     let (told, passed) = self.gates.check(guard, self.name, &saga, state, manner)?;
-    self.chained = true;
+    self.chained |= !asks;
     let told = told_lines(&told);
-    let fixes = told.iter().filter(|line| line.starts_with("passed fix ")).cloned();
+    let fixes = told.iter().filter(|line| line.starts_with("passed fix ") || line.starts_with("skipped step")).cloned();
     let passed = fixes.chain(passed.map(|at| format!("passed {}. {}", at + 1, saga.chapter[at].title))).collect();
     Ok(Acted { told, passed })
   }
@@ -103,7 +104,7 @@ impl<G: Gates> Driver for Live<'_, G> {
   fn act(&mut self, ready: Ready) -> anyhow::Result<Acted> {
     let taken = self.taken()?;
     match ready {
-      Ready::Check => self.check(taken, false),
+      Ready::Check | Ready::When => self.check(taken, false),
       Ready::Review => self.review(taken),
     }
   }
@@ -123,7 +124,7 @@ impl<G: Gates> Driver for Live<'_, G> {
       return Ok(None);
     }
     self.gates.note(closed.into_iter().collect());
-    let reviews = state.fixing().is_none() && matches!(saga.chapter[state.at(&saga)].check, Check::Verdict {});
+    let reviews = state.fixing().is_none() && machine::pending(&saga, &state).is_none() && matches!(saga.chapter[state.at(&saga)].check, Check::Verdict {});
     let taken = (guard, saga, state);
     if reviews { self.review(taken).map(Some) } else { self.check(taken, true).map(Some) }
   }

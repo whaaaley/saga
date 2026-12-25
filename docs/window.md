@@ -154,8 +154,8 @@ It parses only these lines:
 - `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused` or `complete`, a space, and `run <id>`.
 - `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
-  - Each step is two spaces, its label `passed`, `active` or `locked` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
-  - The fix, `stop` and `asks` lines come under the active step.
+  - Each step is two spaces, its label `passed`, `active`, `locked` or `skipped` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
+  - The fix, `stop` and `asks` lines come under the active step, and `    reason   <reason>` under a skipped one.
   - Each labeled chapter's steps are preceded by an unindented `chapter <k>: <label>` line, or `chapter <k> / <kind> <color>: <label>` for a chapter with a kind.
   - Each milestone's chapters are preceded by an unindented `milestone <k>: <label>` line.
 
@@ -199,21 +199,23 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 | Event | Written by |
 | --- | --- |
 | `Step <n> passed: <title>` | a run, or the user's Accept, for the step it passes. It ends ` (approved for the user)` when the reviewer approved a user gate, as [Approve for me](gates.md#approve-for-me) states |
+| `Step <n> skipped: <title>: <reason>` | a run whose [`when`](sagas.md#when) had nothing to list, one for each step it skips |
 | `Step <n> waits for the user: sign-off: <title>` | a run stopping at a `user_review` step for the user, once, also when an edit or a changed setting left the step to them. With `approve_for_me` set it is written when the reviewer leaves the step to the user, so nothing sounds or asks while the reviewer works |
 | `Step <n> is stuck: <why>` | a review that escalates or gives no answer, or the round cap |
 | `Review rejected on step <n>: <findings>` | an agent review gate's `reject` |
 | `Rejected by the user on step <n>: <reason>` | the user's reject |
-| `Check failed on step <n>: <reason>` | each failed check a run starts, a fix's included, `<reason>` as its stop gives it |
+| `Check failed on step <n>: <reason>` | each failed check a run starts, a fix's and a `when` that fails included, `<reason>` as its stop gives it |
 | `Run ended on step <n>: <agent> <outcome> <duration ms> <lines> <new> <cached> <output> <calls> <cpu ms> <memory KiB>` | each builder, reviewer or check run as it ends, with the [tokens](gates.md#token-counts) it reported and [what its check used](commands.md#what-a-check-used), each 0 when there is none |
-| `Chapter <k> passed: <label>` | the command whose pass leaves every step of labeled chapter `<k>` passed |
-| `Milestone <k> passed: <label>` | the command that passes milestone `<k>`'s last entry |
+| `Chapter <k> passed: <label>` | the command that leaves every step of labeled chapter `<k>` passed or skipped, at least one of them passed |
+| `Chapter <k> skipped: <label>` | the command that leaves every step of it skipped |
+| `Milestone <k> passed: <label>` | the command that passes milestone `<k>`'s last entry, unless all its steps were skipped |
 | `Findings answered on step <n>` | the `saga go` that closes the open findings of step `<n>`'s live round |
 | `Paused at step <n>` | `saga stop`, once the pause takes hold |
 | `Resumed at step <n>` | the `saga go` that lifts the pause |
 | `Saga complete` | any command that completes the saga |
 | `Saga restarted: <name>` | any `start` that replaces a started saga of that name: `--force` over one not complete, or a plain `start` over a complete one |
 
-- One command writes its events in this order: a rejected line before the `waits for the user` line of the same outcome; `Step <n> passed`, then `Chapter <k> passed`, then `Milestone <k> passed`, then `Saga complete`.
+- One command writes its events in this order: a rejected line before the `waits for the user` line of the same outcome; `Step <n> passed` or `skipped`, then `Chapter <k> passed` or `skipped`, then `Milestone <k> passed`, then `Saga complete`.
 - In a `Run ended` line, `<agent>` and `<outcome>` are as the `run:` lines in the agent log name them, `<duration ms>` runs from the start to the end, and `<lines>` is how many lines the run printed. A run's numbers therefore outlast the agent log, which empties at the next step's run.
 - A saga reopened on reading, as when steps are appended to a complete saga, writes no event, since reading never saves the state and so could not log it once.
 - Only the command that caused an event records it, under the state lock. It numbers each event and keeps it in the same write as the state it caused, then appends it to the history, and clears it from the state in its next write.
@@ -252,13 +254,14 @@ What gets a line:
 | --- | --- | --- |
 | `Step <n> passed` | the step's title, and ` (approved for the user)` when the reviewer answered a user gate | green check |
 | `Chapter <k> passed`, `Milestone <k> passed` | the label, in bold | green disc with a check |
+| `Step <n> skipped` | `Skipped: `, the step's title and the reason, muted | muted skip icon |
 | `Saga complete` | `Saga complete`, in bold | green disc with a check |
 | `Review rejected on step <n>` | `Review found something: ` and the first finding, without its number | red arrow back |
 | `Findings answered on step <n>` | `Fixed what the review found` | blue arrow forward |
 | `Step <n> waits for the user` | `Waits for you: ` and the step's title, in amber | amber clock |
 | `Step <n> is stuck` | `Stuck: ` and why, in amber | amber clock |
 
-- No other event has a line. A stuck step is the one line with no sound.
+- No other event has a line. A stuck step and a skipped one have no sound.
 - Every saga the window reads is in the log, closed tabs and projects with their sound off included. A saga's events from before the window opened are listed too.
 - A saga that is ended or started again keeps the lines the window has read until the window closes.
 - The newest line is on top. Lines of the same moment in one saga keep their order, the later one on top.
@@ -305,7 +308,7 @@ A tab's background tells you about a saga you are not looking at:
 
 ### Header and progress bar
 
-The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the saga's state in the same small capitals as the count:
+The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the saga's state in the same small capitals as the count. A skipped step is in neither number, so one skip turns 12 of 40 into 12 of 39:
 
 | Shows | When its state is |
 | --- | --- |
@@ -314,11 +317,11 @@ The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the s
 | `PAUSED`, in the muted color | `paused` |
 | `COMPLETE`, in green | `complete` |
 
-- The bar has one segment for each chapter, as `.saga/design/progress-segments.png` draws. The steps before the first labeled chapter form one segment of their own.
-- Each segment is a gray track that fills blue from the left by the share of its steps passed, then amber for a step waiting on the user. The fill of the chapter holding the active step pulses. Every track is full green once the saga is complete.
+- The bar has one segment for each chapter, as `.saga/design/progress-segments.png` draws. The steps before the first labeled chapter form one segment of their own. A chapter skipped as a whole has none.
+- Each segment is a gray track that fills blue from the left by the share of its steps passed, skipped ones left out, then amber for a step waiting on the user. The fill of the chapter holding the active step pulses. Every track is full green once the saga is complete.
 - Each milestone is a short upright tick after the last segment of its chapters, dim gray until they pass and blue after. It stands one 6px gap from the tracks beside it, the same gap as between segments.
 - The bar folds each passed milestone's chapters into a short passed block ending at its tick, with a tick between neighbouring blocks, so the bar shows how many milestones are done.
-- It folds only while every step before that tick is passed. An active or locked step before it keeps the bar unfolded.
+- It folds only while every step before that tick is passed or skipped. An active or locked step before it keeps the bar unfolded.
 - Every segment not folded takes an even share of the rest, so only finished work ever narrows.
 
 ### Step list
@@ -326,6 +329,7 @@ The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the s
 Each step's row shows its number, icon and title:
 
 - Passed steps are marked done. One waiting on the user has an amber circle. The active one has its number highlighted and its title bold, and locked ones are dimmed.
+- A skipped step is muted, with a skip icon and its reason under the title, never the green check.
 - The steps sit one indent in from their chapter's header. A step's rounds and findings start under its title.
 - A step shows no round beside its title, since the `round <k>` labels under the title name each round.
 - While a fix runs, the fixes sit as a small cycle under the active row, the running fix highlighted.
@@ -341,7 +345,7 @@ Each step's row shows its number, icon and title:
 | a robot | `agent builder gate` | `agent_build` |
 | a person | `user gate` | `user_review` |
 
-- While `saga status` prints a `running: check` or `running: review` line for a step, a shine walks along that row's gray gate label, `command gate` or `agent review gate`, one character at a time. It is five characters wide, white at its center and fading toward the gray at either edge. With no `running:` line the label stays plain, so a step that only waits reads apart from one that runs.
+- While `saga status` prints a `running: check` or `running: review` line for a step, a shine walks along that row's gray gate label, `command gate` or `agent review gate`, one character at a time. It is five characters wide, white at its center and fading toward the gray at either edge. With `running: when` or no `running:` line the label stays plain, so a step that only waits reads apart from one that runs.
 
 A chapter's header, as `.saga/design/shared-header-list.png` draws:
 
@@ -418,7 +422,7 @@ The band under the list shows the active step's gate and check, a rejected revie
 | When | The band shows |
 | --- | --- |
 | the saga waits on the user or is paused | its `stop:` line in place of the `next:` line |
-| the saga is complete | `complete: all <total> steps passed` |
+| the saga is complete | `complete: all <total> steps passed`, or `complete: <n> steps passed, <k> skipped` |
 | the step is stuck | a `stuck` row with the reason, and a `next` row saying the agent is to tell you and then try again |
 
 The gate row takes the step's gate kind as its key, `command gate`, `agent review gate`, `agent builder gate` or `user gate`. The key column is wide enough for the longest. The gate's mark sits beside it at the band's own icon size, larger than the list's marks. Its text says only where the gate stands:
@@ -429,6 +433,8 @@ The gate row takes the step's gate kind as its key, `command gate`, `agent revie
 | agent builder | `waiting, the run hands it to the builder` before the builder starts, `building, the builder writes the change` while it runs, and `checking: <check>` while its check runs, as `.saga/design/band-agent-builder-gate.png` draws |
 | agent review | `waiting, the run hands it to the reviewer` whenever no review runs and no finding is open, `reviewing` while one runs, and `round <k> rejected, <n> findings open` once the latest verdict rejected it with findings still open, those findings listed under it |
 | user | `waits for your sign-off, accept or reject`, or `reviewing for you` while the reviewer runs on it, with no buttons and no dialog |
+
+While a [`when`](sagas.md#when) runs, the row reads `asking whether the step is needed`, whatever its gate.
 
 An agent review gate waits both before its first review and again once a rejection is answered. An approval passes the step, so the band moves on.
 

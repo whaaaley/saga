@@ -12,11 +12,15 @@ pub(crate) enum Answer {
   Approve,
   Reject(String),
   Escalate(String),
+  Nothing,
 }
 
 pub(crate) fn issue(name: &str, saga: &Saga, state: State, gate: Gate, check: &Check, counted: bool) -> anyhow::Result<(String, Launched)> {
   let state = store::with_checkpoint(name, state)?;
-  let checkpoint = state.checkpoint.clone().unwrap_or_default();
+  let checkpoint = match gate {
+    Gate::When => store::when_checkpoint(name, machine::since(saga, &state))?,
+    _ => state.checkpoint.clone().unwrap_or_default(),
+  };
   let id = keys::fresh_id()?;
   let launched = check::launch(check, &checkpoint, false)?;
   let runner = match &launched {
@@ -78,7 +82,11 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     _ => "",
   };
   let cap = review::round_cap()?;
-  let event = if attempt.gate == Gate::Review { Event::Reviewed { answer, cap } } else { Event::Checked { answer, cap } };
+  let event = match attempt.gate {
+    Gate::Review => Event::Reviewed { answer, cap },
+    Gate::When => Event::Asked { answer, cap },
+    Gate::Check | Gate::Build => Event::Checked { answer, cap },
+  };
   let before = settled.clone();
   let applied = Progression::new(&saga, settled).apply(event)?;
   let state = State {
@@ -91,7 +99,7 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
     outcome: applied.line,
     answer: String::from(answered),
     cancelled: false,
-    passed: machine::passed_by(&saga, &before, &state),
+    passed: machine::passed_by(&saga, &before, &state).filter(|_| attempt.gate != Gate::When),
     skipped: attempt.judged.counted(),
   };
   history::record(&applied.events);
@@ -134,6 +142,7 @@ pub(crate) fn gate_word(gate: Gate) -> &'static str {
     Gate::Check => "check",
     Gate::Build => "build",
     Gate::Review => "review",
+    Gate::When => "when",
   }
 }
 
@@ -158,7 +167,7 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
       }
       None => return Ok(()),
     },
-    Gate::Check | Gate::Build => {
+    Gate::Check | Gate::Build | Gate::When => {
       if process::alive(&attempt.supervisor) {
         return Ok(());
       }

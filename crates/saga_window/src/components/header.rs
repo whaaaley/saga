@@ -57,9 +57,9 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
       bar = bar.child(gap());
     }
     bar = bar.child(segment(track));
-    let last = track.first + track.total - 1;
-    after_tick = ends.contains_key(&last);
-    if let Some(passed) = ends.get(&last) {
+    let end = (track.first..=track.last).rev().find_map(|step| ends.get(&step));
+    after_tick = end.is_some();
+    if let Some(passed) = end {
       bar = bar.child(tick_gap()).child(tick(if *passed { BLUE } else { RULE }));
     }
   }
@@ -67,14 +67,14 @@ fn segments(status: &Status, complete: bool) -> impl IntoElement {
 }
 
 pub fn milestone_ends(status: &Status) -> std::collections::HashMap<usize, bool> {
-  let finished = |index: usize| status.chapters[index].label == Label::Passed;
+  let finished = |index: usize| status.chapters[index].label.past();
   status.milestones.iter().map(|&last| (last, finished(last))).collect()
 }
 
 pub fn folded(status: &Status) -> usize {
   let mut ends: Vec<(usize, bool)> = milestone_ends(status).into_iter().collect();
   ends.sort_unstable();
-  let settled = |end: usize| status.chapters[..=end].iter().all(|chapter| chapter.label == Label::Passed);
+  let settled = |end: usize| status.chapters[..=end].iter().all(|chapter| chapter.label.past());
   ends.iter().rev().find(|(end, passed)| *passed && settled(*end)).map_or(0, |(end, _)| end + 1)
 }
 
@@ -82,33 +82,40 @@ pub fn folded_blocks(status: &Status) -> Vec<usize> {
   let fold = folded(status);
   let mut ends: Vec<usize> = status.milestones.iter().map(|&end| end + 1).filter(|&end| end <= fold).collect();
   ends.sort_unstable();
+  let mut start = 0;
+  ends.retain(|&end| parse::labeled(&status.chapters[std::mem::replace(&mut start, end)..end], &Label::Passed) > 0);
   ends
 }
 
-#[derive(Default)]
 pub struct Track {
   pub passed: usize,
   pub waiting: usize,
   pub total: usize,
   pub active: bool,
   pub first: usize,
+  pub last: usize,
 }
 
 pub fn tracks(status: &Status) -> Vec<Track> {
   let mut found: Vec<Track> = Vec::new();
-  for (index, step) in status.chapters.iter().enumerate() {
-    if index == 0 || step.group.is_some() {
-      found.push(Track { first: index, ..Track::default() });
+  let mut first = 0;
+  for steps in status.chapters.chunk_by(|_, next| next.group.is_none()) {
+    let last = first + steps.len() - 1;
+    let count = |label| parse::labeled(steps, &label);
+    let total = steps.len() - count(Label::Skipped);
+    if total > 0 {
+      found.push(Track {
+        passed: count(Label::Passed),
+        waiting: count(Label::Waiting),
+        total,
+        active: count(Label::Active) > 0,
+        first,
+        last,
+      });
+    } else if let Some(before) = found.last_mut() {
+      before.last = last;
     }
-    if let Some(track) = found.last_mut() {
-      track.total += 1;
-      match step.label {
-        Label::Passed => track.passed += 1,
-        Label::Waiting => track.waiting += 1,
-        Label::Active => track.active = true,
-        _ => {}
-      }
-    }
+    first = last + 1;
   }
   found
 }
@@ -285,5 +292,27 @@ mod tests {
 
     let shown = cx.debug_bounds("buttons").unwrap();
     assert_eq!((shown.size.width, shown.right()), (px(150.), px(720. - EDGE)));
+  }
+
+  const SKIPPED: &str = "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\n  skipped 2. Time it\n    reason   nothing from: true\nchapter 2: Benchmarks\n  skipped 3. Run them\n    reason   nothing from: true\nmilestone 2: Again\nchapter 3: Next\n  active  4. Grow it\n";
+
+  #[test]
+  fn a_skipped_step_is_left_out_of_its_segment_and_a_chapter_skipped_whole_has_none() {
+    let fills: Vec<(usize, usize, usize)> = tracks(&parse::parse_status(SKIPPED)).iter().map(|track| (track.passed, track.total, track.first)).collect();
+
+    assert_eq!(fills, [(1, 1, 0), (0, 1, 3)]);
+  }
+
+  #[test]
+  fn a_milestone_ending_in_a_skipped_chapter_folds_once_every_step_before_it_is_passed_or_skipped() {
+    assert_eq!(folded_blocks(&parse::parse_status(SKIPPED)), [3]);
+    assert_eq!(folded(&parse::parse_status(&SKIPPED.replace("passed  1. Build it", "active  1. Build it"))), 0);
+  }
+
+  #[test]
+  fn a_milestone_skipped_whole_has_no_folded_block() {
+    let status = parse::parse_status("Plan\nmilestone 1: Benchmarks\nchapter 1: Run\n  skipped 1. Run them\nmilestone 2: Work\nchapter 2: Build\n  passed  2. Build it\n");
+
+    assert_eq!(folded_blocks(&status), [2]);
   }
 }

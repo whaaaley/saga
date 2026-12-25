@@ -32,6 +32,7 @@ pub(crate) struct ChapterEntry {
   pub(crate) saga: Option<String>,
   pub(crate) on_dirty: Option<String>,
   pub(crate) needs: Option<Vec<String>>,
+  pub(crate) when: Option<String>,
   #[serde(flatten)]
   pub(crate) texts: Texts,
 }
@@ -51,6 +52,12 @@ pub(crate) struct Chapter {
   pub(crate) stand_in: bool,
   pub(crate) steps: Vec<Chapter>,
   pub(crate) texts: Texts,
+  pub(crate) whens: Vec<When>,
+}
+
+pub(crate) struct When {
+  pub(crate) run: String,
+  pub(crate) steps: usize,
 }
 
 pub(crate) struct Entry {
@@ -86,10 +93,10 @@ pub(crate) enum Check {
   Verdict {},
 }
 
-pub(crate) fn milestone_of(saga: &Saga, place: usize) -> Option<(usize, &str, usize)> {
+pub(crate) fn milestone_of(saga: &Saga, place: usize) -> Option<(usize, &str, std::ops::Range<usize>)> {
   let start = saga.entries[..=place].iter().rposition(|entry| entry.milestone.is_some())?;
   let number = saga.entries[..=start].iter().filter(|entry| entry.milestone.is_some()).count();
   let next = saga.entries[start + 1..].iter().position(|entry| entry.milestone.is_some()).map_or(saga.entries.len(), |gap| start + 1 + gap);
   let label = saga.entries[start].milestone.as_deref().unwrap_or_default();
-  Some((number, label, next - 1))
+  Some((number, label, start..next))
 }

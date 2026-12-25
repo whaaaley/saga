@@ -129,6 +129,14 @@ pub(crate) fn checkpoint_for(name: &str, kept: Option<String>, same: bool, modif
   Ok(path)
 }
 
+pub(crate) fn when_checkpoint(name: &str, since: u64) -> anyhow::Result<String> {
+  fs::create_dir_all(CHECKPOINTS).with_context(|| format!("cannot create {}", CHECKPOINTS))?;
+  let path = format!("{}/{}-when", CHECKPOINTS, name);
+  let file = fs::File::create(&path).with_context(|| format!("cannot write {}", path))?;
+  file.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(since)).with_context(|| format!("cannot date {}", path))?;
+  Ok(path)
+}
+
 pub(crate) fn load(name: &str) -> anyhow::Result<(Saga, State)> {
   let stored = read_state(name)?;
   let saga = include::read_saga(&stored.saga)?;

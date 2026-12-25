@@ -49,6 +49,7 @@ struct Step {
   time: u64,
   waited: u64,
   runs: Vec<Ended>,
+  skipped: Option<String>,
 }
 
 struct Chapter {
@@ -102,6 +103,28 @@ fn passed<'a>(text: &'a str, what: &str) -> Option<(usize, &'a str)> {
   Some((number.parse().ok()?, title.strip_suffix(APPROVED_FOR_THE_USER).unwrap_or(title)))
 }
 
+fn skipped(text: &str) -> Option<Step> {
+  let (number, rest) = text.strip_prefix("Step ")?.split_once(" skipped: ")?;
+  let (title, _) = rest.split_once(": nothing from: ")?;
+  Some(Step {
+    number: number.parse().ok()?,
+    title: Some(String::from(title)),
+    time: 0,
+    waited: 0,
+    runs: Vec::new(),
+    skipped: Some(String::from(&rest[title.len() + 2..])),
+  })
+}
+
+fn chapter_title(text: &str) -> Option<String> {
+  if let Some((number, label)) = passed(text, "Chapter ") {
+    return Some(format!("chapter {}: {}", number, label));
+  }
+  let (number, label) = text.strip_prefix("Chapter ")?.split_once(" skipped: ")?;
+  let number: usize = number.parse().ok()?;
+  Some(format!("chapter {}: {}: skipped", number, label))
+}
+
 fn waits(text: &str) -> bool {
   text.starts_with("Paused at step ")
     || text
@@ -132,19 +155,25 @@ fn chapters(events: &[(u64, String)]) -> Vec<Chapter> {
         time,
         waited,
         runs: std::mem::take(&mut runs),
+        skipped: None,
       });
       (since, waited) = (Some(*at), 0);
     }
-    if let Some((number, label)) = passed(text, "Chapter ") {
-      chapters.push(Chapter {
-        title: format!("chapter {}: {}", number, label),
-        steps: std::mem::take(&mut steps),
-      });
+    steps.extend(skipped(text));
+    if let Some(title) = chapter_title(text) {
+      chapters.push(Chapter { title, steps: std::mem::take(&mut steps) });
     }
   }
   if let Some(number) = runs.last().map(|run| run.step) {
     let time = last.saturating_sub(since.unwrap_or(last)).saturating_sub(waited);
-    steps.push(Step { number, title: None, time, waited, runs });
+    steps.push(Step {
+      number,
+      title: None,
+      time,
+      waited,
+      runs,
+      skipped: None,
+    });
   }
   if !steps.is_empty() {
     chapters.push(Chapter { title: String::from("under way"), steps });
@@ -199,9 +228,15 @@ fn step_spent(step: &Step) -> Spent {
 fn told(chapter: &Chapter) -> Vec<String> {
   let steps = &chapter.steps;
   let spent = steps.iter().map(step_spent).sum();
-  let mut lines = vec![line(&chapter.title, steps.iter().map(|step| step.time).sum(), steps.iter().map(|step| step.waited).sum(), &spent)];
+  let whole = steps.iter().all(|step| step.skipped.is_some());
+  let took = |chapter: &Chapter| line(&chapter.title, steps.iter().map(|step| step.time).sum(), steps.iter().map(|step| step.waited).sum(), &spent);
+  let mut lines = vec![if whole { chapter.title.clone() } else { took(chapter) }];
   for step in steps {
     let title = step.title.as_ref().map_or_else(|| format!("  step {}", step.number), |title| format!("  step {}: {}", step.number, title));
+    if let Some(why) = &step.skipped {
+      lines.push(format!("{}: skipped: {}", title, why));
+      continue;
+    }
     lines.push(line(&title, step.time, step.waited, &step_spent(step)));
     lines.extend(step.runs.iter().map(|run| line(&format!("    {} {}", run.agent, run.outcome), run.time, 0, &run.spent)));
   }

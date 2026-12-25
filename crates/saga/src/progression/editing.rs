@@ -13,6 +13,7 @@ pub(crate) fn kept(saga: &Saga, stored: State) -> State {
   let here = |id: &str| count_of(saga, id).is_some();
   state.active = state.active.filter(|active| here(&active.entry));
   state.passed.retain(|passed| here(&passed.id));
+  state.skipped.retain(|skip| here(&skip.id));
   state.rounds.retain(|record| here(&record.id));
   state.kept.retain(|round| here(&round.id));
   state.signed.retain(|signed| here(&signed.id));
@@ -31,7 +32,8 @@ fn worked(stored: &State, id: &str) -> Option<&'static str> {
   } else if progress::is_active(stored, id) {
     Some("in progress")
   } else {
-    progress::is_worked_past(stored, id).then_some("passed")
+    let skipped = stored.began.iter().any(|began| began.id == id && (0..began.steps).all(|inner| progress::why_skipped(stored, id, inner).is_some()));
+    progress::is_worked_past(stored, id).then_some(if skipped { "skipped" } else { "passed" })
   }
 }
 
@@ -81,6 +83,7 @@ fn trimmed(saga: &Saga, stored: State) -> State {
   for passed in &mut state.passed {
     passed.steps = passed.steps.min(count(&passed.id));
   }
+  state.skipped.retain(|skip| skip.inner < count(&skip.id));
   state.rounds.retain(|record| record.inner < count(&record.id));
   state.kept.retain(|round| round.inner < count(&round.id));
   state.signed.retain(|signed| signed.inner < count(&signed.id));
@@ -123,9 +126,17 @@ fn recorded(saga: &Saga, state: State) -> State {
   }
   for active in state.active.iter_mut() {
     active.mark = progress::mark(saga, &active.entry, active.inner, active.fixing);
+    if active.ask.is_some_and(|ask| ask >= whens(saga, active)) {
+      (active.ask, active.stopped, active.failures) = (None, None, 0);
+    }
     active.stopped = still_stopped(saga, active);
   }
   state
+}
+
+fn whens(saga: &Saga, active: &Active) -> usize {
+  let chapter = progress::index_of(saga, &active.entry, active.inner).and_then(|index| saga.chapter.get(index));
+  chapter.map_or(0, |chapter| chapter.whens.len())
 }
 
 fn still_stopped(saga: &Saga, active: &Active) -> Option<Stopped> {

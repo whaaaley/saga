@@ -161,7 +161,6 @@ fn band_input(saga: &Saga) -> BandInput<'_> {
   BandInput {
     current: saga.current.as_ref(),
     chapters: &saga.status.chapters,
-    total: saga.status.chapters.len(),
     active: parse::active_number(&saga.status, saga.state.complete()),
     mark: parse::active_mark(&saga.status, saga.state.complete()),
     failure: None,
@@ -646,6 +645,7 @@ fn step_rows() -> Vec<State> {
     rows_state("Active, its check running", samples::ROW_ACTIVE, samples::ROW_RUNNING_CURRENT, |_| {}),
     rows_state("Active, a title of several lines", samples::ROW_LONG, "", |_| {}),
     rows_state("Locked", samples::ROW_LOCKED, "", |_| {}),
+    rows_state("Skipped", samples::ROW_SKIPPED, "", |_| {}),
     rows_state("Selected", samples::ROW_PASSED, "", |drawing| drawing.selected = Some(5)),
     rows_state("Just passed, its pulse at full", samples::ROW_PASSED, "", |drawing| {
       drawing.pulses.extend(animation::pass_pulse(Duration::ZERO).map(|fill| (5, fill)));

@@ -171,6 +171,9 @@ impl Gates for Real {
 }
 
 fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, manner: Manner) -> anyhow::Result<(String, Option<usize>)> {
+  if let Some(when) = machine::pending(saga, &state) {
+    return run_when(guard, name, saga, state, (&when.run, manner.answering));
+  }
   let chapter = &saga.chapter[state.at(saga)];
   let prepared = build::prepare(saga, &state)?;
   let working = state.fixing().map_or(chapter, |index| &chapter.steps[index]);
@@ -197,11 +200,23 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, manner: Man
       answer
     }
   };
+  settled(name, &id, pid, answer)
+}
+
+fn run_when(guard: fs::File, name: &str, saga: &Saga, state: State, (run, answering): (&String, bool)) -> anyhow::Result<(String, Option<usize>)> {
+  let asked = Check::Command { run: run.clone(), output: None, cwd: None };
+  let (id, launched) = outcome::issue(name, saga, state, Gate::When, &asked, answering)?;
+  drop(guard);
+  let pid = launched.pid();
+  settled(name, &id, pid, check::ask(launched, run))
+}
+
+fn settled(name: &str, id: &str, pid: Option<u32>, answer: Answer) -> anyhow::Result<(String, Option<usize>)> {
   let guard = store::lock()?;
   if let Some(pid) = pid {
     runners::forget_runner(&guard, name, pid);
   }
-  let receipt = attempt::settle(&guard, name, &id, answer)?;
+  let receipt = attempt::settle(&guard, name, id, answer)?;
   Ok((receipt.outcome, receipt.passed))
 }
 

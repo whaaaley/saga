@@ -243,7 +243,7 @@ fn needs_of(chapters: &[ChapterLine], needs: &[String]) -> Vec<Need> {
 
 pub(crate) fn milestone_done(from: &[ChapterLine]) -> bool {
   let end = from.iter().skip(1).position(|line| line.milestone.is_some()).map_or(from.len(), |at| at + 1);
-  from[..end].iter().all(|line| line.label == Label::Passed)
+  from[..end].iter().all(|line| line.label.past())
 }
 
 pub(crate) fn list_rows(chapters: &[ChapterLine], asking: Option<usize>) -> Vec<ListRow> {

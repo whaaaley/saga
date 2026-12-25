@@ -12,6 +12,13 @@ pub(crate) enum Label {
   Active,
   Locked,
   Waiting,
+  Skipped,
+}
+
+impl Label {
+  pub(crate) fn past(&self) -> bool {
+    matches!(self, Label::Passed | Label::Skipped)
+  }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -58,6 +65,7 @@ pub(crate) enum StepLabel {
   Round,
   Stopped,
   Skipped,
+  Reason,
   NoOpinion,
   Stuck,
   Warned,
@@ -180,7 +188,10 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   let parsed = parse_status(&status);
   let marked = parse_marks(&marks);
   let current = parse_current(&current).map(Box::new);
-  let running = current.as_ref().filter(|current| current.running.is_some()).and_then(|current| current.number);
+  let running = current
+    .as_ref()
+    .filter(|current| current.running.as_deref().is_some_and(|running| !running.starts_with("when")))
+    .and_then(|current| current.number);
   let chapters = parsed
     .chapters
     .into_iter()
@@ -313,7 +324,10 @@ pub(crate) fn chapter_state(labels: impl Iterator<Item = Label> + Clone) -> Labe
   if labels.clone().any(|label| label == Label::Waiting) {
     return Label::Waiting;
   }
-  if labels.clone().all(|label| label == Label::Passed) {
+  if labels.clone().all(|label| label == Label::Skipped) {
+    return Label::Skipped;
+  }
+  if labels.clone().all(|label| label.past()) {
     return Label::Passed;
   }
   if labels.clone().any(|label| label == Label::Active) {
@@ -348,6 +362,7 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
     "passed" => Label::Passed,
     "active" => Label::Active,
     "locked" => Label::Locked,
+    "skipped" => Label::Skipped,
     _ => return None,
   };
   let (number, written) = rest.split_once(". ")?;
@@ -368,7 +383,7 @@ pub(crate) fn need_state(chapters: &[ChapterLine], need: &str) -> Label {
   if steps.iter().any(|step| step.label == Label::Waiting) {
     return Label::Waiting;
   }
-  if steps.iter().all(|step| step.label == Label::Passed) {
+  if steps.iter().all(|step| step.label.past()) {
     return Label::Passed;
   }
   Label::Locked
@@ -421,6 +436,7 @@ pub(crate) fn parse_step_line(line: &str) -> Option<Step> {
     "answered" => StepLabel::Answered,
     "stopped" => StepLabel::Stopped,
     "skipped" => StepLabel::Skipped,
+    "reason" => StepLabel::Reason,
     "failed" => StepLabel::NoOpinion,
     _ => return None,
   };
@@ -515,44 +531,29 @@ pub(crate) fn ago(seconds: u64) -> String {
 }
 
 pub(crate) fn last_done(status: &Status) -> String {
-  let mut last = String::new();
-  let mut current = String::new();
-  let mut open = false;
-  for line in &status.chapters {
-    if let Some((number, label, _)) = &line.group {
-      if !current.is_empty() && !open {
-        last = current;
-      }
-      current = format!("{} {}", number, label);
-      open = false;
-    }
-    open = open || line.label != Label::Passed;
-  }
-  if !current.is_empty() && !open {
-    last = current;
-  }
-  last
+  let last = done(status).filter_map(|steps| steps[0].group.as_ref()).last();
+  last.map(|(number, label, _)| format!("{} {}", number, label)).unwrap_or_default()
+}
+
+fn done(status: &Status) -> impl Iterator<Item = &[ChapterLine]> {
+  let chapters = status.chapters.chunk_by(|_, next| next.group.is_none());
+  chapters.filter(|steps| chapter_state(steps.iter().map(|step| step.label.clone())) == Label::Passed)
 }
 
 pub(crate) fn chapters_done(status: &Status) -> usize {
-  let mut done = 0;
-  let mut open = false;
-  for (index, line) in status.chapters.iter().enumerate() {
-    if index > 0 && line.group.is_some() {
-      done += usize::from(!open);
-      open = false;
-    }
-    open = open || line.label != Label::Passed;
-  }
-  done + usize::from(!status.chapters.is_empty() && !open)
+  done(status).count()
 }
 
 pub(crate) fn passed_count(status: &Status) -> usize {
-  status.chapters.iter().filter(|chapter| chapter.label == Label::Passed).count()
+  labeled(&status.chapters, &Label::Passed)
+}
+
+pub(crate) fn labeled(chapters: &[ChapterLine], label: &Label) -> usize {
+  chapters.iter().filter(|chapter| chapter.label == *label).count()
 }
 
 pub(crate) fn eyebrow(status: &Status) -> String {
-  let counted = status.chapters.len();
+  let counted = status.chapters.len() - labeled(&status.chapters, &Label::Skipped);
   format!("{} OF {} PASSED", passed_count(status), counted)
 }
 
@@ -1077,7 +1078,7 @@ mod tests {
     let current = parse_current(ON_2);
 
     let expected = vec![(String::from("agent review gate"), "waiting, the run hands it to the reviewer".to_string()), (String::from("next"), "ask".to_string())];
-    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected);
+    assert_eq!(sign_off::band(current.as_ref(), &[], Some(Mark::Review)), expected);
   }
 
   #[test]
@@ -1085,7 +1086,7 @@ mod tests {
     let current = parse_current(&ON_3.replace("check: file a.txt", "check: command `scripts/check lint` must pass"));
 
     let expected = vec![(String::from("command gate"), "`scripts/check lint` must pass".to_string()), (String::from("next"), "work".to_string())];
-    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Check)), expected);
+    assert_eq!(sign_off::band(current.as_ref(), &[], Some(Mark::Check)), expected);
   }
 
   #[test]
@@ -1093,7 +1094,7 @@ mod tests {
     let current = parse_current(&ON_3.replace("prompt: ", "running: check\nprompt: "));
 
     let expected = vec![(String::from("command gate"), "checking: file a.txt".to_string()), (String::from("next"), "work".to_string())];
-    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Check)), expected);
+    assert_eq!(sign_off::band(current.as_ref(), &[], Some(Mark::Check)), expected);
   }
 
   #[test]
@@ -1294,12 +1295,12 @@ mod tests {
     let current = parse_current("Saga: stopped at step 2 of 3, for the agent, round 2\nprompt: Review it\nfinding: 1. Exit code only\nfinding: 2. Index order\nnext: fix\n");
 
     let expected = [("agent review gate", "round 1 rejected, 2 findings open"), ("finding", "1. Exit code only"), ("finding", "2. Index order"), ("next", "fix")];
-    assert_eq!(sign_off::band(current.as_ref(), 3, Some(Mark::Review)), expected.map(|(key, value)| (String::from(key), String::from(value))));
+    assert_eq!(sign_off::band(current.as_ref(), &[], Some(Mark::Review)), expected.map(|(key, value)| (String::from(key), String::from(value))));
   }
 
   #[test]
   fn the_band_names_a_running_review_and_build() {
-    let first = |running: &str, mark| sign_off::band(parse_current(&ON_2.replace("prompt: ", &format!("running: {}\nprompt: ", running))).as_ref(), 3, Some(mark))[0].1.clone();
+    let first = |running: &str, mark| sign_off::band(parse_current(&ON_2.replace("prompt: ", &format!("running: {}\nprompt: ", running))).as_ref(), &[], Some(mark))[0].1.clone();
 
     let said = [first("review", Mark::Review), first("review", Mark::User), first("build", Mark::Build)];
     assert_eq!(said, ["reviewing", "reviewing for you", "building, the builder writes the change"]);
@@ -1328,5 +1329,34 @@ mod tests {
     let status = parse_status("Saga\n    stop     sign-off\n    asks     sign-off 91b7\n  active  1. Show it\n");
 
     assert_eq!(status.chapters.iter().map(|line| line.label.clone()).collect::<Vec<_>>(), [Label::Active]);
+  }
+
+  #[test]
+  fn a_skipped_step_is_in_neither_number_of_the_count() {
+    let status = parse_status("Saga\n  passed  1. One\n  skipped 2. Two\n    reason   nothing from: true\n  locked  3. Three\n");
+
+    assert_eq!((status.chapters.len(), eyebrow(&status)), (3, String::from("1 OF 2 PASSED")));
+  }
+
+  #[test]
+  fn a_chapter_with_a_skipped_step_is_done_and_one_skipped_whole_is_not() {
+    let status = parse_status("Saga\nchapter 1: Build\n  passed  1. One\n  skipped 2. Two\nchapter 2: Benchmarks\n  skipped 3. Three\nchapter 3: Next\n  active  4. Four\n");
+
+    assert_eq!((chapters_done(&status), last_done(&status)), (1, String::from("1 Build")));
+  }
+
+  #[test]
+  fn a_need_on_a_chapter_skipped_whole_is_met() {
+    let status = parse_status("Saga\nchapter 1: Benchmarks\n  skipped 1. Run them\nchapter 2: Next\n    needs 1\n  active  2. Write it\n");
+
+    assert_eq!(need_state(&status.chapters, "1"), Label::Passed);
+  }
+
+  #[test]
+  fn a_step_whose_when_runs_does_not_shine() {
+    let asking = ON_2.replace("prompt: ", "running: when (pauses after it)\nprompt: ");
+    let View::Saga { status, .. } = fixtures::polled(AT_2, &asking) else { panic!("a saga is shown") };
+
+    assert!(!status.chapters.iter().any(|chapter| chapter.running));
   }
 }

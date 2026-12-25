@@ -1,4 +1,5 @@
 use crate::format::saga::{self, Saga};
+use crate::progression::machine;
 use crate::progression::types::{Event, STATE_FOLDER, State};
 use crate::state::agents;
 use anyhow::Context;
@@ -94,21 +95,25 @@ pub(crate) fn events_after(name: &str, state: &State, after: usize) -> anyhow::R
 }
 
 pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<String> {
-  let mut events = vec![format!("Step {} passed: {}", index + 1, saga.chapter[index].title)];
+  let passed = format!("Step {} passed: {}", index + 1, saga.chapter[index].title);
+  std::iter::once(passed).chain(ended_events(saga, index, after)).collect()
+}
+
+pub(crate) fn skipped_events(saga: &Saga, steps: std::ops::Range<usize>, why: &str, after: &State) -> Vec<String> {
+  let ended = ended_events(saga, steps.start, after);
+  let skipped = steps.map(|index| format!("Step {} skipped: {}: {}", index + 1, saga.chapter[index].title, why));
+  skipped.chain(ended).collect()
+}
+
+fn ended_events(saga: &Saga, index: usize, after: &State) -> Vec<String> {
+  let mut events = Vec::new();
   let place = saga.entries.iter().position(|entry| index >= entry.first && index < entry.first + entry.count);
-  if let Some(place) = place
-    && let Some(label) = &saga.entries[place].group
-  {
+  if let Some(place) = place.filter(|place| machine::is_worked_past(after, &saga.entries[*place].id)) {
     let entry = &saga.entries[place];
-    if after.passed.iter().any(|passed| passed.id == entry.id) {
-      let number = saga.entries[..=place].iter().filter(|found| found.group.is_some()).count();
-      events.push(format!("Chapter {} passed: {}", number, label));
-    }
-  }
-  if let Some(place) = place
-    && after.passed.iter().any(|passed| passed.id == saga.entries[place].id)
-  {
-    events.extend(milestone_passed(saga, place));
+    let number = saga.entries[..=place].iter().filter(|found| found.group.is_some()).count();
+    let word = if machine::is_skipped(after, entry) { "skipped" } else { "passed" };
+    events.extend(entry.group.iter().map(|label| format!("Chapter {} {}: {}", number, word, label)));
+    events.extend(milestone_passed(saga, place, after));
   }
   if after.complete() {
     events.push(String::from("Saga complete"));
@@ -116,7 +121,8 @@ pub(crate) fn passed_events(saga: &Saga, index: usize, after: &State) -> Vec<Str
   events
 }
 
-pub(crate) fn milestone_passed(saga: &Saga, place: usize) -> Option<String> {
-  let (number, label, last) = saga::milestone_of(saga, place)?;
-  (place == last).then(|| format!("Milestone {} passed: {}", number, label))
+fn milestone_passed(saga: &Saga, place: usize, after: &State) -> Option<String> {
+  let (number, label, held) = saga::milestone_of(saga, place)?;
+  let worked = held.clone().any(|entry| !machine::is_skipped(after, &saga.entries[entry]));
+  (place + 1 == held.end && worked).then(|| format!("Milestone {} passed: {}", number, label))
 }

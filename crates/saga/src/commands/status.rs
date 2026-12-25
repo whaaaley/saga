@@ -276,12 +276,15 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
     }
     for (index, chapter) in saga.chapter.iter().enumerate().skip(entry.first).take(entry.count) {
       let inner = index - entry.first;
+      let why = machine::why_skipped(state, &entry.id, inner);
       let label = match active {
+        _ if why.is_some() => "skipped",
         _ if passed.contains(&index) => "passed",
         Some(found) if inner == found.inner => "active",
         _ => "locked",
       };
       println!("  {:<7} {}. {}{}", label, index + 1, chapter.title, round_suffix(saga, state, index, label));
+      print::print_lines(why.map(|why| format!("    {:<8} {}", "reason", why)).into_iter().collect());
       if label == "active" {
         print_fixes(chapter, state);
         print::print_lines(stop.to_vec());

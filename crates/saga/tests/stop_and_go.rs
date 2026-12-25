@@ -2027,3 +2027,350 @@ mod evidence {
     has(&steps(&project), kept);
   }
 }
+
+mod a_when {
+  use super::*;
+
+  const FAILS: &str = r#"{ gate = "command_succeed", run = "exit 1" }"#;
+
+  fn step(prompt: &str, more: &str, check: &str) -> String {
+    format!("\n[[step]]\nprompt = \"{}\"\n{}\ncheck = {}\n", prompt, more, check)
+  }
+
+  fn chapter(id: &str, saga: &str, more: &str) -> String {
+    format!("\n[[step]]\nid = \"{}\"\nlabel = \"{}\"\nsaga = \"{}\"\n{}\n", id, id.to_uppercase(), saga, more)
+  }
+
+  fn saga(steps: &[String]) -> String {
+    format!("version = 1\nname = \"Ship\"\n{}", steps.concat())
+  }
+
+  fn started(chapters: &[(&str, &[String])], steps: &[String]) -> Project {
+    let project = Project::new();
+    for (name, steps) in chapters {
+      project.write(&format!("chapters/{}.toml", name), &saga(steps));
+    }
+    project.start("ship", &saga(steps));
+    project
+  }
+
+  fn begun(text: &str) -> Project {
+    let project = Project::new();
+    project.start("ship", text);
+    project
+  }
+
+  fn go(project: &Project) -> Run {
+    project.saga(&["go", "--saga", "ship"])
+  }
+
+  fn steps(project: &Project) -> String {
+    project.saga(&["status", "--steps", "--saga", "ship"]).text
+  }
+
+  fn events(project: &Project) -> Vec<String> {
+    let log = fs::read_to_string(project.root.join(".saga/history/ship.log")).unwrap();
+    log.lines().map(|line| String::from(line.splitn(4, ' ').nth(3).unwrap())).collect()
+  }
+
+  fn refusal(text: &str) -> Run {
+    let project = Project::new();
+    project.write("chapters/fix.toml", &saga(&[step("Fix it", "when = \"echo yes\"", PASS)]));
+    project.write("sagas/ship.toml", text);
+    project.saga(&["start", "ship"])
+  }
+
+  #[test]
+  fn a_step_with_nothing_to_do_is_skipped_and_one_with_something_runs() {
+    let project = started(&[], &[step("One", "when = \"echo; true\"", FAILS), step("Two", "when = \"echo a.rs\"", FAILS)]);
+
+    let run = go(&project);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, "skipped step 1: nothing from: echo; true\n");
+    has(&run.text, "since your last answer:\n  skipped step 1: nothing from: echo; true\n");
+    has(&run.text, "Ship: stopped at step 2 of 2, for the agent\n");
+    has(&steps(&project), "  skipped 1. One\n    reason   nothing from: echo; true\n  active  2. Two\n");
+    assert_eq!(events(&project)[0], "Step 1 skipped: One: nothing from: echo; true");
+    lacks(&events(&project).join("\n"), "passed");
+  }
+
+  #[test]
+  fn what_a_when_writes_to_standard_error_is_not_something_to_do() {
+    let project = started(&[], &[step("One", "when = \"echo looked >&2\"", FAILS), step("Two", "", PASS)]);
+
+    let run = go(&project);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    has(&run.text, "skipped step 1: nothing from: echo looked >&2\n");
+  }
+
+  #[test]
+  fn a_when_runs_as_a_check_does_and_reads_no_input() {
+    let project = started(&[], &[step("One", "when = \"printenv SAGA_CHECK > marked; cat\"", FAILS), step("Two", "", PASS)]);
+    project.write("typed", "read me\n");
+
+    let typed = fs::File::open(project.root.join("typed")).unwrap();
+    let run = Run::from(project.command(&["go", "--saga", "ship"]).stdin(typed).output().unwrap());
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    has(&run.text, "skipped step 1: ");
+    assert_eq!(project.lines("marked"), 1);
+  }
+
+  #[test]
+  fn an_empty_answer_skips_a_whole_chapter_and_meets_the_needs_on_it() {
+    let bench = [step("Run it", "", FAILS), step("Read it", "", REVIEW)];
+    let more = "when = \"\"\"\ntrue\n  true\"\"\"";
+    let after = "\n[[step]]\nid = \"b\"\nlabel = \"B\"\nneeds = [\"a\"]\nprompt = \"After\"\ncheck = { gate = \"command_succeed\", run = \"exit 0\" }\n";
+    let project = started(&[("bench", &bench)], &[chapter("a", "bench", more), String::from(after)]);
+
+    let run = go(&project);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    has(&run.text, "skipped steps 1 to 2: nothing from: true true\npassed step 3\n");
+    let told = [
+      "Step 1 skipped: Run it: nothing from: true true",
+      "Step 2 skipped: Read it: nothing from: true true",
+      "Chapter 1 skipped: A",
+      "Step 3 passed: After",
+      "Chapter 2 passed: B",
+      "Saga complete",
+    ];
+    let kept: Vec<String> = events(&project).into_iter().filter(|event| !event.starts_with("Run ended")).collect();
+    assert_eq!(kept, told);
+    assert_eq!(project.lines("reviews.txt"), 0);
+  }
+
+  #[test]
+  fn a_milestone_passes_unless_all_its_steps_were_skipped() {
+    let milestone = |label: &str| format!("\n[[step]]\nmilestone = \"{}\"\n", label);
+    let skipped = || step("Skip", "when = \"true\"", PASS);
+    let project = started(&[], &[milestone("None"), skipped(), milestone("Some"), step("Do", "", PASS), skipped()]);
+
+    go(&project);
+
+    let events = events(&project).join("\n");
+    lacks(&events, "Milestone 1 passed");
+    has(&events, "Milestone 2 passed: Some\nSaga complete");
+  }
+
+  #[test]
+  fn a_chapter_with_one_passed_step_passes_when_its_last_is_skipped() {
+    let work = [step("Do", "", PASS), step("Extra", "when = \"true\"", PASS)];
+    let project = started(&[("work", &work)], &[chapter("a", "work", "")]);
+
+    go(&project);
+
+    let events = events(&project).join("\n");
+    has(&events, "Step 2 skipped: Extra: nothing from: true\nChapter 1 passed: A\nSaga complete");
+  }
+
+  #[test]
+  fn a_when_that_fails_stops_for_the_agent_and_is_asked_again() {
+    let project = started(&[], &[step("Build", "next = \"mend the build\"\nwhen = \"echo listed; echo broken >&2; test -f ok\"", PASS)]);
+
+    let run = go(&project);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(
+      &run.text,
+      "stop: when failed: `echo listed; echo broken >&2; test -f ok` exited with exit status: 1, expected 0\n  listed\n  broken\nprompt: Build\n",
+    );
+    has(&run.text, "hint: the step has not begun: saga asks its when again when you go\n");
+    has(&run.text, "next: fix what failed, then run saga go\n");
+    has(&events(&project)[0], "Check failed on step 1: `echo listed;");
+    assert_eq!(project.lines(".saga/logs/ship.log"), 0);
+    project.write("ok", "");
+    let again = go(&project);
+    assert_eq!(again.code, 0, "{}", again.text);
+    has(&again.text, "passed step 1\n");
+  }
+
+  #[test]
+  fn a_when_that_keeps_failing_counts_toward_the_round_cap() {
+    let project = started(&[], &[step("Build", "when = \"exit 3\"", PASS)]);
+    project.cap(2);
+
+    go(&project);
+    go(&project);
+    let capped = go(&project);
+
+    has(&capped.text, "stop: stuck: failed 2 times: `exit 3` exited with exit status: 3, expected 0\n");
+  }
+
+  #[test]
+  fn when_is_asked_once_for_a_step_that_runs() {
+    let project = started(&[], &[step("Build", "when = \"echo asked >> asked; cat asked\"", NEEDS_OK)]);
+
+    go(&project);
+    project.write("ok", "");
+    go(&project);
+
+    assert_eq!(project.lines("asked"), 1);
+  }
+
+  #[test]
+  fn the_outermost_when_is_asked_first_and_a_skip_asks_no_other() {
+    let inner = [step("First", "when = \"echo inner >> asked; test ! -f all\"", FAILS), step("Second", "", PASS)];
+    let outer = |last: &str| format!("when = \"echo outer >> asked; {}\"", last);
+    let runs = started(&[("inner", &inner)], &[chapter("a", "inner", &outer("echo yes"))]);
+    let skips = started(&[("inner", &inner)], &[chapter("a", "inner", &outer("true"))]);
+
+    has(&go(&runs).text, "skipped step 1: nothing from: echo inner >> asked; test ! -f all\npassed step 2\n");
+    has(&go(&skips).text, "skipped steps 1 to 2: nothing from: echo outer >> asked; true\n");
+
+    assert_eq!(fs::read_to_string(runs.root.join("asked")).unwrap(), "outer\ninner\n");
+    assert_eq!(fs::read_to_string(skips.root.join("asked")).unwrap(), "outer\n");
+  }
+
+  #[test]
+  fn a_chapter_that_opens_with_a_sign_off_asks_its_when_before_the_user() {
+    let sign_off = [step("Look at it", "", USER)];
+    let when = "when = \"cat found\"";
+    let empty = started(&[("look", &sign_off)], &[step("Write", "", PASS), chapter("a", "look", when)]);
+    let found = started(&[("look", &sign_off)], &[step("Write", "", PASS), chapter("a", "look", when)]);
+    empty.write("found", "");
+    found.write("found", "a.rs\n");
+
+    let skipped = go(&empty);
+    let asked = go(&found);
+
+    has(&skipped.text, "skipped step 2: nothing from: cat found\n");
+    lacks(&events(&empty).join("\n"), "waits for the user");
+    has(&asked.text, "Ship: stopped at step 2 of 2, for the user\n");
+    assert_eq!((empty.requests(), found.requests()), (0, 1));
+  }
+
+  // Each `when` lists the files written since the date it is given, so a skip or a run tells the date.
+  #[test]
+  fn saga_state_is_dated_when_the_work_before_the_step_began() {
+    let writes = |path: &str| format!(r#"{{ gate = "command_succeed", run = "sleep 0.05; touch {}" }}"#, path);
+    let since = |path: &str| format!("when = \"find {} -newer \\\"$SAGA_STATE\\\"\"", path);
+    let work = [step("Write", "", &writes("first")), step("Same chapter", &since("first"), PASS)];
+    let steps = [
+      chapter("a", "work", ""),
+      step("Not since a began", &format!("id = \"b\"\n{}", since("old")), PASS),
+      step("Since a began", &format!("id = \"c\"\n{}", since("first")), PASS),
+      step("Not since c began", &format!("id = \"d\"\n{}", since("first")), PASS),
+      step("Since the earliest need", &format!("id = \"e\"\nneeds = [\"a\", \"c\"]\n{}", since("first")), PASS),
+    ];
+    let project = Project::new();
+    project.write("old", "");
+    std::thread::sleep(Duration::from_millis(50));
+    project.write("chapters/work.toml", &saga(&work));
+    project.start("ship", &saga(&steps));
+
+    let run = go(&project);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    let told: Vec<&str> = run.text.lines().take_while(|line| !line.starts_with("Ship: ")).map(|line| line.split(':').next().unwrap()).collect();
+    assert_eq!(told, ["passed step 1", "passed step 2", "skipped step 3", "passed step 4", "skipped step 5", "passed step 6"]);
+  }
+
+  #[test]
+  fn a_when_on_the_first_entry_is_dated_when_the_saga_began() {
+    let text = saga(&[step("First", "when = \"find a.rs -newer \\\"$SAGA_STATE\\\"\"", PASS)]);
+    let before = Project::new();
+    before.write("a.rs", "");
+    std::thread::sleep(Duration::from_millis(50));
+    before.start("ship", &text);
+    let after = begun(&text);
+    std::thread::sleep(Duration::from_millis(50));
+    after.write("a.rs", "");
+
+    has(&go(&before).text, "skipped step 1: ");
+    has(&go(&after).text, "passed step 1\n");
+  }
+
+  #[test]
+  fn a_skip_is_kept_through_an_edit_and_forgotten_by_a_new_start() {
+    let text = |when: &str| saga(&[step("One", &format!("id = \"a\"\nwhen = \"{}\"", when), PASS), step("Two", "id = \"b\"", NEEDS_OK)]);
+    let project = begun(&text("true"));
+    go(&project);
+
+    project.write("sagas/ship.toml", &text("echo yes"));
+    has(&go(&project).text, "took the edited saga\n");
+    has(&steps(&project), "  skipped 1. One\n    reason   nothing from: true\n");
+
+    project.saga(&["start", "--force", "ship"]);
+    lacks(&steps(&project), "skipped");
+    has(&go(&project).text, "passed step 1\n");
+  }
+
+  #[test]
+  fn a_step_may_be_added_at_the_end_of_a_chapter_that_runs_after_its_when_was_asked() {
+    let work = [step("First", "", PASS), step("Second", "", NEEDS_OK)];
+    let project = started(&[("work", &work)], &[chapter("work", "work", "when = \"echo a.rs\"")]);
+    assert_eq!(go(&project).code, 2);
+
+    project.write("chapters/work.toml", &saga(&[work.concat(), step("Third", "", PASS)]));
+    let run = go(&project);
+
+    has(&run.text, "Ship: stopped at step 2 of 3, for the agent\n");
+  }
+
+  #[test]
+  fn removing_a_skipped_step_says_so_and_adding_it_again_below_runs_it() {
+    let text = |steps: &str| format!("version = 1\nname = \"Ship\"\n{}", steps);
+    let one = |id: &str, when: &str| step("One", &format!("id = \"{}\"\n{}", id, when), PASS);
+    let two = step("Two", "id = \"b\"", NEEDS_OK);
+    let project = begun(&text(&[one("a", "when = \"true\""), two.clone()].concat()));
+    go(&project);
+
+    project.write("sagas/ship.toml", &text(&[two, one("c", "")].concat()));
+    project.write("ok", "");
+    let run = go(&project);
+
+    has(&run.text, "took the edited saga\n  removes One: skipped\n");
+    has(&run.text, "passed step 2\n");
+  }
+
+  #[test]
+  fn taking_a_failing_when_out_begins_the_step() {
+    let text = |when: &str| saga(&[step("One", &format!("id = \"a\"\n{}", when), PASS)]);
+    let project = begun(&text("when = \"exit 1\""));
+    go(&project);
+
+    project.write("sagas/ship.toml", &text(""));
+
+    let status = project.status("ship");
+    lacks(&status, "failed");
+    has(&go(&project).text, "passed step 1\n");
+  }
+
+  #[test]
+  fn a_when_is_refused_where_it_could_drop_a_review_or_ask_nothing() {
+    let on = |check: &str| refusal(&saga(&[step("Look", "when = \"true\"", check)]));
+    let blank = refusal(&saga(&[step("Do", "when = \" \"", PASS)]));
+    let fix = refusal(&saga(&[step("Look", "on_dirty = \"fix\"", REVIEW)]));
+    let milestone = refusal(&saga(&[String::from("\n[[step]]\nmilestone = \"M\"\nwhen = \"true\"\n"), step("Do", "", PASS)]));
+
+    let said = |gate: &str| format!("step 1 of sagas/ship.toml: when is not allowed on {} step: put it on the chapter\n", gate);
+    for (run, wanted) in [
+      (on(REVIEW), said("an agent_review")),
+      (on(USER), said("a user_review")),
+      (blank, String::from("step 1 of sagas/ship.toml: when must name a command\n")),
+      (fix, String::from("the fix `Fix it` in chapters/fix.toml holds when, which a fix does not take\n")),
+      (milestone, String::from("step 1 of sagas/ship.toml: a milestone entry holds only its label\n")),
+    ] {
+      assert_eq!(run.code, 2, "{}", run.text);
+      has(&run.text, &wanted);
+    }
+  }
+
+  #[test]
+  fn a_running_when_is_named_and_an_interrupted_one_is_a_failure() {
+    let project = started(&[], &[step("One", "when = \"touch asking; while [ ! -f ok ]; do sleep 0.05; done\"", PASS)]);
+    let mut running = project.spawn(&["go", "--saga", "ship"]);
+    assert!(eventually(|| project.root.join("asking").exists()));
+
+    let status = project.status("ship");
+    has(&status, "running: when\n");
+    running.child.kill().unwrap();
+    running.child.wait().unwrap();
+
+    has(&project.saga(&["stop", "--saga", "ship"]).text, "Ship: ");
+    has(&events(&project).join("\n"), "Check failed on step 1: when interrupted");
+  }
+}

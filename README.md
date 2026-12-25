@@ -118,6 +118,33 @@ passed step 1
 Greeting: stopped at step 2 of 2, for the user
 ```
 
+### Run a step only when it is needed
+
+Some work is worth doing only when something changed, such as slow benchmarks after a round of review. Give the step, or a whole chapter, a `when`: a command that lists what there is to do.
+
+```toml
+[[step]]
+label = "Benchmarks"
+saga = "bench"
+when = "find src -newer \"$SAGA_STATE\""
+```
+
+saga runs it on reaching the chapter. If it prints something, the chapter runs. If it prints nothing, saga says so and goes on:
+
+```text
+skipped steps 12 to 15: nothing from: find src -newer "$SAGA_STATE"
+```
+
+A command that fails skips nothing. saga stops for the agent, as it does at a failed check:
+
+```text
+stop: when failed: `find scr -newer "$SAGA_STATE"` exited with exit status: 1, expected 0
+  find: 'scr': No such file or directory
+```
+
+A skipped step is marked as skipped wherever saga shows it, with the reason, and never counts as passed.
+[docs/sagas.md](docs/sagas.md#when) says what `$SAGA_STATE` stands for here, and which steps can't take a `when`.
+
 ### Let saga wake your agent
 
 The program that runs your agent, such as Claude Code, can run a command each time the agent stops, called a stop hook.

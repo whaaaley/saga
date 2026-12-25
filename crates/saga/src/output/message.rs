@@ -21,6 +21,7 @@ pub(crate) struct Block {
   pub(crate) running: Option<String>,
   pub(crate) stop: Option<String>,
   pub(crate) output: Vec<String>,
+  pub(crate) unlogged: bool,
   pub(crate) id: Option<String>,
   pub(crate) detail: Vec<String>,
   pub(crate) prompt: Option<String>,
@@ -177,7 +178,7 @@ fn block(shown: &Block) -> Vec<String> {
   lines.extend(shown.stop.iter().map(|stop| format!("stop: {}", stop)));
   if !shown.output.is_empty() {
     lines.extend(shown.output[shown.output.len().saturating_sub(SHOWN_LINES)..].iter().map(|line| format!("  {}", line)));
-    lines.push(String::from("  (full output in the agent log and the window's sidebar)"));
+    lines.extend((!shown.unlogged).then(|| String::from("  (full output in the agent log and the window's sidebar)")));
   }
   lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
   lines.extend(shown.detail.iter().map(|line| format!("  {}", line)));

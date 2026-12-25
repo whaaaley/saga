@@ -239,6 +239,8 @@ For example, `no saga is started; run saga start <saga>`, `search waits for the 
 since your last answer:
   passed <n>. <title>
   passed fix <k>
+  skipped step <n>: nothing from: <when>
+  skipped steps <n> to <m>: nothing from: <when>
   reviewed <n>. <title> (approved[ for the user][, <s> findings skipped | , 1 finding skipped][, <k> rounds])
   and <k> more
 stop: <what>
@@ -259,6 +261,7 @@ next: <the stop's answer>
 - A prompt of several lines prints its first after `prompt: ` and each further line under it, indented by two spaces.
 - `<title>` is the step's `label`, or its prompt's first line.
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
+- A step's [`when`](sagas.md#when) that fails stops the run before the step begins. The stop is `when failed: <why>` with the lines it printed, its hint `the step has not begun: saga asks its when again when you go`, and its `next:` line `fix what failed, then run saga go`.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
 - `id:` and the detail belong to a sign-off, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
 
@@ -411,7 +414,7 @@ work user run 1
 
 #### `saga status --steps [--saga <name>]`
 
-Every step as passed, active or locked, under its `chapter <k>:` line, with findings by round under a reviewed step. It exits as the blocks do.
+Every step as passed, active, locked or [skipped](commands.md#skipped-steps), under its `chapter <k>:` line, with findings by round under a reviewed step. It exits as the blocks do.
 
 ```text
 Search

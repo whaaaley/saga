@@ -1,5 +1,5 @@
 use crate::parse;
-use crate::parse::{Current, Mark, Run, View};
+use crate::parse::{ChapterLine, Current, Label, Mark, Run, View};
 use crate::socket::Filed;
 use crate::system;
 use crate::tabs::{Lifecycle, SagaTab};
@@ -10,10 +10,15 @@ use std::process::Command;
 
 type BandRow = (String, String);
 
-pub(crate) fn band(current: Option<&Current>, total: usize, mark: Option<Mark>) -> Vec<BandRow> {
+pub(crate) fn band(current: Option<&Current>, chapters: &[ChapterLine], mark: Option<Mark>) -> Vec<BandRow> {
   let row = |label: &str, value: String| (String::from(label), value);
   let Some(current) = current else {
-    return vec![row("state", format!("complete: all {} steps passed", total))];
+    let (passed, skipped) = (parse::labeled(chapters, &Label::Passed), parse::labeled(chapters, &Label::Skipped));
+    let told = match skipped {
+      0 => format!("complete: all {} steps passed", passed),
+      _ => format!("complete: {} steps passed, {} skipped", passed, skipped),
+    };
+    return vec![row("state", told)];
   };
   if let Some(why) = current.stop.as_deref().and_then(|stop| stop.strip_prefix("stuck: ")) {
     return vec![row("stuck", String::from(why)), row("next", current.next.clone())];
@@ -33,6 +38,7 @@ fn gate_text(current: &Current, mark: Option<Mark>) -> String {
   match current.running.as_deref().and_then(|running| running.split(' ').next()) {
     Some("review") if mark == Some(Mark::User) => String::from("reviewing for you"),
     Some("review") => String::from("reviewing"),
+    Some("when") => String::from("asking whether the step is needed"),
     Some("build") => String::from("building, the builder writes the change"),
     Some(_) => format!("checking: {}", check),
     None if matches!(mark, Some(Mark::Review | Mark::User)) && !current.open.is_empty() => {
@@ -603,7 +609,10 @@ mod tests {
 
   #[test]
   fn the_band_once_complete_states_it() {
-    assert_eq!(band(None, 12, None), vec![(String::from("state"), "complete: all 12 steps passed".to_string())]);
+    let told = |status: &str| band(None, &parse::parse_status(status).chapters, None);
+
+    assert_eq!(told("S\n  passed  1. One\n  passed  2. Two\n"), [(String::from("state"), String::from("complete: all 2 steps passed"))]);
+    assert_eq!(told("S\n  passed  1. One\n  skipped 2. Two\n"), [(String::from("state"), String::from("complete: 1 steps passed, 1 skipped"))]);
   }
 
   #[test]
@@ -884,7 +893,7 @@ mod tests {
 
   #[test]
   fn the_band_says_what_stopped_a_saga_waiting_on_the_user_or_paused() {
-    let rows = |text: &str| band(parse::parse_current(text).as_ref(), 3, Some(Mark::User));
+    let rows = |text: &str| band(parse::parse_current(text).as_ref(), &[], Some(Mark::User));
 
     assert_eq!(rows(&asks("sign-off: Show it", &[])), vec![(String::from("stop"), String::from("sign-off: Show it"))]);
     assert_eq!(rows("Saga: paused at step 2 of 3\nprompt: Show it\n"), vec![(String::from("stop"), String::from("paused until saga go takes it up again"))]);
@@ -894,7 +903,7 @@ mod tests {
   fn a_step_the_user_rejected_shows_its_reason_as_the_open_finding() {
     let rows = band(
       parse::parse_current("Saga: stopped at step 2 of 3, for the agent, round 2\nstop: rejected by the user\nprompt: Show it\nfinding: 1. too wide\n\nnext: fix each finding, then run saga go\n").as_ref(),
-      3,
+      &[],
       Some(Mark::User),
     );
 
@@ -910,7 +919,7 @@ mod tests {
   #[test]
   fn the_band_of_a_stuck_step_says_why_it_is_stuck() {
     let text = "Saga: stopped at step 2 of 3, for the agent\nstop: stuck: which key wins\nprompt: Show it\n\nnext: tell the user why it is stuck\n";
-    let rows = band(parse::parse_current(text).as_ref(), 3, Some(Mark::Review));
+    let rows = band(parse::parse_current(text).as_ref(), &[], Some(Mark::Review));
 
     let expected = [("stuck", "which key wins"), ("next", "tell the user why it is stuck")];
     assert_eq!(rows, expected.map(|(label, value)| (String::from(label), String::from(value))));
@@ -925,5 +934,14 @@ mod tests {
   #[test]
   fn a_view_that_could_not_be_read_offers_no_sign_off() {
     assert_eq!(sign_off("saga", 1, &View::NotFound, &[]), None);
+  }
+
+  #[test]
+  fn the_band_of_a_step_whose_when_runs_says_what_is_asked() {
+    let text = "Saga: running step 2 of 3\nrunning: when\nprompt: Run it\ncheck: command true must pass\nnext: stop\n";
+
+    let rows = band(parse::parse_current(text).as_ref(), &[], Some(Mark::Check));
+
+    assert_eq!(rows[0].1, "asking whether the step is needed");
   }
 }

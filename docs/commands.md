@@ -280,6 +280,18 @@ Each round is laid out in this order:
 - The heading prints even when a step has one round, and even with no finding once the reviewer approved it or an escalation stopped it, so the window draws its `no findings` row under it. Nothing prints for a step whose review never ended a round.
 - A round whose review approved or reached its cap lists no fix. The live round prints its fixes as `done`, `active` or `locked`.
 
+### Skipped steps
+
+A step whose [`when`](sagas.md#when) had nothing to list is `skipped`, never `passed`, with the reason under it:
+
+```text
+chapter 4: Benchmarks
+  skipped 12. Run the benchmarks
+    reason   nothing from: find src -newer "$SAGA_STATE"
+```
+
+The reason is always the command itself, with any line breaks as spaces.
+
 ### Findings in the window
 
 - The findings show indented under their step, the active one and every passed one alike, so a review with findings reads as issues being answered, and a passed step shows how it got through review.
@@ -374,6 +386,7 @@ next: fix what failed, then run saga go
 `saga go [--saga <name>]` runs every gate saga can check by itself, one after another. It stops when one does not pass, a `user_review` step asks the user, the saga is paused, or it is complete.
 It exits 2 when a saga stopped for the agent, and 0 otherwise.
 
+- It asks a step's [`when`](sagas.md#when) before the step's gate, and goes on past a step it skips.
 - The gates it runs are a `command_succeed`, `file_exists`, `file_updated`, `file_sections` or `agent_build` check, a fix, and an agent review.
 - It is also how the agent answers its stop: once it has fixed what the stop names, `saga go` runs the stopped gate again.
 - On a rejected review or user step that closes the open findings and starts the next review, or asks the user again. On a fix of a rejected review the findings stay open until the last fix passes, as [Findings](#findings) states.
@@ -390,8 +403,8 @@ Which sagas it drives:
 
 What it prints:
 
-- `passed step <n>` or `passed fix <k>` as each gate passes, then the block `saga status` prints for where the saga stopped.
-- Under that block's first line, `since your last answer:` and one line for each gate passed, at most 10 and then `and <k> more`: `passed <n>. <title>`, `passed fix <k>` or `reviewed <n>. <title> (approved, <k> rounds)`.
+- `passed step <n>` or `passed fix <k>` as each gate passes, and `skipped step <n>: <reason>` or `skipped steps <n> to <m>: <reason>` for each skip, then the block `saga status` prints for where the saga stopped.
+- Under that block's first line, `since your last answer:` and one line for each gate passed, at most 10 and then `and <k> more`: `passed <n>. <title>`, `passed fix <k>` or `reviewed <n>. <title> (approved, <k> rounds)`. A skip has one line there too, reading as it did when it happened.
 - A user gate the reviewer answered reads `(approved for the user)` in place of `(approved)`, with the same words after it.
 - A review approved on its first round reads `(approved)` alone. One in which saga skipped findings reads `(approved, <s> findings skipped, <k> rounds)`, `1 finding skipped` for one, the rounds left out on the first.
 - For a failed check, its last 40 lines under the `stop:` line, then `(full output in the agent log and the window's sidebar)`.
@@ -469,7 +482,7 @@ A block holds these lines, each only when it applies:
 | `<Name>: stopped at step <n> of <total>, for the agent` or `, for the user` | of a stopped one |
 | `<Name>: paused at step <n> of <total>` | of a paused one |
 | `<Name>: complete` | of a complete one |
-| `running: check`, `running: build` or `running: review` | a gate runs, followed by ` (pauses after it)` once `saga stop` was given |
+| `running: check`, `running: build`, `running: review` or `running: when` | a gate, or a step's [`when`](sagas.md#when), runs, followed by ` (pauses after it)` once `saga stop` was given |
 | `stop: <what>` | why it stopped, as below |
 | `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces: `left to the user: <reason>` on a step the reviewer left to them, and none on any other |
 | `prompt:` and `check:` | those of the active step or fix |
@@ -489,6 +502,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 
 - A line for each chapter that passed, `chapter <k>: <label>`, sums its steps. A line for each step sums its runs: the builder, reviewer and check runs, each with its outcome. So each review round is a line of its own.
 - What has not passed yet comes last, under `under way`: the steps since the last chapter passed. A step there that has not passed shows only its number, since the history names a step as it passes.
+- A skipped step has a line in its place, `step <n>: <title>: skipped: <reason>`, with no figures. A chapter with only skipped steps is headed `chapter <k>: <label>: skipped`.
 - Steps outside any labeled chapter sit with the chapter that passes next, or under `under way`.
 - A step's time runs from the pass before it to its own pass, so it holds the agent's own work too. The first step's begins with its first run, or with the restart the history names. `waited` is the time it stood waiting for the user, or paused, and is not part of that time.
 - `<n> calls of <size>` is how often the runs asked their model, and what one call carried on average: `new` and `cached` together, divided by the calls, over the runs that reported calls. For a reviewer that keeps its conversation, that is close to how large the conversation is.
@@ -498,7 +512,7 @@ The other forms of `saga status` print something else in place of these blocks. 
 
 `saga status --costs` answers it across every project saga knows, running and [ended](#what-is-kept) sagas alike:
 
-- Each line is one kind of run: the agent and the first sentence of the step's title. A step from a shared chapter reads the same in every project, so its runs add up on one line. Runs of a step that has not passed are left out.
+- Each line is one kind of run: the agent and the first sentence of the step's title. A step from a shared chapter reads the same in every project, so its runs add up on one line. Runs of a step that has not passed are left out, and a skipped step has none.
 - `runs` counts them, and `first` is the share of steps that passed on that agent's first run. A low number means rework.
 - The most new tokens come first, then the longest time, then the title in alphabetical order.
 - `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are `-` when none of the runs was measured, as for a reviewer.

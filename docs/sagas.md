@@ -214,9 +214,77 @@ check = { gate = "command_succeed", run = "cargo test", cwd = "../components" }
 ### `SAGA_STATE`
 
 - Every `command_succeed` and `agent_build` check runs with `SAGA_STATE` set to the path of a file written as the step's current work began. A check such as `test PLAN.md -nt $SAGA_STATE` so passes only on a file written since then. `file_updated` compares against the same file.
-- That file is the saga's current work checkpoint, under `.saga/checkpoints/`. saga selects a fresh one whenever the work changes: a new active step, fix, review round, start or restart. It never does for a check's own attempt.
+- That file is the saga's current work checkpoint, under `.saga/checkpoints/`. saga selects a fresh one whenever the work changes: a new active step, fix, review round, start or restart. It never does for a check's own attempt. In a `when` it is an earlier date, as [`when`](#when) states.
 - An edit to the saga selects a new checkpoint only when it removes the active entry, so a file written before any other edit still counts.
 - It stays an absolute path in every folder. A `file_updated` check with `cwd` compares against the project's own checkpoint, so a file in that folder written before the step began fails and one written during it passes.
+
+## `when`
+
+A step, or an entry that includes a saga, may hold `when`: a command that lists what there is to do. Without anything to do, saga skips it.
+
+```toml
+[[step]]
+label = "Benchmarks"
+saga = "bench"
+when = "find src -newer \"$SAGA_STATE\""
+```
+
+saga runs the command when it reaches the step, before any agent, check, reviewer or question to the user:
+
+| The command | What happens |
+| --- | --- |
+| exits 0 and prints something | the step runs |
+| exits 0 and prints nothing, or only blank lines | the step is skipped, and its reason reads `nothing from: <when>` |
+| exits with anything else, or runs longer than a check may | the run stops for the agent with `stop: when failed: <why>` and the last 40 lines printed. It counts as a failed check, and the next `saga go` runs the command again |
+
+- Only standard output counts as printing something. What the command writes to standard error shows only when it fails.
+- On an entry that includes a saga, `when` is asked once and skips every step of that saga.
+- An included file may hold a `when` too. When several begin at the same step, the outermost is asked first.
+- An answer is kept. A step that has begun is not asked again, and a skipped one stays skipped, also after an edit of its `when`. `saga start` begins with no answers.
+- To run a skipped step after all, add its chapter again below the active step, as an entry of its own without `when`. Everything that passed stays passed.
+- `needs` on a skipped entry counts as met.
+- The command runs in the folder saga runs in, with `SAGA_CHECK` set as in a check, and it reads no input.
+- saga does not write what it printed to the agent log, or measure what it used.
+
+### `SAGA_STATE` in a `when`
+
+In a check, `$SAGA_STATE` is dated when the step began. In a `when` that would always be now, so there it is dated when the work before it began:
+
+| `when` on | `$SAGA_STATE` is dated |
+| --- | --- |
+| a step further down an entry | when that entry began |
+| an entry, or the first step of one | when the entry it `needs` began, the earliest of them if it needs several |
+| an entry that needs nothing | when the saga began |
+
+- An entry that writes no `needs` needs the one above it, as [Dependencies](#dependencies) states. To look further back, name the entry: `needs = ["audit"]`.
+- An entry skipped as a whole has no work of its own, so its place is taken by what it needs in turn. Two skippable chapters in a row so both ask about the work before the first.
+
+### What to ask
+
+| To run | `when` |
+| --- | --- |
+| benchmarks, or the full tests, after code changed | `find src -newer "$SAGA_STATE"` |
+| a migration, after the schema changed | `find schema.sql -newer "$SAGA_STATE"` |
+| a security review, after dependencies changed | `find go.mod go.sum -newer "$SAGA_STATE"` |
+| a sign-off, only when something was found | `cat .saga/found.txt` |
+
+- `find` on a folder also lists the folder when a file in it was removed.
+- `git diff HEAD` lists nothing once the work is committed, so it suits this less.
+- `grep` exits 1 when it finds nothing. End a list made with it in `|| [ $? = 1 ]`.
+- On a chapter that only reviews, ask `find` directly rather than a script of the project, which the agent under review could edit.
+
+### Where `when` is refused
+
+Each of these exits 2, at `start` or at any later command:
+
+| `when` | Refused with |
+| --- | --- |
+| on an `agent_review` or `user_review` step | `step <n> of <path>: when is not allowed on an agent_review step: put it on the chapter`, naming the gate |
+| with no words | `step <n> of <path>: when must name a command` |
+| in a chapter that `on_dirty` names | ``the fix `<title>` in <path> holds when, which a fix does not take`` |
+
+So a review never drops out of a chapter whose work was done. It is skipped with its whole chapter, or not at all.
+No command takes a `when`, so an agent can't skip a step by asking.
 
 ## Including a saga
 
@@ -322,7 +390,7 @@ saga = "screens"
 
 The order of the work:
 
-- A run always takes the first entry in file order that has not passed, and never skips one to reach a later entry. An entry has passed once every step of it has, and a saga is complete only when every entry has passed.
+- A run always takes the first entry in file order that has not passed, and never skips one to reach a later entry, but for one whose [`when`](#when) says there is nothing to do. An entry has passed once every step of it has passed or was skipped, and a saga is complete only when every entry has passed.
 - Everything before the active entry has passed, so an entry's needs, which name only earlier ones, have passed by the time the run reaches it.
 - The run still checks an entry's needs as the entry starts. Should one not have passed, it stops there for the agent with `stop: entry <id> needs <name>, which has not passed`. It starts no gate, counts no failure and never moves past the entry, and `saga go` checks the needs again.
 
@@ -388,7 +456,7 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 
 ### Noticing an edit
 
-- `saga start` records one SHA-256 of the saga as it runs, with every include spliced in: every step's prompt and check, and every entry's id, label, kind, milestone and `needs`. Each field goes in after its length.
+- `saga start` records one SHA-256 of the saga as it runs, with every include spliced in: every step's prompt, check and `when`, and every entry's id, label, kind, milestone and `needs`. Each field goes in after its length.
 - A comment or spacing edit so changes nothing, while any edit to what runs changes the hash, in the saga file or a chapter it includes. That covers every key of a check, such as `run`, `path`, `sections` and `cwd`. A `next` text is left out, so a change to guidance alone is no edit.
 - Every command that reads the saga compares the hash. When it differs, saga works from the edited saga at once: `status` shows its steps and numbers without writing anything, and the next command that writes the run keeps the edit.
 - Keeping an edit records the new hash and leaves every entry the edit kept as it was: passed steps stay passed, the active step stays active, and round counts and findings stay.
@@ -398,7 +466,7 @@ The command that keeps an edit prints `took the edited saga` before anything els
 
 | Line | For an entry that |
 | --- | --- |
-| `removes <title>: passed`, `removes <title>: in progress` or `removes <title>: waiting on you` | is gone, by its passed or active state, `waiting on you` when its active step had asked the user something |
+| `removes <title>: passed`, `removes <title>: skipped`, `removes <title>: in progress` or `removes <title>: waiting on you` | is gone, by its passed, skipped or active state, `waiting on you` when its active step had asked the user something |
 | `shortens <title>: <n> steps, was <m>` | has fewer steps left, as when a step leaves the chapter it includes, `step` when `<n>` is 1 |
 
 - `<title>` is the entry's label, or its first step's title, and `<m>` its steps, as saga recorded them in the state when the entry began or when it last took an edit that kept it, so an entry is named after its text is gone.
@@ -407,7 +475,7 @@ The command that keeps an edit prints `took the edited saga` before anything els
 ### Editing while a gate runs
 
 - The edit is taken once that gate ends.
-- The gate's outcome is dropped only when its own step's prompt or check changed, or the reviewer command differs from the one the attempt started under. It then counts nothing, and the run decides again, so an edit made mid-review never passes unreviewed.
+- The gate's outcome is dropped only when its own step's prompt, check or `when` changed, or the reviewer command differs from the one the attempt started under. It then counts nothing, and the run decides again, so an edit made mid-review never passes unreviewed.
 - An edit to a later step, to `round_cap`, or only to `next` texts cancels nothing. The outcome stands, and the next step it prints reads the new wording.
 - A reviewer command changed while its review runs cancels that review, printing `the reviewer command changed while the review ran`, and the run reviews again with the new command. Any other config change cancels nothing.
 
@@ -440,10 +508,11 @@ With no key, nothing in saga keeps an agent from answering a request itself. Ins
 - Each saga's state lives in `.saga/state/<name>.toml`:
   - the saga file's path and the saga's hash;
   - each passed step's entry id and place in that entry, and its round count above 1;
+  - each skipped step's entry id, place in that entry and reason;
   - the active entry's id, the active step's place in it, its failure count, its round and any fix it is on;
   - its stop, who answers it and any question it asks, whether it is paused, and how many answers the user has given;
   - the one running gate with its id's hash and the identities that prove it alive.
-- A passed step is found again by its entry id and its place among that entry's steps. Each round count is saved the same way.
+- A passed or skipped step is found again by its entry id and its place among that entry's steps. Each round count is saved the same way.
 - A running fix clears when its step passes or the saga starts over, while a step returning from its fixes to its review keeps its round.
 - Every command that writes a saga's state takes the lock `.saga/lock` for one short read, check and write, never across a check's run or a wait on a reviewer or the user. Concurrent commands take turns, and none waits on another's gate.
 - `saga start` writes `.saga/.gitignore` holding `*`, so the folder stays out of the project's git without an edit to its own `.gitignore`.

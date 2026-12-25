@@ -731,7 +731,7 @@ mod tests {
 
   fn told(found: Option<(Answer, Judged)>) -> Option<String> {
     found.map(|(answer, _)| match answer {
-      Answer::Approve => String::from("approve"),
+      Answer::Approve | Answer::Nothing => String::from("approve"),
       Answer::Reject(text) => format!("reject {}", text),
       Answer::Escalate(text) => format!("escalate {}", text),
     })

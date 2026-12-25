@@ -8,7 +8,7 @@ use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
-use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
+use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SKIPPED_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::{Header, ListRow, Need, NeedState, Skips};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
@@ -56,14 +56,21 @@ fn holds(chapter: &ChapterLine, label: &StepLabel) -> bool {
   chapter.steps.iter().any(|step| step.label == *label)
 }
 
+fn glyph(chapter: &ChapterLine) -> Option<(&'static str, u32)> {
+  match chapter.label {
+    Label::Passed => Some((CHECKED_PATH, GREEN)),
+    Label::Locked => Some((UNCHECKED_PATH, MUTED)),
+    Label::Skipped => Some((SKIPPED_PATH, MUTED)),
+    Label::Active if holds(chapter, &StepLabel::Stuck) => Some((WARNING_PATH, RED)),
+    Label::Waiting => Some((UNCHECKED_PATH, AMBER)),
+    Label::Active => None,
+  }
+}
+
 fn icon(chapter: &ChapterLine) -> AnyElement {
-  let glyph = |path: &str, color: Hsla| svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(color);
-  let shown = match chapter.label {
-    Label::Passed => glyph(CHECKED_PATH, rgb(GREEN).into()).into_any_element(),
-    Label::Locked => glyph(UNCHECKED_PATH, rgb(MUTED).into()).into_any_element(),
-    Label::Active if holds(chapter, &StepLabel::Stuck) => glyph(WARNING_PATH, rgb(RED).into()).into_any_element(),
-    Label::Waiting => glyph(UNCHECKED_PATH, rgb(AMBER).into()).into_any_element(),
-    Label::Active => spinner(GLYPH_SIZE).into_any_element(),
+  let shown = match glyph(chapter) {
+    Some((path, color)) => svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(rgb(color)).into_any_element(),
+    None => spinner(GLYPH_SIZE).into_any_element(),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
@@ -80,7 +87,7 @@ pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, co
 }
 
 pub(crate) fn ran(chapter: &ChapterLine) -> bool {
-  matches!(chapter.mark, Some(Mark::Check | Mark::Review | Mark::Build)) && chapter.label != Label::Locked
+  matches!(chapter.mark, Some(Mark::Check | Mark::Review | Mark::Build)) && !matches!(chapter.label, Label::Locked | Label::Skipped)
 }
 
 pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyElement {
@@ -125,7 +132,7 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
     Label::Passed => (Hsla::from(rgb(GREEN)), Hsla::from(rgb(GREEN))),
     Label::Active if holds(chapter, &StepLabel::Stuck) => (rgb(RED).into(), rgb(RED).into()),
     Label::Active => (rgb(BLUE).into(), rgb(TEXT).into()),
-    Label::Locked => (rgb(MUTED).into(), rgb(MUTED).into()),
+    Label::Locked | Label::Skipped => (rgb(MUTED).into(), rgb(MUTED).into()),
     Label::Waiting => (rgb(AMBER).into(), rgb(AMBER).into()),
   };
   if pulsing {
@@ -228,7 +235,7 @@ pub(crate) fn fix_mark(label: &StepLabel) -> Option<&'static str> {
 pub(crate) fn step_color(label: &StepLabel) -> u32 {
   match label {
     StepLabel::Done | StepLabel::Active => BLUE,
-    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round | StepLabel::Skipped => MUTED,
+    StepLabel::Locked | StepLabel::Stopped | StepLabel::Round | StepLabel::Skipped | StepLabel::Reason => MUTED,
     StepLabel::Open => TEXT,
     StepLabel::Answered => GREEN,
     StepLabel::Warned | StepLabel::NoOpinion => AMBER,
@@ -885,5 +892,15 @@ mod tests {
     cx.simulate_click(row.center(), gpui::Modifiers::default());
 
     assert_eq!(*folded.borrow(), [(6, 2)]);
+  }
+
+  #[test]
+  fn a_skipped_step_is_muted_with_a_skip_icon_and_its_reason_under_the_title() {
+    let status = parse::parse_status("Saga\n  passed  1. One\n  skipped 2. Two\n    reason   nothing from: true\n");
+    let rows = crate::list_rows::list_rows(&status.chapters, None);
+
+    let [_, ListRow::Step(skipped), ListRow::Detail(reason)] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!((glyph(skipped), tones(skipped, false)), (Some(("skipped.svg", MUTED)), (rgb(MUTED).into(), rgb(MUTED).into())));
+    assert_eq!((reason.title.as_str(), step_color(&reason.label), detail_path(&reason.label)), ("nothing from: true", MUTED, None));
   }
 }

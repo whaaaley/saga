@@ -1,5 +1,5 @@
 use crate::features;
-use crate::format::saga::{Chapter, ChapterEntry, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, WrittenCheck};
+use crate::format::saga::{Chapter, ChapterEntry, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, When, WrittenCheck};
 use crate::format::version::SAGA_VERSION;
 use anyhow::Context;
 use std::fs;
@@ -238,6 +238,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
     if check.as_ref().and_then(folder_of).is_some_and(|cwd| cwd.trim().is_empty()) {
       return Err(anyhow::anyhow!("cwd in {} must name a folder", path));
     }
+    check_when(entry.when.as_deref(), check.as_ref(), by_user, number, path)?;
     check_texts(&entry.texts, path)?;
     let written = [&entry.texts.next, &entry.texts.next_dirty];
     let holds_text = written.iter().any(|text| text.is_some());
@@ -250,6 +251,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
         if let Some(prompt) = &prompt {
           chapters.iter_mut().for_each(|chapter| open_with(chapter, prompt.trim()));
         }
+        ask_first(&mut chapters, entry.when);
         entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, chapters));
       }
       (None, Some(prompt), Some(check)) => {
@@ -279,8 +281,11 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
           stand_in: by_user && !user_only && features::approves_for_user(),
           steps,
           texts,
+          whens: Vec::new(),
         };
-        entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, vec![chapter]));
+        let mut chapters = vec![chapter];
+        ask_first(&mut chapters, entry.when);
+        entries.push((entry.id, entry.label, entry.kind, milestone.take(), entry.needs, chapters));
       }
       _ => return Err(anyhow::anyhow!("step {} of {} must hold either saga, or prompt and check", number, path)),
     }
@@ -301,7 +306,7 @@ fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, pat
     ));
   };
   let texts = [&entry.texts.next, &entry.texts.next_dirty];
-  let others = [&entry.id, &entry.label, &entry.kind, &entry.prompt, &entry.saga, &entry.on_dirty];
+  let others = [&entry.id, &entry.label, &entry.kind, &entry.prompt, &entry.saga, &entry.on_dirty, &entry.when];
   let alone = others.iter().all(|other| other.is_none()) && texts.iter().all(|text| text.is_none()) && entry.check.is_none() && entry.needs.is_none();
   if !alone {
     return Err(anyhow::anyhow!("step {} of {}: a milestone entry holds only its label", number, path));
@@ -335,8 +340,30 @@ pub(crate) fn fix_steps(gate: &str, inside: Vec<PathBuf>) -> anyhow::Result<Vec<
     if matches!(step.check, Check::Verdict {}) {
       return Err(anyhow::anyhow!("the fix `{}` in {} is an agent or user check; a fix is a command or file check", step.title, source.display()));
     }
+    if !step.whens.is_empty() {
+      return Err(anyhow::anyhow!("the fix `{}` in {} holds when, which a fix does not take", step.title, source.display()));
+    }
   }
   Ok(steps)
+}
+
+fn check_when(when: Option<&str>, check: Option<&Check>, by_user: bool, number: usize, path: &str) -> anyhow::Result<()> {
+  let Some(when) = when else { return Ok(()) };
+  if matches!(check, Some(Check::Verdict {})) {
+    let gate = if by_user { "a user_review" } else { "an agent_review" };
+    return Err(anyhow::anyhow!("step {} of {}: when is not allowed on {} step: put it on the chapter", number, path, gate));
+  }
+  if when.trim().is_empty() {
+    return Err(anyhow::anyhow!("step {} of {}: when must name a command", number, path));
+  }
+  Ok(())
+}
+
+fn ask_first(chapters: &mut [Chapter], when: Option<String>) {
+  let steps = chapters.len();
+  if let (Some(first), Some(run)) = (chapters.first_mut(), when) {
+    first.whens.insert(0, When { run, steps });
+  }
 }
 
 pub(crate) fn check_texts(texts: &Texts, path: &str) -> anyhow::Result<()> {

@@ -1,7 +1,7 @@
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::scroll_fade;
-use crate::icons::{CHECK_PATH, CHECKED_PATH, CLOCK_PATH, FIXED_PATH, RETURNED_PATH};
+use crate::icons::{CHECK_PATH, CHECKED_PATH, CLOCK_PATH, FIXED_PATH, RETURNED_PATH, SKIPPED_PATH};
 use crate::log::{Count, Entry, Kind, LogList, LogRow};
 use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, FAINT, GREEN, HOVERED, LINE, LINE_RATIO, MARK_SIZE, MONO_FAMILY, MUTED, RED, TEXT};
 use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, list, px, rgb, svg};
@@ -32,6 +32,7 @@ fn face(kind: Kind) -> (&'static str, u32) {
     Kind::Rejected => (RETURNED_PATH, RED),
     Kind::Answered => (FIXED_PATH, BLUE),
     Kind::Waiting | Kind::Stuck => (CLOCK_PATH, AMBER),
+    Kind::Skipped => (SKIPPED_PATH, MUTED),
   }
 }
 
@@ -39,7 +40,7 @@ fn text_color(kind: Kind) -> u32 {
   match kind {
     Kind::Chapter | Kind::Complete => TEXT,
     Kind::Waiting | Kind::Stuck => AMBER,
-    Kind::Step | Kind::Rejected | Kind::Answered => MUTED,
+    Kind::Step | Kind::Rejected | Kind::Answered | Kind::Skipped => MUTED,
   }
 }
 
@@ -116,4 +117,14 @@ pub(crate) fn log_view(log: &LogList, input: LogInput) -> AnyElement {
   let fade = scroll_fade::fade_height(f32::from(log.scroll.view().size.height));
   let area = scroll_fade::scroll_fade(log.scroll.list_area(drawn), log.scroll.scrolled(), rgb(BACKGROUND), fade).flex_1();
   div().flex_1().min_h(px(0.)).flex().flex_col().line_height(px(14. * LINE_RATIO)).child(head).child(area.pb_2()).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_skipped_step_is_muted_with_the_skip_icon() {
+    assert_eq!((face(Kind::Skipped), text_color(Kind::Skipped)), ((SKIPPED_PATH, MUTED), MUTED));
+  }
 }

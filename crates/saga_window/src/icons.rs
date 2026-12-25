@@ -55,7 +55,9 @@ pub(crate) const FIXED_PATH: &str = "fixed.svg";
 
 pub(crate) const CLOCK_PATH: &str = "clock.svg";
 
-pub(crate) const ICONS: [(&str, &[u8]); 27] = [
+pub(crate) const SKIPPED_PATH: &str = "skipped.svg";
+
+pub(crate) const ICONS: [(&str, &[u8]); 28] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../../assets/icons/circle.svg")),
@@ -83,6 +85,7 @@ pub(crate) const ICONS: [(&str, &[u8]); 27] = [
   (RETURNED_PATH, include_bytes!("../../../assets/icons/arrow-u-up-left-bold.svg")),
   (FIXED_PATH, include_bytes!("../../../assets/icons/arrow-u-up-right-bold.svg")),
   (CLOCK_PATH, include_bytes!("../../../assets/icons/clock-bold.svg")),
+  (SKIPPED_PATH, include_bytes!("../../../assets/icons/skip-forward-bold.svg")),
 ];
 
 pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.otf");

@@ -1715,7 +1715,6 @@ impl SagaWindow {
     let band = BandInput {
       current: current.as_deref(),
       chapters: &status.chapters,
-      total: status.chapters.len(),
       active: active_number,
       mark: parse::active_mark(&status, complete),
       failure,

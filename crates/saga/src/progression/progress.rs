@@ -1,4 +1,4 @@
-use crate::format::saga::{Chapter, Entry, Saga};
+use crate::format::saga::{Chapter, Entry, Saga, When};
 use crate::progression::editing;
 use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Identity, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
 use crate::requests::pin;
@@ -239,9 +239,51 @@ pub(crate) fn cleared(mut state: State) -> State {
   state
 }
 
+pub(crate) fn pending<'a>(saga: &'a Saga, state: &State) -> Option<&'a When> {
+  let ask = state.active.as_ref()?.ask?;
+  saga.chapter.get(state.at(saga))?.whens.get(ask)
+}
+
+pub(crate) fn why_skipped<'a>(state: &'a State, id: &str, inner: usize) -> Option<&'a str> {
+  state.skipped.iter().find(|skip| skip.id == id && skip.inner == inner).map(|skip| skip.why.as_str())
+}
+
+pub(crate) fn is_skipped(state: &State, entry: &Entry) -> bool {
+  (0..entry.count).all(|inner| why_skipped(state, &entry.id, inner).is_some())
+}
+
+fn began_at(state: &State, id: &str) -> Option<u64> {
+  state.began.iter().find(|began| began.id == id).map(|began| began.at)
+}
+
+fn started(state: &State) -> u64 {
+  state.run / 1_000_000
+}
+
+fn needed_since(saga: &Saga, state: &State, id: &str) -> u64 {
+  let entry = saga.entries.iter().find(|entry| entry.id == id);
+  let since = |need: &String| {
+    let skipped = saga.entries.iter().any(|entry| &entry.id == need && is_skipped(state, entry));
+    if skipped { Some(needed_since(saga, state, need)) } else { began_at(state, need) }
+  };
+  entry.into_iter().flat_map(|entry| &entry.needs).filter_map(since).min().unwrap_or(started(state))
+}
+
+pub(crate) fn since(saga: &Saga, state: &State) -> u64 {
+  let id = state.entry().unwrap_or_default();
+  match state.inner() {
+    Some(1..) => began_at(state, &id).unwrap_or(started(state)),
+    _ => needed_since(saga, state, &id),
+  }
+}
+
 pub(crate) fn step(saga: &Saga, state: State) -> State {
+  past(saga, state, 1)
+}
+
+pub(crate) fn past(saga: &Saga, state: State, steps: usize) -> State {
   let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
-  let inner = state.inner().unwrap_or_default() + 1;
+  let inner = state.inner().unwrap_or_default() + steps;
   let cleared = cleared(state);
   if inner < saga.entries[entry].count {
     return place(saga, cleared, entry, inner);
@@ -297,19 +339,21 @@ pub(crate) fn on_fix(saga: &Saga, active: &mut Active, fixing: Option<usize>) {
 
 pub(crate) fn asks_user(saga: &Saga, state: &State) -> bool {
   let chapter = saga.chapter.get(state.at(saga)).filter(|_| !state.complete());
-  chapter.is_some_and(|chapter| chapter.by_user) && !stands_in(saga, state)
+  chapter.is_some_and(|chapter| chapter.by_user) && !stands_in(saga, state) && pending(saga, state).is_none()
 }
 
 pub(crate) fn stands_in(saga: &Saga, state: &State) -> bool {
   let unanswered = state.active.as_ref().is_some_and(|active| active.left.is_none());
-  unanswered && saga.chapter.get(state.at(saga)).is_some_and(|chapter| chapter.stand_in)
+  unanswered && pending(saga, state).is_none() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| chapter.stand_in)
 }
 
 pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
   let id = &saga.entries[entry].id;
+  let asks = saga.chapter.get(saga.entries[entry].first + inner).is_some_and(|chapter| !chapter.whens.is_empty());
   Active {
     entry: id.clone(),
     inner,
+    ask: asks.then_some(0),
     mark: mark(saga, id, inner, None),
     failures: 0,
     rejected: 0,

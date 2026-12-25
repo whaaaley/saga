@@ -8,12 +8,13 @@ use crate::progression::next::{self, Count, Settled, Verdict};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 use crate::progression::passing::{self, Passing};
 use crate::progression::progress;
-pub(crate) use crate::progression::progress::{breaks, index_of, is_worked_past, passed_by, place_of, settle, settle_for, with_attempt, with_phase, without_attempt};
+pub(crate) use crate::progression::progress::{breaks, index_of, is_skipped, is_worked_past, passed_by, pending, place_of, settle, settle_for, since, why_skipped, with_attempt, with_phase, without_attempt};
 use crate::progression::types::{Attempt, State, Stopped};
 use crate::requests::question;
 
 pub(crate) enum Event {
   Begin,
+  Asked { answer: Answer, cap: usize },
   Checked { answer: Answer, cap: usize },
   Reviewed { answer: Answer, cap: usize },
   Accepted,
@@ -48,6 +49,7 @@ impl<'a> Progression<'a> {
         let (state, events) = asked(saga, state);
         Ok(Applied { events, ..silent(state) })
       }
+      Event::Asked { answer, cap } => Ok(answered(saga, state, answer, cap)),
       Event::Checked { answer, cap } => checked(saga, State { refused: None, ..state }, answer, cap),
       Event::Reviewed { answer, cap } => reviewed(saga, State { refused: None, ..state }, answer, cap),
       Event::Accepted => Ok(user_accepted(saga, state)),
@@ -90,16 +92,53 @@ fn first_line(why: &str) -> &str {
   why.lines().next().unwrap_or_default()
 }
 
-fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
-  let chapter = &saga.chapter[state.at(saga)];
-  let number = state.at(saga) + 1;
-  let (verdict, why) = next::verdict_of(answer, false)?;
-  let count = Count {
+fn counting(state: &State, cap: usize) -> Count {
+  Count {
     failures: state.failures(),
     counted: state.running().as_ref().is_some_and(|attempt| attempt.counted),
     cap,
-  };
+  }
+}
+
+fn not_yet(saga: &Saga, state: State, why: String, count: Count) -> Applied {
+  let number = state.at(saga) + 1;
+  let line = format!("not yet: {}", why);
   let failed = format!("Check failed on step {}: {}", number, first_line(&why));
+  if next::settle(Verdict::Reject, count, None, 0) == Settled::Cap {
+    return Applied {
+      line,
+      events: vec![failed, stuck(number, &question::failed_times(count.after(), &why))],
+      state: stopped(state, count.after(), Stopped::Capped { why }),
+    };
+  }
+  Applied {
+    line,
+    events: vec![failed],
+    state: stopped(state, count.after(), Stopped::Failed { why }),
+  }
+}
+
+fn answered(saga: &Saga, state: State, answer: Answer, cap: usize) -> Applied {
+  match answer {
+    Answer::Nothing => moved(saga, passing::skip_active(saga, state)),
+    Answer::Reject(why) | Answer::Escalate(why) => {
+      let count = counting(&state, cap);
+      not_yet(saga, state, why, count)
+    }
+    Answer::Approve => {
+      let whens = saga.chapter[state.at(saga)].whens.len();
+      let mut state = progress::cleared(state);
+      state.active.iter_mut().for_each(|active| active.ask = active.ask.map(|ask| ask + 1).filter(|ask| *ask < whens));
+      let (state, events) = asked(saga, state);
+      Applied { events, ..silent(state) }
+    }
+  }
+}
+
+fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
+  let chapter = &saga.chapter[state.at(saga)];
+  let (verdict, why) = next::verdict_of(answer, false)?;
+  let count = counting(&state, cap);
   Ok(match next::settle(verdict, count, state.fixing(), chapter.steps.len()) {
     Settled::NextFix(fixing) => {
       let line = format!("passed fix {}", state.fixing().unwrap_or_default() + 1);
@@ -111,16 +150,7 @@ fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Res
       Applied { state, line, events: Vec::new() }
     }
     Settled::Pass => moved(saga, passing::pass_active(saga, state)),
-    Settled::Cap => Applied {
-      line: format!("not yet: {}", why),
-      events: vec![failed, stuck(number, &question::failed_times(count.after(), &why))],
-      state: stopped(state, count.after(), Stopped::Capped { why }),
-    },
-    Settled::Fail | Settled::Escalate => Applied {
-      line: format!("not yet: {}", why),
-      state: stopped(state, count.after(), Stopped::Failed { why }),
-      events: vec![failed],
-    },
+    Settled::Cap | Settled::Fail | Settled::Escalate => not_yet(saga, state, why, count),
   })
 }
 

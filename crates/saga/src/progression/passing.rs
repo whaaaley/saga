@@ -1,6 +1,6 @@
 use crate::format::saga::Saga;
 use crate::progression::progress;
-use crate::progression::types::{Signed, State};
+use crate::progression::types::{Signed, Skip, State};
 use crate::state::history;
 
 pub(crate) struct Passing {
@@ -26,6 +26,22 @@ pub(crate) fn pass_answered(saga: &Saga, state: State) -> Passing {
     at: crate::gates::process::now_millis(),
   });
   passed(saga, worked, index)
+}
+
+pub(crate) fn skip_active(saga: &Saga, state: State) -> Passing {
+  let index = state.at(saga);
+  let (id, inner) = (state.entry().unwrap_or_default(), state.inner().unwrap_or_default());
+  let (steps, run) = progress::pending(saga, &state).map_or((1, ""), |when| (when.steps, when.run.as_str()));
+  let why = format!("nothing from: {}", run.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" "));
+  let mut state = state;
+  state.skipped.extend((inner..inner + steps).map(|inner| Skip { id: id.clone(), inner, why: why.clone() }));
+  let state = progress::past(saga, state, steps);
+  let line = match steps {
+    1 => format!("skipped step {}: {}", index + 1, why),
+    _ => format!("skipped steps {} to {}: {}", index + 1, index + steps, why),
+  };
+  let events = history::skipped_events(saga, index..index + steps, &why, &state);
+  Passing { state, line, events }
 }
 
 fn passed(saga: &Saga, worked: State, index: usize) -> Passing {

@@ -26,6 +26,8 @@ pub(crate) struct State {
   pub(crate) seq: usize,
   #[serde(default)]
   pub(crate) passed: Vec<Passed>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) skipped: Vec<Skip>,
   #[serde(default)]
   pub(crate) rounds: Vec<Rounds>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -103,6 +105,8 @@ impl State {
 pub(crate) struct Active {
   pub(crate) entry: String,
   pub(crate) inner: usize,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) ask: Option<usize>,
   pub(crate) mark: Mark,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) failures: usize,
@@ -141,6 +145,13 @@ pub(crate) struct Mark {
 pub(crate) struct Passed {
   pub(crate) id: String,
   pub(crate) steps: usize,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Skip {
+  pub(crate) id: String,
+  pub(crate) inner: usize,
+  pub(crate) why: String,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
@@ -279,6 +290,7 @@ pub(crate) enum Gate {
   Check,
   Build,
   Review,
+  When,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]

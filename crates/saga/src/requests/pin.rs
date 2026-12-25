@@ -66,6 +66,7 @@ pub(crate) fn mark(steps: &[Chapter], inner: usize, fixing: Option<usize>) -> Ma
 fn chapter_fields(chapter: &Chapter, fields: &mut Vec<String>) {
   fields.push(chapter.prompt.clone());
   fields.extend(check_fields(&chapter.check));
+  fields.extend(chapter.whens.iter().map(|when| format!("when {}", when.run)));
   if chapter.by_user {
     fields.push(String::from("by user"));
   }

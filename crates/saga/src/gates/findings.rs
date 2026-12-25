@@ -233,7 +233,7 @@ mod tests {
 
   fn kind(answer: &Answer) -> String {
     match answer {
-      Answer::Approve => String::from("approve"),
+      Answer::Approve | Answer::Nothing => String::from("approve"),
       Answer::Reject(text) => format!("reject {}", text),
       Answer::Escalate(text) => format!("escalate {}", text),
     }

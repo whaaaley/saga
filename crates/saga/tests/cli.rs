@@ -12483,6 +12483,30 @@ mod costs {
   }
 
   #[test]
+  fn a_skipped_step_is_listed_in_its_place_with_its_reason_and_no_figures() {
+    let events = "
+      100 Step 1 skipped: Run it: nothing from: find a: nothing from: b
+      100 Chapter 1 skipped: Benchmarks
+      110 Step 2 passed: Write it
+      110 Step 3 skipped: Read it: nothing from: true
+      110 Chapter 2 passed: Work
+    ";
+
+    let project = started();
+    let told = costs_of(&project, events);
+
+    let expected = "\
+chapter 1: Benchmarks: skipped
+  step 1: Run it: skipped: nothing from: find a: nothing from: b
+chapter 2: Work: 10s
+  step 2: Write it: 10s
+  step 3: Read it: skipped: nothing from: true
+";
+    assert_eq!(told, expected);
+    assert_eq!(project.saga(&["status", "--costs"]).text, "no costs recorded yet\n");
+  }
+
+  #[test]
   fn a_saga_tells_what_each_chapter_step_and_run_cost() {
     let told = costs_of(&started(), WORK);
 

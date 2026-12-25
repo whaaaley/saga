@@ -3,7 +3,7 @@ use crate::format::saga::{Chapter, Check, Saga};
 use crate::gates::{outcome, router};
 use crate::output::message::{self, Block, Guide, Message};
 use crate::output::texts::{ASKED_HINT, COMPLETE_HINT};
-use crate::progression::machine::{Decision, Stop};
+use crate::progression::machine::{self, Decision, Stop};
 use crate::progression::types::{Judged, Refused, State, Stopped};
 use crate::requests::question::{self, Question};
 use crate::state::store;
@@ -75,6 +75,10 @@ impl Shown<'_> {
     format!("{}: {}", self.saga.name, words)
   }
 
+  fn asks_when(&self) -> bool {
+    machine::pending(self.saga, self.state).is_some()
+  }
+
   fn builds(&self) -> anyhow::Result<bool> {
     Ok(matches!(self.working().map(|working| &working.check), Some(Check::Build { .. })) && features::enabled(features::BUILDER)?)
   }
@@ -83,7 +87,11 @@ impl Shown<'_> {
     let Decision::Stop(stop) = &seen.decision else { return Ok(None) };
     Ok(match stop {
       Stop::Failed(why) => {
-        let gate = if self.builds()? { "build" } else { "check" };
+        let gate = match self.asks_when() {
+          true => "when",
+          false if self.builds()? => "build",
+          false => "check",
+        };
         Some(format!("{} failed: {}", gate, why.lines().next().unwrap_or_default()))
       }
       Stop::Unmet(problem) => Some(problem.clone()),
@@ -117,6 +125,7 @@ impl Shown<'_> {
       Decision::Stop(Stop::Asks) => ASKED_HINT,
       Decision::Stop(Stop::Stuck(_)) => "going tries again, with the count of failures started over",
       Decision::Stop(Stop::Unmet(_)) => "saga checks the needs again when you go",
+      Decision::Stop(Stop::Failed(_)) if self.asks_when() => "the step has not begun: saga asks its when again when you go",
       Decision::Stop(_) if fixing => "going runs this fix's check; the review runs again once every fix passes",
       Decision::Stop(stop) => match gate {
         Some((_, true)) if *stop != (Stop::Rejected { by_user: false }) => "going asks the user again",
@@ -134,7 +143,7 @@ impl Shown<'_> {
       Decision::Stop(Stop::Paused) => "tell the user the saga is paused, then stop",
       Decision::Stop(Stop::Asks) => "show the user the work, then stop",
       Decision::Stop(Stop::Stuck(_)) => "tell the user why it is stuck, then stop; run saga go once you have their answer",
-      Decision::Stop(Stop::Failed(_)) => return Some(self.written(false).unwrap_or_else(|| String::from("fix what failed, then run saga go"))),
+      Decision::Stop(Stop::Failed(_)) => return Some(self.written(false).filter(|_| !self.asks_when()).unwrap_or_else(|| String::from("fix what failed, then run saga go"))),
       Decision::Stop(Stop::Unmet(_)) => "fix what failed, then run saga go",
       Decision::Stop(Stop::Rejected { .. }) => return Some(self.written(true).unwrap_or_else(|| String::from("fix each finding, then run saga go"))),
     };
@@ -199,7 +208,13 @@ impl Shown<'_> {
       None if !passes.is_empty() => Some(self.guide(&seen.decision)?),
       guide => guide,
     };
-    Ok(Block { passes, output, guide, ..block })
+    Ok(Block {
+      passes,
+      output,
+      unlogged: self.asks_when(),
+      guide,
+      ..block
+    })
   }
 }
 

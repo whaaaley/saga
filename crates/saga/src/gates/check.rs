@@ -81,7 +81,6 @@ pub(crate) fn run_runner(launched: Launched, check: &Check, log: &Log) -> Answer
 }
 
 fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Printed) -> Answer {
-  use std::io::Write;
   if let Some(cwd) = folder_of(check).filter(|cwd| !Path::new(cwd).is_dir()) {
     return Answer::Reject(format!("working folder {} does not exist", cwd));
   }
@@ -101,38 +100,70 @@ fn run_held(launched: Launched, check: &Check, log: &Log, shown: &Printed) -> An
   }
   let printed = output.is_some().then(|| Arc::new(Mutex::new(Vec::new())));
   let kept = printed.clone().unwrap_or_else(|| Arc::clone(shown));
-  let mut readers = Vec::new();
-  if let Some(stream) = child.stdout.take() {
-    readers.push(log.follow_tool(stream, Some(kept)));
-  }
-  if let Some(stream) = child.stderr.take() {
-    readers.push(log.follow_tool(stream, Some(Arc::clone(shown))));
-  }
-  if let Some(mut released) = child.stdin.take() {
-    let _ = released.write_all(RELEASE);
-  }
-  let waited = gates::spawn::wait(&mut child, CHECK_TIMEOUT, std::time::Duration::from_millis(20)).map_err(|error| format!("could not wait for `{}`: {}", run, error));
-  let why = waited.as_ref().err().cloned();
-  let Ok(waited) = waited else { return Answer::Reject(why.unwrap_or_default()) };
-  log.used(waited.used);
-  crate::gates::spawn::drain(readers, OUTPUT_GRACE);
-  let printed = printed.and_then(|printed| printed.lock().map(|mut bytes| std::mem::take(&mut *bytes)).ok());
-  let Some(status) = waited.exit else { return Answer::Reject(String::from("check timed out")) };
-  let met = status.success();
-  if !met {
+  let ended = ran(&mut child, log, (&kept, shown));
+  if let Ok(Some(status)) = &ended
+    && !status.success()
+  {
     log.note(&format!("tool exit {}", status.code().map_or_else(|| String::from("signal"), |code| code.to_string())));
   }
-  let exited = format!("`{}` exited with {}, expected 0", run, status);
-  let (Some(wanted), Some(printed)) = (output, printed) else {
+  judged(run, output.as_deref().zip(printed.map(|printed| take(&printed))), ended)
+}
+
+type Ended = std::io::Result<Option<std::process::ExitStatus>>;
+
+fn judged(run: &str, output: Option<(&str, String)>, ended: Ended) -> Answer {
+  let status = match ended {
+    Ok(Some(status)) => status,
+    Ok(None) => return Answer::Reject(String::from("check timed out")),
+    Err(error) => return Answer::Reject(unwaited(run, &error)),
+  };
+  let (met, exited) = (status.success(), exited(run, status));
+  let Some((wanted, printed)) = output else {
     return if met { Answer::Approve } else { Answer::Reject(exited) };
   };
-  let actual = String::from_utf8_lossy(&printed);
-  let actual = actual.trim_end();
+  let actual = printed.trim_end();
   let compared = format!("expected output {}, got {}", wanted, actual);
   if !met {
     return Answer::Reject(format!("{}\n{}", exited, compared));
   }
   if actual == wanted { Answer::Approve } else { Answer::Reject(format!("`{}` printed other output\n{}", run, compared)) }
+}
+
+fn unwaited(run: &str, error: &std::io::Error) -> String {
+  format!("could not wait for `{}`: {}", run, error)
+}
+
+fn ran(child: &mut std::process::Child, log: &Log, (out, err): (&Printed, &Printed)) -> Ended {
+  use std::io::Write;
+  let output = child.stdout.take().map(|stream| log.follow_tool(stream, Some(Arc::clone(out))));
+  let error_output = child.stderr.take().map(|stream| log.follow_tool(stream, Some(Arc::clone(err))));
+  let _ = child.stdin.take().map(|mut released| released.write_all(RELEASE));
+  let waited = gates::spawn::wait(child, CHECK_TIMEOUT, std::time::Duration::from_millis(20))?;
+  log.used(waited.used);
+  gates::spawn::drain(output.into_iter().chain(error_output).collect(), OUTPUT_GRACE);
+  Ok(waited.exit)
+}
+
+fn exited(run: &str, status: std::process::ExitStatus) -> String {
+  format!("`{}` exited with {}, expected 0", run, status)
+}
+
+pub(crate) fn ask(launched: Launched, run: &str) -> Answer {
+  let Launched::Command { mut child } = launched else { return Answer::Approve };
+  let (printed, errors) = (Printed::default(), Printed::default());
+  let ended = ran(&mut child, &Log::none(), (&printed, &errors));
+  asked(run, ended, &take(&printed), &take(&errors))
+}
+
+fn asked(run: &str, ended: Ended, printed: &str, errors: &str) -> Answer {
+  let why = match ended {
+    Ok(Some(status)) if status.success() => return if printed.trim().is_empty() { Answer::Nothing } else { Answer::Approve },
+    Ok(Some(status)) => exited(run, status),
+    Ok(None) => String::from("timed out"),
+    Err(error) => unwaited(run, &error),
+  };
+  let shown: Vec<&str> = printed.lines().chain(errors.lines()).collect();
+  Answer::Reject(with_output(why, &shown.join("\n")))
 }
 
 fn sections_answer(found: &str, path: &str, sections: &[String]) -> Answer {
@@ -187,5 +218,17 @@ mod tests {
 
     assert_eq!((lines.len(), lines[0], lines[1], lines[40]), (41, "exit 101", "line 6", "line 45"));
     assert_eq!(with_output(String::from("exit 1"), ""), "exit 1");
+  }
+
+  #[test]
+  fn a_run_past_its_time_or_that_cannot_be_waited_for_fails_a_check_and_a_when() {
+    let lost = || Err(std::io::Error::other("no such process"));
+    let why = |answer: Answer| {
+      let Answer::Reject(why) = answer else { return String::new() };
+      why
+    };
+
+    assert_eq!([Ok(None), lost()].map(|ended| why(judged("make", None, ended))), ["check timed out", "could not wait for `make`: no such process"]);
+    assert_eq!([Ok(None), lost()].map(|ended| why(asked("make", ended, "a", "b\n"))), ["timed out\na\nb", "could not wait for `make`: no such process\na\nb"]);
   }
 }

@@ -20,6 +20,7 @@ pub(crate) enum Kind {
   Answered,
   Waiting,
   Stuck,
+  Skipped,
 }
 
 impl Kind {
@@ -29,7 +30,7 @@ impl Kind {
       Kind::Waiting => Some(Ding::Waiting),
       Kind::Chapter => Some(Ding::Chapter),
       Kind::Step | Kind::Rejected | Kind::Answered => Some(Ding::Step),
-      Kind::Stuck => None,
+      Kind::Stuck | Kind::Skipped => None,
     }
   }
 }
@@ -45,6 +46,8 @@ fn first_sentence(text: &str) -> &str {
   let end = [". ", "? ", "! "].iter().filter_map(|stop| text.find(stop)).min().unwrap_or(text.len());
   text[..end].trim_end_matches('.')
 }
+
+const NOTHING_FROM: &str = ": nothing from: ";
 
 const FOR_THE_USER: &str = " (approved for the user)";
 
@@ -76,6 +79,10 @@ pub(crate) fn said(event: &str) -> Option<Said> {
     if let Some((step, asked)) = numbered(rest, " waits for the user: ") {
       let title = asked.strip_prefix("sign-off: ").unwrap_or(&asked);
       return line(Kind::Waiting, Some(Row::Step(step)), format!("Waits for you: {}", first_sentence(title)));
+    }
+    if let Some((step, skipped)) = numbered(rest, " skipped: ") {
+      let (title, when) = skipped.split_once(NOTHING_FROM)?;
+      return line(Kind::Skipped, Some(Row::Step(step)), format!("Skipped: {}{}{}", first_sentence(title), NOTHING_FROM, when));
     }
     let (step, why) = numbered(rest, " is stuck: ")?;
     return line(Kind::Stuck, Some(Row::Step(step)), format!("Stuck: {}", first_sentence(&why)));
@@ -327,5 +334,13 @@ mod tests {
   fn an_event_about_a_step_the_saga_no_longer_has_leads_to_no_step() {
     assert_eq!(step_of(&[], Some(Row::Chapter(2))), None);
     assert_eq!(step_of(&[], None), None);
+  }
+
+  #[test]
+  fn a_skipped_step_has_a_line_with_its_reason_and_no_sound() {
+    let skipped = said("Step 4 skipped: Run it. Then stop: nothing from: git diff").map(|said| (said.about, said.text, said.kind.ding()));
+
+    assert_eq!(skipped, Some((Some(Row::Step(4)), String::from("Skipped: Run it: nothing from: git diff"), None)));
+    assert_eq!(said("Chapter 2 skipped: Benchmarks"), None);
   }
 }
