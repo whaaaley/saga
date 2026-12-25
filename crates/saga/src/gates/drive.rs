@@ -15,7 +15,7 @@ pub(crate) trait Gates {
   type Guard;
   fn lock(&self) -> anyhow::Result<Self::Guard>;
   fn load(&self, name: &str) -> anyhow::Result<(Saga, State)>;
-  fn wait(&self, guard: Self::Guard);
+  fn wait(&self, guard: Self::Guard, name: &str);
   fn check(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State, manner: Manner) -> anyhow::Result<(String, Option<usize>)>;
   fn review(&self, guard: Self::Guard, name: &str, saga: &Saga, state: State) -> anyhow::Result<Reviewed>;
   fn write(&self, guard: Self::Guard, name: &str, state: State, events: Vec<String>) -> anyhow::Result<()>;
@@ -97,7 +97,7 @@ impl<G: Gates> Driver for Live<'_, G> {
 
   fn wait(&mut self) {
     if let Some((guard, _, _)) = self.decided.take() {
-      self.gates.wait(guard);
+      self.gates.wait(guard, self.name);
     }
   }
 
@@ -203,7 +203,7 @@ mod tests {
     fn load(&self, _: &str) -> anyhow::Result<(Saga, State)> {
       Ok((read(self.check), self.state.borrow().clone()))
     }
-    fn wait(&self, guard: usize) {
+    fn wait(&self, guard: usize, _: &str) {
       self.log.borrow_mut().push(format!("wait {}", guard));
     }
     fn check(&self, guard: usize, _: &str, _: &Saga, _: State, manner: Manner) -> anyhow::Result<(String, Option<usize>)> {

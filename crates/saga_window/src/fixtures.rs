@@ -103,6 +103,13 @@ saga = "old"
 run = 42
 "#;
 
+pub(crate) fn program(folder: &Path, script: &str) -> PathBuf {
+  let path = folder.join("saga");
+  let written = std::process::Command::new("sh").args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh", script]).arg(&path).status().unwrap();
+  assert!(written.success());
+  path
+}
+
 pub(crate) fn socket_folder(name: &str) -> PathBuf {
   let folder = std::env::temp_dir().join(format!("saga-window-unit-{}-{}", std::process::id(), name));
   let _ = std::fs::remove_dir_all(&folder);

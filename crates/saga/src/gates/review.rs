@@ -486,10 +486,12 @@ type Launched = (std::process::Child, std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 fn launch(reviewer: &str, session: &Path, log: &Log, output: &Path) -> anyhow::Result<Launched> {
   let expanded = placeholders::expand(reviewer, "review_dir", session);
   let mut command = crate::gates::spawn::command(&expanded, crate::gates::spawn::Start::Released, &[("SAGA_REVIEW_DIR", session.as_os_str())], None);
+  let errors_path = output.with_extension("err");
+  store::remove_present(output)?;
+  store::remove_present(&errors_path)?;
   let written = fs::OpenOptions::new().create(true).write(true).truncate(true).open(output);
   let written = written.with_context(|| format!("cannot write {}", output.display()))?;
   written.lock().with_context(|| format!("cannot lock {}", output.display()))?;
-  let errors_path = output.with_extension("err");
   let errors = fs::OpenOptions::new().create(true).write(true).truncate(true).open(&errors_path);
   let errors = errors.with_context(|| format!("cannot write {}", errors_path.display()))?;
   let spawned = command.stdout(Stdio::from(written)).stderr(Stdio::from(errors)).spawn();
@@ -579,7 +581,7 @@ impl std::io::Read for Tail {
   }
 }
 
-fn reviewing_folder(name: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn reviewing_folder(name: &str) -> anyhow::Result<PathBuf> {
   let folder = request::project_state_folder()
     .ok_or(String::from("no folder for the reviewer's output: set XDG_STATE_HOME or HOME"))
     .map_err(anyhow::Error::msg)?;

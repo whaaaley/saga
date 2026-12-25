@@ -2746,11 +2746,7 @@ mod tests {
   }
 
   fn pressed_on_a_row(cx: &mut gpui::TestAppContext, folder: &Path, script: &str, accept: bool) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let sagas = folder.join("saga");
-    fs::write(&sagas, script).unwrap();
-    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
-    let window = asking(cx, sagas);
+    let window = asking(cx, fixtures::program(folder, script));
     let tab = SagaTab {
       project: folder.to_path_buf(),
       ..fixtures::tab("/p", "plan")
@@ -2770,10 +2766,7 @@ mod tests {
   }
 
   fn opened_on(folder: &Path, steps: &str) -> Result<SagaTab, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let sagas = folder.join("saga");
-    fs::write(&sagas, format!("#!/bin/sh\ncase \"$2\" in --list) echo 'plan running run 7' ;; *) {} ;; esac\n", steps)).unwrap();
-    fs::set_permissions(&sagas, fs::Permissions::from_mode(0o755)).unwrap();
+    let sagas = fixtures::program(folder, &format!("#!/bin/sh\ncase \"$2\" in --list) echo 'plan running run 7' ;; *) {} ;; esac\n", steps));
     let launching = tabs::Launching::new(String::from("plan"), Some(tabs::Row::Step(9)));
     opened_tab(&[sagas], &[folder.to_path_buf()], &launching)
   }

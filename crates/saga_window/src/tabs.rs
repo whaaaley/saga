@@ -842,14 +842,11 @@ mod tests {
 
   #[test]
   fn a_poll_reports_its_list_and_then_each_saga_status_it_read() {
-    use std::os::unix::fs::PermissionsExt;
     let project = std::env::temp_dir().join(format!("saga-poll-report-{}", std::process::id()));
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
-    let saga = project.join("saga");
-    std::fs::write(&saga, "#!/bin/sh\n[ \"$2\" = --list ] && echo 'run running run 1' && exit 0\nexit 2\n").unwrap();
-    std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let saga = fixtures::program(&project, "#!/bin/sh\n[ \"$2\" = --list ] && echo 'run running run 1' && exit 0\nexit 2\n");
     let landed = std::sync::Mutex::new(Vec::new());
 
     let _ = poll_with_inputs(&[saga], std::slice::from_ref(&project), Inputs::new(), &HashMap::new(), &|read| landed.lock().unwrap().push(read));
@@ -860,12 +857,10 @@ mod tests {
 
   #[test]
   fn a_poll_lists_the_screens_of_a_passed_user_step() {
-    use std::os::unix::fs::PermissionsExt;
     let project = std::env::temp_dir().join(format!("saga-poll-screens-{}", std::process::id()));
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
-    let saga = project.join("saga");
     let script = [
       "#!/bin/sh",
       "case \"$*\" in",
@@ -877,8 +872,7 @@ mod tests {
       "  *) exit 0 ;;",
       "esac",
     ];
-    std::fs::write(&saga, script.join("\n") + "\n").unwrap();
-    std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let saga = fixtures::program(&project, &(script.join("\n") + "\n"));
 
     let (polled, _) = poll(&[saga], std::slice::from_ref(&project), &HashMap::new(), &|_| {});
     let _ = std::fs::remove_dir_all(&project);
@@ -932,15 +926,12 @@ mod tests {
 
   #[test]
   fn a_saga_every_command_refuses_keeps_its_tab() {
-    use std::os::unix::fs::PermissionsExt;
     let project = std::env::temp_dir().join(format!("saga-poll-refused-{}", std::process::id()));
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
     std::fs::write(project.join("run.toml"), "version = 1\nname = \"Run\"\n").unwrap();
-    let saga = project.join("saga");
     let script = ["#!/bin/sh", "case \"$*\" in", "  'status --list') echo 'run agent run 1' ;;", "  *) echo 'cannot read run.toml' >&2; exit 2 ;;", "esac"];
-    std::fs::write(&saga, script.join("\n") + "\n").unwrap();
-    std::fs::set_permissions(&saga, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let saga = fixtures::program(&project, &(script.join("\n") + "\n"));
 
     let (polled, _) = poll(&[saga], std::slice::from_ref(&project), &HashMap::new(), &|_| {});
     let _ = std::fs::remove_dir_all(&project);

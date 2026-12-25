@@ -13,6 +13,8 @@ leaves out always runs:
 
 reads names files or folders from the project's root, or by an absolute path for one outside it, such as a font.
 starts names tools on PATH, or bin:<name> for a program of this workspace.
+threads is how many of its tests run at once for each core, 1 if left out. A program whose tests mostly wait for the
+programs they start is done sooner with more; one that measures time on its own needs its cores to itself.
 
 --fresh runs every program, passed or not. --lcov writes the coverage of every program, run now or before, to a file.
 """
@@ -121,11 +123,18 @@ def libraries(folder):
     return {name: os.pathsep.join(filter(None, [folder, os.environ.get(name)]))}
 
 
-def run(label, program, folder, kept, profdata, paths):
+def cores():
+    """The cores this script may use, as Rust's own tests count them, which taskset can make fewer than the machine has."""
+    return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+
+
+def run(label, program, folder, kept, profdata, paths, per_core):
     """Runs one program and returns whether it passed, how long it took and what it printed."""
     # A program a test left running can still write its counts here, so what it adds waits for the next run's sweep.
     with tempfile.TemporaryDirectory(prefix="counts-", dir=TARGET, ignore_cleanup_errors=True) as counts:
         environment = {**os.environ, **paths, "CARGO_MANIFEST_DIR": str(folder), "LLVM_PROFILE_FILE": f"{counts}/%p-%m.profraw"}
+        if per_core > 1:
+            environment.setdefault("RUST_TEST_THREADS", str(per_core * cores()))
         started = time.monotonic()
         ran = subprocess.run([program], cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         took = time.monotonic() - started
@@ -184,7 +193,7 @@ def main():
 
     failed = False
     with concurrent.futures.ThreadPoolExecutor(max(1, len(waiting))) as pool:
-        running = {pool.submit(run, label, *built, kept[label], tools, paths): label for label, built in waiting.items()}
+        running = {pool.submit(run, label, *built, kept[label], tools, paths, declared.get(label, {}).get("threads", 1)): label for label, built in waiting.items()}
         for done in concurrent.futures.as_completed(running):
             passed, took, text = done.result()
             if not passed:

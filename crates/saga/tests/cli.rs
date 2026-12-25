@@ -11011,9 +11011,9 @@ mod agent_log {
 
   #[test]
   fn a_follow_up_log_takes_no_line_the_first_reviewer_run_left_behind() {
-    // The first run answers nothing and leaves a descendant that prints after the follow-up has begun.
-    let first = "cat > /dev/null; touch first; setsid sh -c 'sleep 1.5; echo stale line' & :";
-    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); sleep 3; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
+    // The first run answers nothing and leaves a descendant that prints once the follow-up has begun, which answers only after that.
+    let first = "cat > /dev/null; touch first; setsid sh -c 'for _ in $(seq 200); do [ -f begun ] && break; sleep 0.05; done; echo stale line; touch stale' & :";
+    let second = "brief=$(cat); id=$(printf '%s\\n' \"$brief\" | sed -n 's/^unlock id: //p'); touch begun; for _ in $(seq 200); do [ -f stale ] && break; sleep 0.05; done; printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"";
     let reviewer = format!("if [ -f first ]; then {}; else {}; fi", second, first);
     let project = Project::new();
     project.write_config(&serde_json::json!({ "saga": { "hooks": { "read": reviewer_script(&project, &reviewer) } } }).to_string());
@@ -11026,6 +11026,7 @@ mod agent_log {
 
     let follow_up = run.text.rsplit("reviewer step 1: Review it\n").next().unwrap_or_default();
     assert!(follow_up.contains("{\"verdict\": \"approve\", \"id\": \"<id>\"}\n"), "{}", run.text);
+    assert!(project.root.join("stale").exists(), "the first run's descendant never printed");
     assert!(!follow_up.contains("stale line"), "{}", run.text);
   }
 
@@ -11943,6 +11944,7 @@ mod the_press_stream {
     let mut child = project.spawn(&["go", "--session", "s1"]);
     std::thread::sleep(std::time::Duration::from_millis(500));
     project.write("release", "");
+    let released = std::time::Instant::now();
     let exited = (0..300).any(|_| {
       std::thread::sleep(std::time::Duration::from_millis(50));
       child.try_wait().unwrap().is_some()
@@ -11952,6 +11954,8 @@ mod the_press_stream {
       child.wait().unwrap();
       panic!("the session slept through the second rejection");
     }
+    // Well under IN_FLIGHT_LIMIT, so it is the review's end that wakes the run and not that limit.
+    assert!(released.elapsed() < std::time::Duration::from_secs(4), "{:?}", released.elapsed());
     let second = Run::from(child.wait_with_output().unwrap());
 
     assert_eq!(second.code, 2, "{}", second.text);

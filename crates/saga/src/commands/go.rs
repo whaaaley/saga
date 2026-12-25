@@ -146,8 +146,8 @@ impl Gates for Real {
     store::load(name)
   }
 
-  fn wait(&self, guard: fs::File) {
-    let watch = Watch::project();
+  fn wait(&self, guard: fs::File, name: &str) {
+    let watch = Watch::gate(name);
     drop(guard);
     wait_in_flight(watch, std::thread::sleep);
   }
@@ -536,15 +536,19 @@ impl Watch {
     Ok(())
   }
 
-  fn project() -> Option<Watch> {
+  fn gate(name: &str) -> Option<Watch> {
     let mut watch = Watch::empty().ok()?;
     watch.place_project();
+    let _ = review::reviewing_folder(name).is_ok_and(|leases| watch.add_for(&leases, libc::IN_CLOSE_WRITE));
     Some(watch)
   }
 
   fn add(&self, folder: &Path) -> bool {
+    self.add_for(folder, libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_DELETE)
+  }
+
+  fn add_for(&self, folder: &Path, events: u32) -> bool {
     let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()) else { return false };
-    let events = libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_DELETE;
     unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), events) >= 0 }
   }
 

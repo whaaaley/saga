@@ -95,6 +95,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 
 - A pass still stands when nothing the program depends on differs by content: the program itself, its crate's binaries, what `[workspace.metadata.tests]` in `Cargo.toml` declares it reads and starts, the toolchain and the script.
 - When a test starts reading another file or calling another tool, add that to the table, or a later change to it could be missed. Name a file outside the project by its absolute path.
+- `threads` in the table is how many tests of a program run at once for each core, 1 if left out. The programs that start `saga` over and over mostly wait for it, so theirs is 3. The window's tests measure time, so theirs stays at 1. `RUST_TEST_THREADS` sets the number for a run by hand.
 - A program the table leaves out always runs. So do a library's documentation tests.
 - A failure is never kept, so a failing program runs again each time.
 - Each pass keeps the coverage it counted, so `scripts/check cov` after `scripts/check test` runs nothing again.

@@ -198,6 +198,7 @@ An `agent_review` step may hold `on_dirty = "<saga>"`, resolved as an include is
 A review outlives the run that started it:
 
 - Each reviewer runs in its own process group and writes its standard output to a file in saga's state folder rather than to a pipe. A `saga go` that is killed, cut off by its harness or replaced by another driver leaves the reviewer running.
+- Each run of a reviewer, a second one asked for an answer included, writes to a new file. What an earlier run left behind neither holds the next one up nor prints into its answer.
 - The run holds a lock on a lease file in saga's state folder for as long as it runs. Each reviewer holds its own lease, inherited by its whole process group.
 - Whether either is alive is read from whether its lease is still locked, never from a pid, which another PID namespace does not share.
 
@@ -431,7 +432,7 @@ How it runs a gate:
 
 - Each gate is an attempt of its own with its own one-time id. saga takes its lock to decide and issue the attempt in one write, and again to settle it, and never holds the lock while the gate runs.
 - A gate already running in another process reads as in flight. A run meeting it starts nothing, releases the lock and waits on its end, so two drivers never act on the same idle step.
-- While it waits, a run watches `.saga/state/` with inotify and decides again on the next change or after `IN_FLIGHT_LIMIT`, in `crates/saga/src/commands/go.rs`, whichever comes first, so a missed event never stalls it. When the watch cannot be placed it sleeps `RUNNING_POLL`, in the same file, and decides again.
+- While it waits, a run watches `.saga/state/` with inotify, and the folder of that gate's lease files for one being closed, which tells it at once that the gate's run or reviewer has ended. It decides again on the next change or after `IN_FLIGHT_LIMIT`, in `crates/saga/src/commands/go.rs`, whichever comes first, so a missed event never stalls it. When the watch cannot be placed it sleeps `RUNNING_POLL`, in the same file, and decides again.
 - A run's stop is written from the state the run decided on, read under the same lock as the decision and never from a read after it. A press landing after the run released the lock changes nothing it prints.
 
 #### After an Accept: `saga go --saga <name> --carry-on`
