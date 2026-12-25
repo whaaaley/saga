@@ -1,3 +1,5 @@
+mod left;
+
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -316,6 +318,7 @@ impl Project {
 impl Drop for Project {
   fn drop(&mut self) {
     let _ = fs::remove_dir_all(&self.root);
+    left::nothing_in(&self.root);
   }
 }
 

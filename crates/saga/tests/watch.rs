@@ -1,3 +1,5 @@
+mod left;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -17,6 +19,7 @@ struct Place(PathBuf);
 impl Drop for Place {
   fn drop(&mut self) {
     let _ = fs::remove_dir_all(&self.0);
+    left::nothing_in(&self.0);
   }
 }
 
@@ -426,4 +429,28 @@ fn the_usage_line_leaves_watch_out() {
   let said = words(&place.run(&["nonsense"]));
 
   assert!(said.contains("usage: saga") && !said.contains("watch"), "{}", said);
+}
+
+// The folder is reached through a link, as a temporary folder may be, while the process's own folder is the real one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_left_in_a_deleted_folder_fails_its_test_and_is_stopped() {
+  let place = Place::new();
+  std::os::unix::fs::symlink(place.at("project"), place.at("link")).unwrap();
+  let folder = place.at("link/gone");
+  fs::create_dir(&folder).unwrap();
+  let mut process = Command::new("sleep").arg("600").current_dir(&folder).spawn().unwrap();
+  fs::remove_dir(&folder).unwrap();
+  let failed = std::panic::catch_unwind(|| left::nothing_in_within(&folder, Duration::ZERO));
+  let ends = Instant::now() + PATIENCE;
+  let stopped = loop {
+    match process.try_wait().unwrap() {
+      Some(_) => break true,
+      None if Instant::now() > ends => break process.kill().is_err(),
+      None => std::thread::sleep(Duration::from_millis(5)),
+    }
+  };
+  let said = *failed.unwrap_err().downcast::<String>().unwrap();
+  assert!(said.contains("sleep 600"), "{said}");
+  assert!(stopped, "the process still ran");
 }

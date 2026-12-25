@@ -5,8 +5,8 @@ usage: scripts/tests.py [--fresh] [--lcov <file>]
 
 A program's key is the SHA-256 of the program, the workspace's programs it starts, the tracked files it reads, the
 tools it calls, the toolchain and this script. A pass is kept under its key with the coverage it counted; a failure
-never is. A process a program leaves running is stopped, and fails that program. Documentation tests run every time.
-Cargo.toml declares what each program reads and starts, and a program it leaves out always runs:
+never is. Documentation tests run every time. Cargo.toml declares what each program reads and starts, and a program it
+leaves out always runs:
 
   [workspace.metadata.tests]                # [package.metadata.tests] in a project of one crate
   "<package>/<target>" = { reads = ["docs", "assets/icons"], starts = ["sh", "bin:saga"] }
@@ -20,7 +20,6 @@ programs they start is done sooner with more; one that measures time on its own 
 """
 
 import concurrent.futures
-import contextlib
 import fcntl
 import functools
 import hashlib
@@ -29,7 +28,6 @@ import os
 import pathlib
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -40,7 +38,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TARGET = ROOT / "target" / "tests"
 PASSED = TARGET / "passed"
 KEPT = 8
-LEAVE = 10  # seconds a test's own processes get to end after it
 
 
 def output(*command):
@@ -131,28 +128,6 @@ def cores():
     return len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
 
 
-def left_running(counts):
-    """The processes a test program started that still run LEAVE seconds after it, each stopped. Where there is no /proc, none is seen."""
-    mark, until = os.fsencode(counts), time.monotonic() + LEAVE
-    while True:
-        left = {}
-        for process in pathlib.Path("/proc").glob("[0-9]*"):
-            try:
-                if mark in (process / "environ").read_bytes():
-                    left[int(process.name)] = (process / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
-            except OSError:
-                continue
-        # One that has ended and waits for its parent has no command.
-        left = {pid: command for pid, command in left.items() if command}
-        if not left or time.monotonic() > until:
-            break
-        time.sleep(0.1)
-    for pid in left:
-        with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGKILL)
-    return sorted(set(left.values()))
-
-
 def run(label, program, folder, kept, profdata, paths, per_core):
     """Runs one program and returns whether it passed, how long it took and what it printed."""
     # A program a test left running can still write its counts here, so what it adds waits for the next run's sweep.
@@ -163,12 +138,9 @@ def run(label, program, folder, kept, profdata, paths, per_core):
         started = time.monotonic()
         ran = subprocess.run([program], cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         took = time.monotonic() - started
-        left = left_running(counts)
-        passed = ran.returncode == 0 and not left
-        if passed:
+        if ran.returncode == 0:
             merge(profdata, sorted(pathlib.Path(counts).glob("*.profraw")), kept)
-    text = ran.stdout.decode(errors="replace")
-    return passed, took, text + "".join(f"left running, now stopped: {command}\n" for command in left)
+    return ran.returncode == 0, took, ran.stdout.decode(errors="replace")
 
 
 def merge(profdata, counts, into):

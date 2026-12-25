@@ -444,7 +444,7 @@ AGENTS.md, CLAUDE.md          where a coding agent working on saga starts
 .canon/                       saga's rules, checked by canon, a separate tool that tests a repository against written rules
 .hooks/                       the maintainer's Git hooks
 .parity/                      which files match our other projects, checked by parity, a separate tool that compares them
-countersign.toml              the checks, hooks, workflows and rules only the maintainer may approve changes to
+countersign.toml              the checks and hooks only the maintainer may approve changes to
 .github/workflows/            check.yaml runs the checks, and release.yaml releases main once they pass
 Cargo.toml, Cargo.lock        the workspace and its dependencies
 rustfmt.toml                  the format settings

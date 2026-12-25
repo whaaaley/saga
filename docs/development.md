@@ -72,6 +72,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 | `library/` | the starter set of chapters and scripts a user copies, as [The starter set](sagas.md#the-starter-set) states, which saga itself never reads |
 | `scripts/` | `check`, the format, lint and test gate; `ci/`, what CI runs; and `dev/`, tools for working on saga, such as `dev/sounds`, which writes the window's sounds with sox |
 | `crates/saga/tests/cli.rs` | the CLI tests, each running the built binary in its own temporary project |
+| `crates/saga/tests/left/mod.rs` | what fails a test that leaves a process running in the folder it deletes at its end, and stops that process. It looks for 10 seconds, on Linux alone |
 | `crates/saga_window/tests/window.rs` | the tests that run `saga-window` and `saga window` themselves, with no display. Every other test of the window sits in the file it tests |
 | `rustfmt.toml` | the format settings, 240-column lines and two-space indents |
 | `.saga/` | the running saga's state, its lock, and its working files, kept out of git |
@@ -92,7 +93,7 @@ scripts/compare.py bench ~/compared  # measure time and memory, and draw the cha
 
 ### Tests that are skipped
 
-`scripts/tests.py`, which `scripts/check test` and `scripts/check cov` share, runs each test program once, all side by side. It skips one that already passed as it stands, printing `(cached)` beside it. On Linux it also stops any process a test program still has running 10 seconds after it ends, and that program fails.
+`scripts/tests.py`, which `scripts/check test` and `scripts/check cov` share, runs each test program once, all side by side. It skips one that already passed as it stands, printing `(cached)` beside it.
 
 - A pass still stands when nothing the program depends on differs by content: the program itself, its crate's binaries, what `[workspace.metadata.tests]` in `Cargo.toml` declares it reads and starts, the toolchain and the script.
 - When a test starts reading another file or calling another tool, add that to the table, or a later change to it could be missed. Name a file outside the project by its absolute path.

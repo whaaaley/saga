@@ -1,3 +1,6 @@
+#[path = "../../saga/tests/left/mod.rs"]
+mod left;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -171,6 +174,7 @@ impl Runtime {
 impl Drop for Runtime {
   fn drop(&mut self) {
     let _ = std::fs::remove_dir_all(&self.folder);
+    left::nothing_in(&self.folder);
   }
 }
 

@@ -1,12 +1,22 @@
 [files]
 [files.".canon/scripts.toml"]
 
-[[files.".canon/scripts.toml".1bac91878a8e]]
+[[files.".canon/scripts.toml".4aa5ebe6adcf]]
 why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
 verdict = "project"
 behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 
-[[files.".canon/scripts.toml".80dd1cbc97a4]]
+[[files.".canon/scripts.toml".dc2e442cd8f4]]
+why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
+verdict = "project"
+behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
+
+[[files.".canon/scripts.toml".e950549ea855]]
+why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
+verdict = "project"
+behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
+
+[[files.".canon/scripts.toml".ecc47f19145d]]
 why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
 verdict = "project"
 behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
@@ -17,20 +27,20 @@ why = "saga is Rust: rustup sets it up, its window crate builds against Wayland,
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
-[[files.".github/workflows/check.yaml".74a2817b039c]]
-why = "saga is Rust: rustup sets it up, its window needs Wayland, X11 and fontconfig headers, and motto alone needs Go"
+[[files.".github/workflows/check.yaml".d1f945fd4843]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
-
-[[files.".github/workflows/check.yaml".ac49d5fe6404]]
-why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
-verdict = "project"
-behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 
 [[files.".github/workflows/check.yaml".eb2f0af2c4a3]]
 why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
 verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
+
+[[files.".github/workflows/check.yaml".edcf3d289d3a]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
 [[files.".github/workflows/check.yaml".f650f2b89d2c]]
 why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
@@ -53,12 +63,6 @@ behavior = "aligning would read a go.mod saga does not have"
 why = "saga is Rust and builds into /target, with no go.work, proposals, prototypes, poc or node_modules"
 verdict = "project"
 behavior = "aligning would ignore Go workspace files saga never has and stop ignoring its build output"
-[files.".parity/_shared.toml"]
-
-[[files.".parity/_shared.toml".ba75143a50f9]]
-why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
-verdict = "project"
-behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 [files."AGENTS.md"]
 
 [[files."AGENTS.md".2a674ce11439]]
@@ -245,12 +249,6 @@ behavior = "without it the README's comparison could not be run again"
 why = "it runs this tool against rivals its README compares, and saga compares itself with none"
 verdict = "project"
 behavior = "aligning would add a comparison saga's README does not make"
-[files."scripts/dev/align-icons.py"]
-
-[[files."scripts/dev/align-icons.py".file]]
-why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
-verdict = "project"
-behavior = "aligning would drop a tool the window's work uses"
 [files."scripts/dev/capture"]
 
 [[files."scripts/dev/capture".file]]
