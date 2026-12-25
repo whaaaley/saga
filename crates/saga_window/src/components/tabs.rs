@@ -3,18 +3,22 @@ use crate::components::close_button;
 use crate::components::fade;
 use crate::components::fade::{Fill, Shade};
 use crate::components::moving;
-use crate::icons::{BELL_PATH, CHECKED_PATH, LOG_PATH, WARNING_PATH};
+use crate::icons::{BELL_PATH, CHECKED_PATH, CLOCK_PATH, LOG_PATH, ROBOT_PATH, WARNING_PATH};
 use crate::style;
-use crate::style::{ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
+use crate::style::{AMBER, ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
 use crate::tabs::bar_shown;
 use gpui::{
   AnyElement, App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, svg,
 };
 use std::rc::Rc;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum TabState {
   Running,
+  Working,
+  Quiet,
+  Waits,
+  Paused,
   Unstarted,
   Complete,
   Bell,
@@ -24,16 +28,21 @@ pub enum TabState {
 pub struct Tab {
   pub name: String,
   pub detail: String,
+  pub glance: Option<String>,
   pub state: TabState,
   pub since_ding: Option<std::time::Duration>,
   pub waiting: bool,
 }
 
-const TAB_ICON: f32 = 16.;
+pub const TAB_ICON: f32 = 16.;
 const TAB_ROUNDING: f32 = 6.;
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 const TAB_MAX: f32 = 240.;
 const TAB_NAME_MIN: f32 = 72.;
+const NAME_SIZE: f32 = 13.;
+const NAME_LINE: f32 = 16.;
+const GLANCE_SIZE: f32 = 11.;
+const GLANCE_LINE: f32 = 14.;
 const TAB_MIN: f32 = TAB_ICON + TAB_NAME_MIN + close_button::CLOSE_SIZE + TAB_GAPS;
 
 #[derive(Default)]
@@ -53,14 +62,26 @@ impl TabScroll {
   }
 }
 
-pub fn state_icon(state: &TabState) -> AnyElement {
-  let glyph = |path: &'static str, color: u32| svg().path(path).size(px(TAB_ICON)).text_color(rgb(color));
+pub fn state_icon(state: &TabState, size: f32) -> AnyElement {
+  let glyph = |path: &'static str, color: u32| svg().path(path).size(px(size)).text_color(rgb(color));
   match state {
-    TabState::Running => moving::spinner(TAB_ICON, BLUE).into_any_element(),
+    TabState::Running => moving::spinner(size, BLUE).into_any_element(),
+    TabState::Working => glyph(ROBOT_PATH, BLUE).into_any_element(),
+    TabState::Quiet => glyph(ROBOT_PATH, MUTED).into_any_element(),
+    TabState::Waits => glyph(CLOCK_PATH, AMBER).into_any_element(),
+    TabState::Paused => glyph(CLOCK_PATH, MUTED).into_any_element(),
     TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
-    TabState::Unstarted => div().size(px(TAB_ICON)).into_any_element(),
+    TabState::Unstarted => div().size(px(size)).into_any_element(),
+  }
+}
+
+pub fn glance_color(state: &TabState) -> u32 {
+  match state {
+    TabState::Running | TabState::Working => TEXT,
+    TabState::Waits => AMBER,
+    _ => MUTED,
   }
 }
 
@@ -179,11 +200,22 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     });
     let hovered = (Some(index) != shown).then(|| (SharedString::from("tab"), rgb(HOVERED)));
     let background = still.unwrap_or(rgb(style::BACKGROUND));
-    let name = match shade.clone() {
-      Some(shade) => fade::trailing_pulse(text, shade, hovered),
-      None => fade::trailing(text, Fill { background, hovered }),
+    let faded = |text: AnyElement| match shade.clone() {
+      Some(shade) => fade::trailing_pulse(text, shade, hovered.clone()),
+      None => fade::trailing(text, Fill { background, hovered: hovered.clone() }),
     };
-    let name = name.text_color(rgb(if Some(index) == shown { TEXT } else { MUTED }));
+    let name = faded(text.into_any_element()).text_color(rgb(if Some(index) == shown { TEXT } else { MUTED }));
+    let words = div().flex().flex_col().min_w(px(0.));
+    let words = match tab.glance {
+      Some(glance) => {
+        let color = glance_color(&tab.state);
+        let drawn = format!("tab-glance-{index} {glance}");
+        let glance = faded(glance.into_any_element()).debug_selector(move || drawn).text_color(rgb(color));
+        let name = name.text_size(px(NAME_SIZE)).line_height(px(NAME_LINE));
+        words.child(name).child(glance.text_size(px(GLANCE_SIZE)).line_height(px(GLANCE_LINE)))
+      }
+      None => words.child(name),
+    };
     let close_picked = on_close.clone();
     let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
       .invisible()
@@ -199,8 +231,8 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .max_w(px(TAB_MAX))
       .pl_2()
       .pr_1()
-      .child(div().flex_none().child(state_icon(&tab.state)))
-      .child(name)
+      .child(div().flex_none().child(state_icon(&tab.state, TAB_ICON)))
+      .child(words)
       .child(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
     if let Some(fill) = still {
@@ -359,6 +391,7 @@ mod tests {
       let tab = |name: &str| Tab {
         name: String::from(name),
         detail: String::new(),
+        glance: None,
         state: TabState::Running,
         since_ding: None,
         waiting: false,
@@ -412,6 +445,7 @@ mod tests {
       let waits = Tab {
         name: self.name.clone(),
         detail: String::new(),
+        glance: None,
         state: TabState::Unstarted,
         since_ding: None,
         waiting: true,

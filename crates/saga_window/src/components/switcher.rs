@@ -8,6 +8,7 @@ use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, 
 pub struct SwitcherRow {
   pub name: String,
   pub folder: String,
+  pub going: TabState,
 }
 
 pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize, opacity: f32, on_close: Close) -> AnyElement {
@@ -21,7 +22,7 @@ pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize, opacity: f32, on
       line = line.bg(rgb(LINE));
     }
     let name = div().text_color(rgb(if index == selected { TEXT } else { MUTED })).child(row.name);
-    list = list.child(line.child(tabs::state_icon(&TabState::Running)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
+    list = list.child(line.child(tabs::state_icon(&row.going, tabs::TAB_ICON)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sagas in progress");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Up and Down choose, Enter shows, Esc closes");

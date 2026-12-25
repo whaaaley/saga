@@ -522,11 +522,14 @@ pub(crate) fn restarted(before: &View, after: &View) -> bool {
 }
 
 pub(crate) fn ago(seconds: u64) -> String {
+  if seconds < 60 { "just now".into() } else { format!("{} ago", span(seconds)) }
+}
+
+pub(crate) fn span(seconds: u64) -> String {
   match seconds {
-    0..60 => "just now".into(),
-    60..3600 => format!("{}m ago", seconds / 60),
-    3600..86400 => format!("{}h ago", seconds / 3600),
-    _ => format!("{}d ago", seconds / 86400),
+    0..3600 => format!("{}m", seconds / 60),
+    3600..86400 => format!("{}h", seconds / 3600),
+    _ => format!("{}d", seconds / 86400),
   }
 }
 

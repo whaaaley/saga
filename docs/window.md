@@ -29,7 +29,7 @@ On Wayland, the window opens once the desktop has said which keyboard layout is 
 
 ### What you see
 
-Along the top, across the whole window, are `Log` and a **tab** for each started saga.
+Along the top, across the whole window, are `Log` and a **tab** for each started saga. Under its name a tab says [who works on it](#who-works-on-a-saga), such as `Working on step 12, 2m ago`.
 
 The window opens on **the log**: what happened in every saga it reads, newest first. Click a line to go to that step, or a tab to see its saga. `Log` brings the log back.
 
@@ -40,7 +40,7 @@ A saga's tab shows:
 - **A band** under the list, with the active step's check and what comes next.
 - **The run log** at the right: what the reviewer, the builder and each check print, as they print it.
 - **Issues** at the left: your tracker's backlog, when the project's config sets [`saga.hooks.issues`](config.md#hooks).
-- **A status bar** at the bottom, with the last thing that happened. The button at its left end hides or shows the issues, and the one at its right end the run log.
+- **A status bar** at the bottom, with who works on the saga and the last thing that happened. The button at its left end hides or shows the issues, and the one at its right end the run log.
 
 Click an earlier step to read what its checks and reviews printed. Click the active step to go back to the live log.
 
@@ -139,7 +139,8 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 
 ### When it reads a project
 
-- It reads a project when the project joins and whenever a file it watches for that project changes; with nothing changing it runs no command at all.
+- It reads a project when the project joins and whenever a file it watches for that project changes; with nothing changing it runs no command at all, apart from the one below.
+- While a saga stands at `agent`, the window runs `saga status --worked` in its project as the saga gets there and once each `WORKED_STEP`, in `crates/saga_window/src/glance.rs`, since an agent's edits change no file the window watches.
 - A read runs `saga status --list` in the project, then `saga status --steps --saga <name>` and `saga status --saga <name>` for each saga listed. It runs off the window's own thread, and the window draws what they print.
 - Several projects are each read on a thread of their own at once. Each project's tabs are drawn as soon as its own read ends, so a slow project never holds back another's.
 
@@ -167,6 +168,7 @@ The window draws only what the CLI reports. It reads no saga's state or file its
 It parses only these lines:
 
 - `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused` or `complete`, a space, and `run <id>`.
+- `saga status --worked`: a line for each saga at `agent`, as [`--worked`](commands.md#--worked) states.
 - `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
   - Each step is two spaces, its label `passed`, `active`, `locked` or `skipped` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
@@ -296,6 +298,24 @@ A click on a line:
 
 In a window under 720 pixels wide each entry takes two lines, with the time, mark and saga's name on the first and the text at full width on the second. The side margins shrink too.
 
+### Who works on a saga
+
+The saga's tab under its name, its newest line in the log at the right, and the status bar at the left all say the same words for where it stands:
+
+| Words | The tab's icon | When |
+| --- | --- | --- |
+| `Checking step <n>`, `Reviewing step <n>` or `Building step <n>` | a spinner | saga runs that gate. With no `running:` line, or `running: when`, it reads `On step <n>` |
+| `Working on step <n>, 2m ago` | a robot in blue, still | the step is the agent's and its `<until>` in `saga status --worked` is still ahead. The time is since its `<at>`, and reads `just now` under a minute |
+| `Quiet for 3h`, muted | a robot, muted | that `<until>` has passed. The time is since its `<at>` |
+| `On step <n>`, muted | a robot, muted | the step is the agent's and no time for it has been read |
+| `Waits for you`, in amber | a clock in amber | the saga waits on you, whatever it asks |
+| `Paused`, muted | a clock, muted | `saga stop` paused it |
+
+- A log line that already begins with those words doesn't end in them too.
+- A complete saga, a preview and one the window can't read have no such words. A tab with a bell keeps its bell.
+- The words are looked at once a second. The tab bar is drawn again for them only when a tab's own words changed, so most seconds draw no tab.
+- A step whose check is not met yet has not failed: the window calls it `not met yet`, muted, and the status bar's `Check failed on step <n>` reads `Check not met yet on step <n>`. Red is for a rejected review, one that escalated and a check that timed out.
+
 ### Tabs
 
 - The tab bar always shows, across the whole window and above both sidebars, as `.saga/design/tab-bar-2.png` draws. So opening or closing a sidebar never moves a tab.
@@ -334,7 +354,7 @@ The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the s
 | `COMPLETE`, in green | `complete` |
 
 - The bar has one segment for each chapter, as `.saga/design/progress-segments.png` draws. The steps before the first labeled chapter form one segment of their own. A chapter skipped as a whole has none.
-- Each segment is a gray track that fills blue from the left by the share of its steps passed, skipped ones left out, then amber for a step waiting on the user. The fill of the chapter holding the active step pulses. Every track is full green once the saga is complete.
+- Each segment is a gray track that fills blue from the left by the share of its steps passed, skipped ones left out, then amber for a step waiting on the user. The fill of the chapter holding the active step pulses while saga runs that step's gate, and is still blue at any other time. Every track is full green once the saga is complete.
 - Each milestone is a short upright tick after the last segment of its chapters, dim gray until they pass and blue after. It stands one 6px gap from the tracks beside it, the same gap as between segments.
 - The bar folds each passed milestone's chapters into a short passed block ending at its tick, with a tick between neighbouring blocks, so the bar shows how many milestones are done.
 - It folds only while every step before that tick is passed or skipped. An active or locked step before it keeps the bar unfolded.
@@ -350,7 +370,8 @@ Each step's row shows its number, icon and title:
 - A step shows no round beside its title, since the `round <k>` labels under the title name each round.
 - While a fix runs, the fixes sit as a small cycle under the active row, the running fix highlighted.
 - The rows sit with no gap between them, each holding its own space above and below as inner padding.
-- Each row with a spinner, which is each active step's row, is drawn on a subtle background in the border color. It covers that padding and runs from the window's left edge to its right, tying the label, number, title and mark into one line.
+- The active step's icon is the one [its saga's tab](#who-works-on-a-saga) has, in the list, on its running fix and in the bottom panel. So a spinner turns only while saga runs that step's gate.
+- The active step's row is drawn on a subtle background in the border color. It covers that padding and runs from the window's left edge to its right, tying the label, number, title and mark into one line.
 - No other row is highlighted, waiting, rejected and failed rows included. An active row's fixes and findings sit below the highlight.
 - Each row ends with a muted mark and its gate, read from `saga status --marks`, every mark lined up in one column wide enough for the longest. It tells you which kind of lock a step is behind and who holds its key.
 
@@ -409,7 +430,7 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - Each step's own row is one item. Its fixes, findings and a chapter's sign-off block are items after it.
 - Each row keeps the height it was last measured at. Rows not yet measured take an estimate, which the scrollbar settles from as they come into view.
 - A poll's changes keep the measured heights of the rows it did not change, though drawing the body again builds and lays out the rows in view.
-- The spinners, on the tabs and the running rows, and the active chapter's pulsing segment move on one shared clock that advances with every frame the display draws. A spinner makes a whole turn a second.
+- The spinners, on the tabs and the active step, and the active chapter's pulsing segment move on one shared clock that advances with every frame the display draws. A spinner makes a whole turn a second.
 - They move so whenever the window can be seen, with or without the focus. A window the desktop hides gets no frames, so nothing in it moves until it shows again.
 - The window asks for the next frame only while something moves. A window with nothing moving in view, or one the desktop hides, draws none.
 - A sidebar or status bar that goes takes its moving marks with it.
@@ -736,7 +757,7 @@ The shortcuts dialog, opened by Ctrl+?, lists the shortcuts over the dimmed wind
 
 The switcher, opened by Ctrl+P:
 
-- It lists every saga in progress in the projects the window watches, closed tabs' sagas included, one row each with its state icon, its name and its project's folder name, sorted by project folder and then name. With none it reads `no saga in progress`.
+- It lists every saga in progress in the projects the window watches, closed tabs' sagas included, one row each with the icon its tab has, or would have, its name and its project's folder name, sorted by project folder and then name. With none it reads `no saga in progress`.
 - The shown tab's saga is selected when it is listed, and the first row otherwise, as on the log. Up and Down move the selection one row, staying put at either end.
 - Enter shows the selected saga's tab, opening it again when it was closed and saving that, then closes the switcher. Esc or Ctrl+P closes it unchanged. While it is open no other shortcut acts.
 

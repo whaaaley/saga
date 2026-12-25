@@ -19,9 +19,12 @@ pub(crate) type PickLine = Rc<dyn Fn(&Entry, &mut Window, &mut App)>;
 
 pub(crate) type Live = Rc<dyn Fn(&Entry) -> bool>;
 
+pub(crate) type Glanced = Rc<dyn Fn(&Entry) -> Option<(String, u32)>>;
+
 pub(crate) struct LogInput {
   pub(crate) narrow: bool,
   pub(crate) live: Live,
+  pub(crate) glanced: Glanced,
   pub(crate) on_pick: PickLine,
 }
 
@@ -86,11 +89,16 @@ fn entry_row(index: usize, entry: &Rc<Entry>, input: &LogInput) -> AnyElement {
   let mark = svg().path(path).flex_none().size(px(MARK_SIZE)).text_color(rgb(color));
   let name = faded(&entry.name);
   let text = faded(&entry.said.text).debug_selector(move || format!("log-text-{index}"));
+  let glance = (input.glanced)(entry).filter(|(text, _)| !entry.said.text.starts_with(text.as_str()));
+  let glance = glance.map(|(text, color)| {
+    let drawn = format!("log-glance-{index} {text}");
+    div().debug_selector(move || drawn).flex_none().text_size(px(TIME_SIZE)).font_weight(FontWeight::NORMAL).text_color(rgb(color)).child(text)
+  });
   let head = div().flex().items_center().gap(px(GAP)).h(px(ROW_HEIGHT)).child(time).child(mark);
   let line = if input.narrow {
-    div().flex().flex_col().child(head.child(name.flex_1())).child(text.h(px(ROW_HEIGHT)))
+    div().flex().flex_col().child(head.child(name.flex_1()).children(glance)).child(text.h(px(ROW_HEIGHT)))
   } else {
-    head.child(name.flex_none().w(px(NAME_WIDTH))).child(text.flex_1())
+    head.child(name.flex_none().w(px(NAME_WIDTH))).child(text.flex_1()).children(glance)
   };
   let line = line.w_full().px(px(margin(input.narrow))).text_color(rgb(text_color(kind)));
   let line = if matches!(kind, Kind::Chapter | Kind::Complete) { line.font_weight(FontWeight::SEMIBOLD) } else { line };

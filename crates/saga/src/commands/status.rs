@@ -21,7 +21,7 @@ pub(crate) enum View {
   Tokens,
 }
 
-fn word(decision: &Decision) -> &'static str {
+pub(crate) fn word(decision: &Decision) -> &'static str {
   match decision {
     Decision::Ready(_) | Decision::InFlight => "running",
     Decision::Stop(Stop::Asks) => "user",
@@ -147,9 +147,13 @@ fn session_here(session: &str, names: Vec<String>) -> anyhow::Result<Vec<&'stati
   Ok(words)
 }
 
+pub(crate) fn listed() -> anyhow::Result<Vec<String>> {
+  let project = std::env::current_dir()?;
+  Ok(store::started()?.into_iter().filter(|name| version::is_listed(&project, name)).collect())
+}
+
 pub(crate) fn list() -> Outcome {
-  let project = std::env::current_dir().map_err(anyhow::Error::from)?;
-  for name in store::started()?.into_iter().filter(|name| version::is_listed(&project, name)) {
+  for name in listed()? {
     let Ok(stored) = store::read_state(&name) else { continue };
     let word = match store::load(&name) {
       Ok((saga, state)) => word(&question::decision(&saga, &state)),

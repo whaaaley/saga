@@ -533,7 +533,8 @@ fn a_line_lights_and_takes_clicks_from_edge_to_edge_with_its_text_inside_the_mar
       let line = drawn(cx, "log 1: Step CSV export | Write it");
       assert_eq!((line.left(), line.right()), (px(0.), px(width)), "{width}");
       assert_eq!(drawn(cx, &time).left(), px(margin), "{width}");
-      assert_eq!(drawn(cx, "log-text-1").right(), px(width - margin), "{width}");
+      let last = if width < 720. { "log-text-1" } else { "log-glance-1 On step 3" };
+      assert_eq!(drawn(cx, last).right(), px(width - margin), "{width}");
 
       cx.simulate_click(point(px(edge), line.center().y), Modifiers::none());
       settle(cx);
@@ -741,4 +742,75 @@ fn a_line_shows_its_local_time_and_an_earlier_day_s_heading_its_day(cx: &mut Tes
   ] {
     assert!(draws(cx, &shown), "{shown}");
   }
+}
+
+const FOR_THE_AGENT: &str = "Saga: stopped at step 3 of 3, for the agent\nprompt: Ship it\ncheck: file a.txt\nnext: work\n";
+
+fn stopped(saga: &'static str, events: &[(u64, &str)]) -> Read {
+  Read {
+    view: fixtures::polled(fixtures::AT_3, FOR_THE_AGENT),
+    ..read(saga, events)
+  }
+}
+
+fn work(window: &Entity<SagaWindow>, saga: &str, (at, until): (u64, u64), cx: &mut VisualTestContext) {
+  let worked = crate::glance::Worked {
+    at: now() - at * 60_000,
+    until: now() + until * 60_000,
+  };
+  window.update(cx, |window, cx| {
+    window.workers.insert(fixtures::tab("/p", saga), worked);
+    window.tick_tabs(cx);
+  });
+  cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_tab_says_who_works_on_its_saga_and_says_it_anew_once_that_changes(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![stopped("export", &[(MORNING, "Step 2 passed: Review it")])], cx);
+  drawn(cx, "tab-glance-0 On step 3");
+
+  work(&window, "export", (2, 13), cx);
+  drawn(cx, "tab-glance-0 Working on step 3, 2m ago");
+
+  work(&window, "export", (190, 0), cx);
+  drawn(cx, "tab-glance-0 Quiet for 3h");
+}
+
+#[gpui::test]
+fn only_a_saga_s_newest_line_in_the_log_says_who_works_on_it(cx: &mut TestAppContext) {
+  let events = [(MORNING, "Step 1 passed: Write it"), (MORNING + 1000, "Step 2 passed: Review it")];
+  let (window, cx) = window_of(vec![stopped("export", &events)], cx);
+  work(&window, "export", (2, 13), cx);
+  window.update(cx, |_, cx| cx.notify());
+  cx.run_until_parked();
+
+  drawn(cx, "log-glance-1 Working on step 3, 2m ago");
+  assert_eq!(find(cx, String::from("log-glance-2 Working on step 3, 2m ago")), None);
+}
+
+#[gpui::test]
+fn a_second_that_changes_no_tab_s_words_draws_no_tab_again(cx: &mut TestAppContext) {
+  let (window, cx) = window_of(vec![stopped("export", &[(MORNING, "Step 2 passed: Review it")])], cx);
+  work(&window, "export", (2, 13), cx);
+  let told = std::rc::Rc::new(std::cell::Cell::new(0));
+  let counted = told.clone();
+  let part = window.read_with(cx, |window, _| window.parts.as_ref().map(|parts| parts.tabs.clone())).expect("the parts are drawn");
+  let _watch = cx.update(|_, cx| cx.observe(&part, move |_, _| counted.set(counted.get() + 1)));
+
+  window.update(cx, |window, cx| window.tick_tabs(cx));
+  cx.run_until_parked();
+  assert_eq!(told.get(), 0);
+
+  work(&window, "export", (5, 10), cx);
+  assert_eq!(told.get(), 1);
+}
+
+#[gpui::test]
+fn a_line_that_says_its_saga_waits_does_not_say_it_twice(cx: &mut TestAppContext) {
+  let (_, cx) = window_of(vec![asking("export", &[(MORNING, "Step 2 waits for the user: sign-off: Show it")])], cx);
+
+  assert!(draws(cx, "log 1: Waiting Saga | Waits for you: Show it"));
+  assert!(!draws(cx, "log-glance-1 Waits for you"));
+  assert!(draws(cx, "tab-glance-0 Waits for you"));
 }

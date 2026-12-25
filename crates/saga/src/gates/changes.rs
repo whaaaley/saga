@@ -1,8 +1,11 @@
 use anyhow::Context;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 const REPOS: &str = ".saga/repos";
 
@@ -40,6 +43,18 @@ fn repos() -> anyhow::Result<Vec<Repo>> {
   let kept = |folder: &Path| folder.join(".git").is_file() || folder.join(".git/HEAD").exists();
   let inside = here.ancestors().any(kept);
   Ok(inside.then(|| Repo { path: PathBuf::from("."), base: None }).into_iter().collect())
+}
+
+pub(crate) fn folders() -> anyhow::Result<Vec<PathBuf>> {
+  Ok(repos()?.into_iter().map(|repo| repo.path).collect())
+}
+
+pub(crate) fn last_edit(folder: &Path) -> anyhow::Result<Option<SystemTime>> {
+  let listed = git(folder, &["ls-files", "--modified", "--others", "--exclude-standard", "-z"], &[], None)?;
+  let edited = listed.split(|byte| *byte == 0).filter(|path| !path.is_empty()).map(|path| folder.join(OsStr::from_bytes(path)));
+  let moved = folder.join(line(folder, &["rev-parse", "--git-path", "logs/HEAD"])?);
+  let times = edited.chain([moved]).filter_map(|path| fs::symlink_metadata(path).ok()?.modified().ok());
+  Ok(times.max())
 }
 
 fn parse(text: &str) -> Vec<Repo> {

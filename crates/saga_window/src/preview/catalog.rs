@@ -142,7 +142,7 @@ fn accepting(accent: u32) -> SignOffButtons {
 }
 
 fn saga_header(saga: &Saga) -> AnyElement {
-  header::header(&saga.status, saga.state).into_any_element()
+  header::header(&saga.status, saga.state, TabState::Running).into_any_element()
 }
 
 fn columns_in(width: f32, saga: &Saga, cx: &App) -> Columns {
@@ -160,6 +160,7 @@ fn band_input(saga: &Saga) -> BandInput<'_> {
     chapters: &saga.status.chapters,
     active: parse::active_number(&saga.status, saga.state.complete()),
     mark: parse::active_mark(&saga.status, saga.state.complete()),
+    going: TabState::Running,
     failure: None,
     opened: false,
     open: unopened(),
@@ -182,6 +183,7 @@ fn drawn(rows: &[ListRow], columns: Columns) -> Drawn {
     chaptered: rows.iter().any(|row| matches!(row, ListRow::Header(_))),
     selected: None,
     columns,
+    going: TabState::Running,
     glide: Rc::new(|_: crate::tabs::Row, _: &mut gpui::Window, _: &mut gpui::App| {}),
     fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
     opened: HashSet::new(),
@@ -257,6 +259,7 @@ fn status_line(event: Option<(&str, u64)>, raw: bool) -> AnyElement {
 fn status_line_of(event: Option<&(u64, String)>, raw: bool, (issues, run_log): (bool, Option<bool>)) -> AnyElement {
   let toggle = |open| SidebarToggle { open, on_toggle: Rc::new(|_, _| {}) };
   let input = StatusBarInput {
+    glance: event.map(|_| (String::from("Working on step 12, 2m ago"), TEXT)),
     event,
     note: None,
     raw,
@@ -315,7 +318,16 @@ fn saga_views() -> Vec<State> {
 }
 
 fn tab(name: &str, detail: &str, state: TabState) -> Tab {
+  let glance = match state {
+    TabState::Running => Some("Reviewing step 7"),
+    TabState::Working => Some("Working on step 12, 2m ago"),
+    TabState::Quiet => Some("Quiet for 3h"),
+    TabState::Waits => Some("Waits for you"),
+    TabState::Paused => Some("Paused"),
+    TabState::Unstarted | TabState::Complete | TabState::Bell | TabState::Problem => None,
+  };
   Tab {
+    glance: glance.map(String::from),
     name: String::from(name),
     detail: String::from(detail),
     state,
@@ -368,6 +380,15 @@ fn log_views() -> Vec<State> {
       let input = LogInput {
         narrow: width < columns::NARROW_WINDOW,
         live: Rc::new(|entry| entry.name != "CSV export"),
+        glanced: Rc::new(|entry| {
+          let glance = match entry.key.run {
+            8_100 => ("Waits for you", AMBER),
+            7_600 => ("Working on step 4, 2m ago", TEXT),
+            7_000 => ("Quiet for 3h", MUTED),
+            _ => return None,
+          };
+          Some((String::from(glance.0), glance.1))
+        }),
         on_pick: Rc::new(|_, _, _| {}),
       };
       div().size_full().flex().flex_col().child(log_view::log_view(list, input)).into_any_element()
@@ -396,6 +417,10 @@ fn tab_bars() -> Vec<State> {
   let states = || {
     vec![
       tab("csv-export", "6/10", TabState::Running),
+      tab("parser", "saga", TabState::Working),
+      tab("themes", "saga", TabState::Quiet),
+      tab("signing", "saga", TabState::Waits),
+      tab("import", "saga", TabState::Paused),
       tab("release", "12/12", TabState::Complete),
       tab("crush", "3/9", TabState::Bell),
       tab("tweaks", "refused", TabState::Problem),
@@ -407,7 +432,7 @@ fn tab_bars() -> Vec<State> {
     state("The log shown", COLUMN, None, move |_, _| bar(states(), None, None)),
     state("A tab waiting on you, pulsing", COLUMN, None, move |_, _| {
       let mut tabs = states();
-      tabs[1].waiting = true;
+      tabs[3].waiting = true;
       bar(tabs, 0, None)
     }),
     state("A tab that just dinged", COLUMN, None, move |_, _| {
@@ -1181,10 +1206,11 @@ fn sign_off_dialogs() -> Vec<State> {
 
 fn switchers() -> Vec<State> {
   let rows = || {
-    [("csv-export", "csv"), ("release", "saga"), ("crush-0-2", "crush")]
-      .map(|(name, folder)| SwitcherRow {
+    [("csv-export", "csv", TabState::Running), ("release", "saga", TabState::Working), ("crush-0-2", "crush", TabState::Quiet)]
+      .map(|(name, folder, going)| SwitcherRow {
         name: String::from(name),
         folder: String::from(folder),
+        going,
       })
       .into_iter()
       .collect()
@@ -1271,12 +1297,19 @@ fn marks() -> Vec<State> {
   });
   let tabs = state("Tab states", COLUMN, None, move |_, _| {
     let shown = [(TabState::Running, "running"), (TabState::Complete, "complete"), (TabState::Bell, "bell"), (TabState::Problem, "problem")];
-    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state), name))).into_any_element()
+    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state, tabs::TAB_ICON), name))).into_any_element()
   });
-  let spinner = state("Spinner", COLUMN, None, move |_, _| {
-    padded().child(named(chapter_row::spinner(style::GLYPH_SIZE).into_any_element(), "active step")).into_any_element()
+  let active = state("Active step", COLUMN, None, move |_, _| {
+    let shown = [
+      (TabState::Running, "saga runs its gate"),
+      (TabState::Working, "its agent works"),
+      (TabState::Quiet, "quiet"),
+      (TabState::Waits, "waits for you"),
+      (TabState::Paused, "paused"),
+    ];
+    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state, style::GLYPH_SIZE), name))).into_any_element()
   });
-  vec![gates, tabs, spinner]
+  vec![gates, tabs, active]
 }
 
 fn text_effects() -> Vec<State> {

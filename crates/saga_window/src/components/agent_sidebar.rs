@@ -153,17 +153,20 @@ fn commands_band(commands: &[Command]) -> AnyElement {
   div().px(px(EDGE)).py_1().bg(rgb(BAND)).text_color(rgb(TEXT)).flex().flex_col().children(rows).into_any_element()
 }
 
-fn result(round: &Round, said: Vec<String>) -> AnyElement {
-  let (at, outcome) = round.ended.clone().unwrap_or_default();
-  let color = match outcome.as_str() {
+fn outcome_color(outcome: &str) -> u32 {
+  match outcome {
     "approved" | "check passed" => GREEN,
-    "rejected" | "escalated" | "check failed" | "check timed out" => RED,
+    "rejected" | "escalated" | "check timed out" => RED,
     "no verdict" | "sent back" => AMBER,
     _ => MUTED,
-  };
+  }
+}
+
+fn result(round: &Round, said: Vec<String>) -> AnyElement {
+  let (at, outcome) = round.ended.clone().unwrap_or_default();
   let named = div().text_color(rgb(TEXT)).child(agent_output::result_label(round));
   let slash = div().text_color(rgb(MUTED)).child("/");
-  let shown = div().text_color(rgb(color)).child(String::from(agent_output::outcome_word(&outcome)));
+  let shown = div().text_color(rgb(outcome_color(&outcome))).child(String::from(agent_output::outcome_word(&outcome)));
   let verdict = div()
     .debug_selector(|| String::from("result-verdict"))
     .flex_none()
@@ -618,6 +621,14 @@ pub fn agent_sidebar(input: SidebarInput, log: &SidebarLog, measure: &dyn Fn(&st
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_check_not_met_yet_is_muted_and_a_rejected_review_is_red() {
+    assert_eq!(outcome_color("check failed"), MUTED);
+    for red in ["rejected", "escalated", "check timed out"] {
+      assert_eq!(outcome_color(red), RED, "{}", red);
+    }
+  }
 
   #[test]
   fn a_past_run_draws_every_printed_line_muted_while_the_live_run_keeps_its_tones() {

@@ -10,7 +10,7 @@ use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
 use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
-use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
+use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState, glance_color};
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::viewer::Viewer;
 use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, log_view, message, moving, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
@@ -38,6 +38,7 @@ mod columns;
 #[cfg(test)]
 mod fixtures;
 mod focus;
+mod glance;
 mod go_to;
 mod icons;
 mod issues;
@@ -232,6 +233,10 @@ struct SagaWindow {
   tab_scroll: components::tabs::TabScroll,
   parts: Option<Parts>,
   clock: std::time::Instant,
+  workers: glance::Workers,
+  at_agents: HashSet<SagaTab>,
+  worked_read: std::time::Instant,
+  glances: Vec<Option<String>>,
 }
 
 const CLOCK_STEP: Duration = Duration::from_secs(1);
@@ -397,6 +402,10 @@ impl SagaWindow {
       tab_scroll: components::tabs::TabScroll::default(),
       parts: None,
       clock: std::time::Instant::now(),
+      workers: glance::Workers::new(),
+      at_agents: HashSet::new(),
+      worked_read: std::time::Instant::now(),
+      glances: Vec::new(),
     }
   }
 
@@ -1274,8 +1283,53 @@ impl SagaWindow {
     div().size_full().flex().flex_col().child(shown).into_any_element()
   }
 
+  fn glance(&self, tab: &SagaTab) -> Option<glance::Glance> {
+    let project = self.states.get(tab).filter(|_| unstarted::previewed(&tab.saga).is_none())?;
+    glance::glance(project.view.as_ref(), tabs::waits_on_user(project), self.workers.get(tab).copied(), epoch_millis())
+  }
+
+  fn going(&self, tab: &SagaTab) -> TabState {
+    self.glance(tab).map_or(TabState::Quiet, |glance| glance.tab_state())
+  }
+
+  fn glance_line(&self, tab: &SagaTab) -> Option<(String, u32)> {
+    let glance = self.glance(tab)?;
+    let color = glance_color(&glance.tab_state());
+    Some((glance.text, color))
+  }
+
+  fn read_worked(&mut self, projects: HashSet<PathBuf>, cx: &mut Context<Self>) {
+    for project in projects {
+      let (sagas, asked) = (self.sagas.clone(), project.clone());
+      cx.spawn(async move |this, cx| {
+        let read = cx.background_executor().spawn(async move { parse::run(&sagas, &asked, &glance::WORKED_COMMAND.map(String::from)) }).await;
+        let parse::Run::Exited { code: 0, stdout, .. } = read else { return };
+        let _ = this.update(cx, |this, cx| {
+          glance::landed(&mut this.workers, &project, &stdout);
+          this.tick_tabs(cx);
+        });
+      })
+      .detach();
+    }
+  }
+
+  fn tick_tabs(&self, cx: &mut Context<Self>) {
+    let glances: Vec<Option<String>> = self.tabs.tabs.iter().map(|tab| self.glance(tab).map(|glance| glance.text)).collect();
+    if let Some(parts) = self.parts.as_ref().filter(|_| glances != self.glances) {
+      parts.tabs.update(cx, |_, cx| cx.notify());
+    }
+  }
+
+  fn meet_agents(&mut self, cx: &mut Context<Self>) {
+    let agents: HashSet<SagaTab> = self.listing.iter().filter(|(_, lifecycle)| *lifecycle == Lifecycle::Agent).map(|(tab, _)| tab.clone()).collect();
+    let met = agents.difference(&self.at_agents).map(|tab| tab.project.clone()).collect();
+    self.at_agents = agents;
+    self.read_worked(met, cx);
+  }
+
   fn tab_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
     let mut tabs = Vec::new();
+    let mut glances = Vec::new();
     for tab in self.tabs.tabs.clone() {
       let state = match self.states.get(&tab) {
         _ if notices::rings(&self.notices, &tab) => TabState::Bell,
@@ -1283,11 +1337,26 @@ impl SagaWindow {
         Some(project) => tabs::tab_state(project.view.as_ref()),
         None => TabState::Running,
       };
+      let glance = self.glance(&tab);
+      let state = match (&glance, state) {
+        (Some(glance), TabState::Running) => glance.tab_state(),
+        (_, state) => state,
+      };
+      let glance = glance.map(|glance| glance.text);
+      glances.push(glance.clone());
       let (name, detail) = tabs::saga_tab(&tab, self.states.get(&tab).and_then(|project| project.view.as_ref()), self.watching.len());
       let since_ding = self.dings.get(&tab).map(|at| at.elapsed());
       let waiting = self.states.get(&tab).is_some_and(tabs::waits_on_user);
-      tabs.push(Tab { name, detail, state, since_ding, waiting });
+      tabs.push(Tab {
+        name,
+        detail,
+        glance,
+        state,
+        since_ding,
+        waiting,
+      });
     }
+    self.glances = glances;
     let window = cx.entity();
     let shown_window = window.clone();
     let on_show: Picked = Rc::new(move |index, _, cx| {
@@ -1399,6 +1468,11 @@ impl SagaWindow {
       for part in [&parts.body, &parts.log, &parts.foot] {
         part.update(cx, |_, cx| cx.notify());
       }
+      self.tick_tabs(cx);
+    }
+    if self.worked_read.elapsed() >= glance::WORKED_STEP {
+      self.worked_read = std::time::Instant::now();
+      self.read_worked(self.at_agents.iter().map(|tab| tab.project.clone()).collect(), cx);
     }
     self.polls_started += 1;
     self.trouble = trouble;
@@ -1442,6 +1516,7 @@ impl SagaWindow {
       on_toggle: Rc::new(move |shown, cx| toggled.update(cx, |this, cx| this.toggle_sidebar(shown, cx))),
     });
     let input = status_bar::StatusBarInput {
+      glance: self.shown_tab().and_then(|tab| self.glance_line(tab)),
       event,
       note,
       raw: self.raw,
@@ -1632,10 +1707,12 @@ impl SagaWindow {
     }
     self.log_list.borrow_mut().sync(&mut self.log, lib::local_time::Moment::now().day);
     let started: HashSet<notices::RunKey> = self.listing.iter().filter_map(|(tab, _)| Some(notices::RunKey { tab: tab.clone(), run: *self.runs.get(tab)? })).collect();
+    let glances: HashMap<(notices::RunKey, u64), (String, u32)> = started.iter().filter_map(|key| Some(((key.clone(), self.log.newest(key)?), self.glance_line(&key.tab)?))).collect();
     let window = cx.entity();
     let input = log_view::LogInput {
       narrow,
       live: Rc::new(move |entry| started.contains(&entry.key)),
+      glanced: Rc::new(move |entry| glances.get(&(entry.key.clone(), entry.seq)).cloned()),
       on_pick: Rc::new(move |entry, _, cx| window.update(cx, |this, cx| this.open_entry(entry, cx))),
     };
     log_view::log_view(&self.log_list.borrow(), input)
@@ -1705,6 +1782,7 @@ impl SagaWindow {
     let active_number = parse::active_number(&status, complete);
     let band_opened = lazy.texts.contains(&TextAt::Band(active_number));
     let shown_tab = self.shown_tab();
+    let going = shown_tab.map_or(TabState::Quiet, |tab| self.going(tab));
     let pulses: HashMap<usize, gpui::Rgba> = self
       .pulses
       .iter()
@@ -1719,6 +1797,7 @@ impl SagaWindow {
       chaptered,
       selected,
       columns,
+      going,
       glide,
       fold,
       opened: lazy.texts.clone(),
@@ -1735,6 +1814,7 @@ impl SagaWindow {
       chapters: &status.chapters,
       active: active_number,
       mark: parse::active_mark(&status, complete),
+      going,
       failure,
       opened: band_opened,
       open,
@@ -1752,10 +1832,10 @@ impl SagaWindow {
       let kept = self.shown_tab().map(|tab| self.past_shown(tab, &status.chapters, parse::active_number(&status, complete))).unwrap_or_default();
       let past: Vec<std::sync::Arc<agent_output::AgentRun>> = kept.iter().map(|kept| kept.run.clone()).collect();
       let raw = raw_view::raw_view(said, &past, run, &mut self.raw_pane.borrow_mut());
-      let header = header::header(&status, state);
+      let header = header::header(&status, state, going);
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
-    saga_view::saga_view(header::header(&status, state), strip.take(), area, band, toasts.take())
+    saga_view::saga_view(header::header(&status, state, going), strip.take(), area, band, toasts.take())
   }
 
   fn list_width(&self, window_width: f32) -> f32 {
@@ -1777,7 +1857,7 @@ impl SagaWindow {
       Some(View::Saga { status, state: lifecycle, .. }) => self.past_shown(tab, &status.chapters, parse::active_number(status, lifecycle.complete())),
       _ => Vec::new(),
     };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
+    let now = epoch_millis();
     let time = state.agent.as_ref().map(|agent| &agent.run).map(|run| {
       let seconds = agent_output::seconds_since(run, now);
       agent_output::top_bar_time(run, seconds, &parse::ago(seconds))
@@ -1921,6 +2001,7 @@ impl Render for SagaWindow {
         .into_iter()
         .map(|tab| SwitcherRow {
           folder: tabs::tab_name(&tab.project),
+          going: self.going(&tab),
           name: tab.saga,
         })
         .collect();
@@ -2084,6 +2165,10 @@ fn strip_target(row: &StripRow) -> DialogTarget {
     tool: row.filed.tool.clone(),
     id: row.filed.id.clone(),
   }
+}
+
+fn epoch_millis() -> u64 {
+  std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
 
 async fn land_issues(window: gpui::WeakEntity<SagaWindow>, landing: std::sync::mpsc::Receiver<(PathBuf, parse::Run)>, cx: &mut gpui::AsyncApp) {
@@ -2300,6 +2385,7 @@ impl SagaWindow {
       self.read_agent(tab, None, cx);
     }
     self.read_past(cx);
+    self.meet_agents(cx);
     self.open_new_sign_off(cx);
     cx.notify();
   }
@@ -2489,7 +2575,7 @@ fn main() {
               changed.extend(batch.map_or_else(|| open.clone(), |found| found.projects));
               continue;
             }
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
+            let now = epoch_millis();
             let backlog_reads = tabs::issue_reads(&reading, &mut issues_read, now);
             let sagas = polled_sagas.clone();
             let issue_sagas = sagas.clone();

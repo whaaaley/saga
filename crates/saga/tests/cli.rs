@@ -15645,3 +15645,150 @@ mod changes_under_review {
     }
   }
 }
+
+mod worked {
+  use super::*;
+  use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+  const MINUTE: u64 = 60_000;
+
+  const UNWRITTEN: &str = "version = 1\nname = \"Plan\"\n\n[[step]]\nprompt = \"Write a\"\ncheck = { gate = \"file_exists\", path = \"a.txt\" }\n";
+
+  fn millis(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+  }
+
+  fn ago(minutes: u64) -> SystemTime {
+    SystemTime::now() - Duration::from_millis(minutes * MINUTE)
+  }
+
+  fn stamp(path: &Path, at: SystemTime) {
+    fs::File::open(path).unwrap().set_modified(at).unwrap();
+  }
+
+  // Dates every file of the project an hour and a half back, so a test sets the one sign of work it is about.
+  fn untouched(folder: &Path) {
+    for entry in fs::read_dir(folder).unwrap().flatten() {
+      if entry.metadata().unwrap().is_dir() {
+        untouched(&entry.path());
+      } else {
+        stamp(&entry.path(), ago(90));
+      }
+    }
+  }
+
+  // A saga of session s1 that waits for its agent, with nothing done for an hour and a half.
+  fn stopped() -> Project {
+    let project = Project::new();
+    project.write("sagas/plan.toml", UNWRITTEN);
+    assert_eq!(project.saga(&["start", "--session", "s1", "plan"]).code, 0);
+    assert_eq!(project.saga(&["go"]).code, 2);
+    untouched(&project.root);
+    project
+  }
+
+  fn waits(project: &Project) -> PathBuf {
+    let root = fs::canonicalize(&project.root).unwrap();
+    project.state_home().join("saga").join(root.strip_prefix("/").unwrap()).join("waits")
+  }
+
+  fn git(folder: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    command.args(["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=none"]);
+    command.args(args).current_dir(folder).env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE").env_remove("GIT_WORK_TREE");
+    assert!(command.output().unwrap().status.success(), "git {:?}", args);
+  }
+
+  // When the plan was last worked on and until when it counts as worked on.
+  fn times(project: &Project) -> (u64, u64) {
+    let run = project.saga(&["status", "--worked"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    let line = run.text.trim_end().strip_prefix("plan worked ").and_then(|times| times.split_once(" until "));
+    let (worked, until) = line.unwrap_or_else(|| panic!("no times: {}", run.text));
+    (worked.parse().unwrap(), until.parse().unwrap())
+  }
+
+  #[test]
+  fn a_file_the_agent_wrote_counts_as_work_for_a_quarter_of_an_hour() {
+    let project = stopped();
+    let at = ago(3);
+    project.write("draft.txt", "half");
+    stamp(&project.root.join("draft.txt"), at);
+
+    assert_eq!(times(&project), (millis(at), millis(at) + 15 * MINUTE));
+  }
+
+  #[test]
+  fn a_saga_command_counts_as_work() {
+    let project = stopped();
+    let at = ago(5);
+    stamp(&project.root.join(".saga/state/plan.toml"), at);
+
+    assert_eq!(times(&project).0, millis(at));
+  }
+
+  #[test]
+  fn a_change_in_a_repository_the_project_lists_counts_and_an_ignored_file_does_not() {
+    let project = stopped();
+    let one = project.root.join("one");
+    project.write("one/.gitignore", "built/\n");
+    project.write("one/kept.txt", "first\n");
+    project.write("one/deep/new.txt", "new\n");
+    project.write("one/built/out.txt", "out\n");
+    git(&one, &["init"]);
+    git(&one, &["add", ".gitignore", "kept.txt"]);
+    git(&one, &["commit", "-m", "first"]);
+    project.write(".saga/repos", "one\n");
+    untouched(&project.root);
+    let at = ago(4);
+    stamp(&one.join("deep/new.txt"), at);
+    stamp(&one.join("built/out.txt"), ago(1));
+
+    assert_eq!(times(&project).0, millis(at));
+
+    let committed = ago(2);
+    stamp(&one.join(".git/logs/HEAD"), committed);
+
+    assert_eq!(times(&project).0, millis(committed));
+  }
+
+  #[test]
+  fn a_session_saga_woke_is_at_work_until_it_next_stops() {
+    let project = stopped();
+    let woken = the_press_stream::exited_soon(project.spawn(&["go", "--session", "s1"]));
+    assert_eq!(woken.code, 2, "{}", woken.text);
+    untouched(&project.root);
+    let waits = waits(&project);
+    let at = ago(40);
+    stamp(&waits.join("s1.owner"), ago(41));
+    stamp(&waits.join("s1.reported"), at);
+
+    assert_eq!(times(&project), (millis(at), millis(at) + 120 * MINUTE));
+
+    stamp(&waits.join("s1.owner"), ago(30));
+
+    let (worked, until) = times(&project);
+    assert_eq!(until, worked + 15 * MINUTE);
+    assert!(until < millis(SystemTime::now()), "{} until {}", worked, until);
+  }
+
+  #[test]
+  fn a_saga_that_waits_for_the_user_or_is_paused_or_complete_has_no_line() {
+    let project = stopped();
+    project.write("sagas/plan.toml", &UNWRITTEN.replace("{ gate = \"file_exists\", path = \"a.txt\" }", "{ gate = \"user_review\" }"));
+    project.saga(&["go"]);
+
+    assert_eq!(project.saga(&["status", "--worked"]).text, "");
+
+    let paused = stopped();
+    paused.saga(&["stop"]);
+
+    assert_eq!(paused.saga(&["status", "--worked"]).text, "");
+
+    let complete = stopped();
+    complete.write("a.txt", "a");
+    complete.saga(&["go"]);
+
+    assert_eq!(complete.saga(&["status", "--worked"]).text, "");
+  }
+}

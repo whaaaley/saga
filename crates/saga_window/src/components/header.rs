@@ -1,5 +1,6 @@
 use crate::components::chapter_row;
 use crate::components::moving;
+use crate::components::tabs::TabState;
 use crate::parse::{Label, Status};
 use crate::style::{AMBER, BACKGROUND, BLUE, DING, EDGE, GREEN, LINE, MUTED, RULE, SEGMENT_GAP};
 use crate::tabs::Lifecycle;
@@ -10,11 +11,11 @@ fn mix(low: u32, high: u32, amount: f32) -> Rgba {
   style::blend(rgb(low), rgb(high), amount)
 }
 
-fn segments(status: &Status, complete: bool) -> impl IntoElement {
+fn segments(status: &Status, complete: bool, going: TabState) -> impl IntoElement {
   let segment = |track: &Track| -> AnyElement {
     let share = |count: usize| relative(count as f32 / track.total.max(1) as f32);
     let filled = if complete { relative(1.) } else { share(track.passed) };
-    let passed = if track.active && !complete {
+    let passed = if track.active && !complete && going == TabState::Running {
       let pulse = || mix(DING, BLUE, animation::pulse_level(animation::animation_step()));
       moving::filled(pulse).h_full().w(filled).into_any_element()
     } else {
@@ -135,17 +136,17 @@ pub fn header_state(state: Lifecycle) -> (&'static str, u32) {
   }
 }
 
-pub fn header(status: &Status, state: Lifecycle) -> impl IntoElement {
-  framed(status, parse::eyebrow(status), header_state(state), state.complete())
+pub fn header(status: &Status, state: Lifecycle, going: TabState) -> impl IntoElement {
+  framed(status, parse::eyebrow(status), header_state(state), state.complete(), going)
 }
 
 pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
-  framed(status, eyebrow, ("PREVIEW", MUTED), false)
+  framed(status, eyebrow, ("PREVIEW", MUTED), false, TabState::Unstarted)
 }
 
 const TITLE_LINE: f32 = 28.;
 
-fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool) -> impl IntoElement {
+fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, going: TabState) -> impl IntoElement {
   let state = div().text_color(rgb(color)).child(word);
   let name = chapter_row::clipped(status.name.clone(), rgb(BACKGROUND));
   let title = div()
@@ -171,7 +172,7 @@ fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), 
     .pt(px(16.))
     .pb(px(20.))
     .child(div().flex().justify_between().items_end().gap_4().child(title).child(side))
-    .child(segments(status, complete))
+    .child(segments(status, complete, going))
 }
 
 #[cfg(test)]
@@ -260,7 +261,7 @@ mod tests {
       let preview = div()
         .debug_selector(|| String::from("preview"))
         .child(preview_header(&shown, String::from("PREVIEW / 4 STEPS / 0 WEAK CHECKS / NOTHING STARTED")));
-      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User));
+      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, TabState::Waits));
       div().w(px(720.)).child(preview).child(waiting).into_any_element()
     });
 

@@ -3,11 +3,12 @@ use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::long_text;
 use crate::components::long_text::TextAt;
-use crate::components::moving;
 use crate::components::section_heading;
 use crate::components::shine;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
+use crate::components::tabs;
+use crate::components::tabs::TabState;
 use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SKIPPED_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::{Header, ListRow, Need, NeedState, Skips};
 use crate::parse;
@@ -38,10 +39,6 @@ pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
   fade::trailing(text.into(), Fill { background, hovered: None }).w_full()
 }
 
-pub fn spinner(size: f32) -> gpui::Canvas<()> {
-  moving::spinner(size, BLUE)
-}
-
 fn detail_path(label: &StepLabel) -> Option<&'static str> {
   match label {
     _ if let Some(path) = fix_mark(label) => Some(path),
@@ -67,21 +64,22 @@ fn glyph(chapter: &ChapterLine) -> Option<(&'static str, u32)> {
   }
 }
 
-fn icon(chapter: &ChapterLine) -> AnyElement {
+fn icon(chapter: &ChapterLine, going: TabState) -> AnyElement {
   let shown = match glyph(chapter) {
     Some((path, color)) => svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(rgb(color)).into_any_element(),
-    None => spinner(GLYPH_SIZE).into_any_element(),
+    None => tabs::state_icon(&going, GLYPH_SIZE),
   };
   div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
-pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
+fn row(chapter: &ChapterLine, indent: f32, drawing: &Drawn, opened: bool) -> AnyElement {
+  let (pulsing, columns, going) = (drawing.pulses.contains_key(&chapter.number), drawing.columns, drawing.going);
   let line = if columns.narrow {
-    narrow_line(chapter, pulsing, columns, opened)
+    narrow_line(chapter, pulsing, columns, opened, going)
   } else {
-    step_line(chapter, None, indent, pulsing, columns, opened)
+    step_line(chapter, None, indent, pulsing, columns, opened, going)
   };
-  if !selected {
+  if drawing.selected != Some(chapter.number) {
     return line;
   }
   div().bg(rgb(LIT)).child(line).into_any_element()
@@ -91,8 +89,8 @@ pub(crate) fn ran(chapter: &ChapterLine) -> bool {
   matches!(chapter.mark, Some(Mark::Check | Mark::Review | Mark::Build)) && !matches!(chapter.label, Label::Locked | Label::Skipped)
 }
 
-pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns, opened: bool) -> AnyElement {
-  step_line(chapter, Some(label), 0., false, columns, opened)
+pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns, opened: bool, going: TabState) -> AnyElement {
+  step_line(chapter, Some(label), 0., false, columns, opened, going)
 }
 
 fn text_width(columns: Columns, indent: f32) -> f32 {
@@ -104,7 +102,7 @@ pub(crate) fn band_text_width(columns: Columns) -> f32 {
   if columns.narrow { columns.list - EDGE * 2. } else { text_width(columns, columns.key + COLUMN_GAP) }
 }
 
-fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
+fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, opened: bool, going: TabState) -> AnyElement {
   let (number, title) = tones(chapter, pulsing);
   let mut text = long_text::long_text(chapter.title.clone(), text_width(columns, 0.), opened).flex_1().min_w(px(0.)).text_color(title);
   let mut line = div().flex().items_start().line_height(px(ICON_SIZE)).gap(px(COLUMN_GAP)).px(px(EDGE)).py_1();
@@ -114,7 +112,7 @@ fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, opened: b
   }
   line
     .child(number_column(chapter.number.to_string(), number, columns))
-    .child(icon(chapter))
+    .child(icon(chapter, going))
     .child(text.debug_selector(|| format!("step-text-{}", chapter.number)))
     .child(mark_glyph(chapter.mark, MARK_SIZE))
     .into_any_element()
@@ -147,7 +145,7 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
   (number, title)
 }
 
-fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
+fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsing: bool, columns: Columns, opened: bool, going: TabState) -> AnyElement {
   let (number, title) = tones(chapter, pulsing);
   let width = if band_label.is_some() { band_text_width(columns) } else { text_width(columns, indent) };
   let mut text = long_text::long_text(chapter.title.clone(), width, opened).flex_1().min_w(px(0.)).text_color(title);
@@ -169,7 +167,7 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
     .py_1()
     .children(leading)
     .child(number_column(chapter.number.to_string(), number, columns))
-    .child(div().flex_none().child(icon(chapter)))
+    .child(div().flex_none().child(icon(chapter, going)))
     .child(text)
     .child(div().flex_none().child(mark_column(chapter.mark, chapter.running, columns.mark)));
   if lit {
@@ -250,7 +248,7 @@ pub(crate) fn step_color(label: &StepLabel) -> u32 {
   }
 }
 
-pub fn step_row(step: &Step, inset: f32) -> AnyElement {
+pub fn step_row(step: &Step, inset: f32, going: TabState) -> AnyElement {
   let color: Hsla = rgb(step_color(&step.label)).into();
   let mut title = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.title.clone());
   if step.label == StepLabel::Active {
@@ -258,7 +256,7 @@ pub fn step_row(step: &Step, inset: f32) -> AnyElement {
   }
   let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
   if step.label == StepLabel::Active {
-    let turning = spinner(MARK_SIZE).mt(px(style::first_line_icon_top(13., MARK_SIZE))).into_any_element();
+    let turning = div().flex_none().mt(px(style::first_line_icon_top(13., MARK_SIZE))).child(tabs::state_icon(&going, MARK_SIZE));
     return inset.flex().items_start().gap_2().child(turning).child(title.flex_1().min_w(px(0.))).into_any_element();
   }
   let Some(path) = detail_path(&step.label) else { return inset.child(title).into_any_element() };
@@ -433,6 +431,7 @@ pub struct Drawn {
   pub chaptered: bool,
   pub selected: Option<usize>,
   pub columns: Columns,
+  pub going: TabState,
   pub glide: Glide,
   pub fold: Fold,
   pub opened: HashSet<TextAt>,
@@ -460,8 +459,7 @@ fn skipped_row(skips: &Skips, inset: f32, fold: &Fold) -> AnyElement {
 }
 
 pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
-  let (buttons, pulses) = (&drawing.buttons, &drawing.pulses);
-  let (chaptered, selected, columns) = (drawing.chaptered, drawing.selected, drawing.columns);
+  let (buttons, chaptered, columns) = (&drawing.buttons, drawing.chaptered, drawing.columns);
   let indent = step_indent(chaptered, columns);
   let drawn = match row {
     ListRow::Milestone(milestone) => self::header(milestone, Heading::Milestone, &drawing.glide),
@@ -472,7 +470,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
       let open = long_text::is_long(&chapter.title, text_width(columns, indent)).then(|| drawing.open.clone());
       div()
         .id(("step", number))
-        .child(self::row(chapter, indent, selected == Some(number), pulses.contains_key(&number), columns, drawing.opened.contains(&at)))
+        .child(self::row(chapter, indent, drawing, drawing.opened.contains(&at)))
         .on_click(move |_, window, cx| {
           pick(number, ran, window, cx);
           if let Some(open) = &open {
@@ -481,7 +479,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
         })
         .into_any_element()
     }
-    ListRow::Detail(step) => step_row(step, content_inset(row, chaptered, columns)),
+    ListRow::Detail(step) => step_row(step, content_inset(row, chaptered, columns), drawing.going),
     ListRow::Round(step, tokens) => round_label(step, *tokens, content_inset(row, chaptered, columns)),
     ListRow::Skipped(skips) => skipped_row(skips, content_inset(row, chaptered, columns), &drawing.fold),
     ListRow::Buttons(number) => {
@@ -501,7 +499,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
   };
   let mut item = div().w_full();
   if let ListRow::Step(chapter) = row
-    && let Some(fill) = pulses.get(&chapter.number)
+    && let Some(fill) = drawing.pulses.get(&chapter.number)
   {
     item = item.bg(*fill);
   }
@@ -659,6 +657,7 @@ mod tests {
           chaptered: true,
           selected: None,
           columns: COLUMNS,
+          going: TabState::Running,
           glide: unglided(),
           fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
           opened: HashSet::new(),
@@ -684,7 +683,7 @@ mod tests {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let labels = [StepLabel::Answered, StepLabel::Round, StepLabel::Stuck, StepLabel::Active, StepLabel::Stopped];
         *self.0.borrow_mut() = labels.len();
-        div().flex().flex_col().children(labels.into_iter().map(|label| step_row(&line(label), 40.)))
+        div().flex().flex_col().children(labels.into_iter().map(|label| step_row(&line(label), 40., TabState::Running)))
       }
     }
     let view = drawn.clone();
@@ -792,8 +791,8 @@ mod tests {
       title: String::from("an empty file at .saga/probe.md passes"),
     };
     cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(600.), px(200.)), move |_, _| {
-      let warned = div().debug_selector(|| String::from("warned")).child(step_row(&row(StepLabel::Warned), 0.));
-      let stuck = div().debug_selector(|| String::from("stuck")).child(step_row(&row(StepLabel::Stuck), 0.));
+      let warned = div().debug_selector(|| String::from("warned")).child(step_row(&row(StepLabel::Warned), 0., TabState::Running));
+      let stuck = div().debug_selector(|| String::from("stuck")).child(step_row(&row(StepLabel::Stuck), 0., TabState::Running));
       div().w(px(600.)).child(warned).child(stuck).into_any_element()
     });
 

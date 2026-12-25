@@ -563,6 +563,23 @@ The numbers come from the system as the command ends, so measuring slows nothing
 - It exits 0, printing nothing with no saga started.
 - It leaves out a started saga whose file is gone or declares another `version`, and one whose state cannot be read is left out too, so no one saga stops the listing of the rest. One whose file does not parse is listed as `agent`, since its agent has the file to fix.
 
+#### `--worked`
+
+`saga status --worked` tells an agent that works on its step from one nobody has touched for hours. It prints one line for each saga `--list` calls `agent`, sorted by name, `<name> worked <at> until <until>`, both in epoch milliseconds.
+
+`<at>` is the newest sign of work, whichever of these is latest:
+
+- The saga's state was written, as a `saga` command does.
+- saga woke the session that owns the saga, and that session has not ended its turn since.
+- A file changed in a folder `.saga/repos` names, or without that list in the project's own repository. Files git ignores do not count, and a commit does.
+- A file directly in `.saga/` changed, or in the project's folder when the project is in no repository.
+
+`<until>` is when the saga stops counting as worked on: 15 minutes after `<at>`, or two hours after saga woke the session when that is later and its turn goes on. Past it, nobody has worked on the step since `<at>`.
+
+- A file changed in a project counts for each of its sagas that waits for an agent, since a file does not say who wrote it.
+- It exits 0, printing nothing with no such saga.
+- It names no agent tool and needs no hook beyond [the one that waits](harness.md).
+
 #### `--steps`
 
 `saga status --steps [--saga <name>]` lists every step of the sagas it covers, headed by the saga's name, and exits as the short form does.

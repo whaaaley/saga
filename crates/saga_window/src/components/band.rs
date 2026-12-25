@@ -4,6 +4,8 @@ use crate::components::chapter_row;
 use crate::components::long_text;
 use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
+use crate::components::tabs;
+use crate::components::tabs::TabState;
 use crate::icons::UNCHECKED_PATH;
 use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
@@ -23,9 +25,9 @@ fn shown_label(label: &str) -> &str {
   }
 }
 
-fn band_icon(label: &str, marked: Option<Mark>) -> AnyElement {
+fn band_icon(label: &str, marked: Option<Mark>, going: TabState) -> AnyElement {
   let shown = match label {
-    "step" => chapter_row::spinner(GLYPH_SIZE).into_any_element(),
+    "step" => tabs::state_icon(&going, GLYPH_SIZE),
     "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
     _ => return chapter_row::mark_glyph(marked, GLYPH_SIZE),
   };
@@ -37,6 +39,7 @@ pub struct BandInput<'a> {
   pub chapters: &'a [ChapterLine],
   pub active: usize,
   pub mark: Option<Mark>,
+  pub going: TabState,
   pub failure: Option<String>,
   pub opened: bool,
   pub open: long_text::Open,
@@ -48,6 +51,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     chapters,
     active,
     mark,
+    going,
     failure,
     opened,
     open,
@@ -71,7 +75,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     if let Some(chapter) = listed_step
       && !columns.narrow
     {
-      let line = chapter_row::band_line(chapter, shown_label(&label), columns, opened);
+      let line = chapter_row::band_line(chapter, shown_label(&label), columns, opened, going);
       return opening(line, &chapter.title, chapter.number, columns, &open);
     }
     let weight = if label == "step" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
@@ -84,7 +88,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
       let caption = Caption {
         text: shown_label(&label),
         color: label_color,
-        icon: (marked.is_some() || matches!(label.as_str(), "step" | "next")).then(|| band_icon(&label, marked)),
+        icon: (marked.is_some() || matches!(label.as_str(), "step" | "next")).then(|| band_icon(&label, marked, going)),
         number: shown_number,
       };
       let value = listed_step.map_or(value, |chapter| chapter.title.clone());
@@ -109,7 +113,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
       .py_1()
       .child(div().flex_none().w(px(columns.key)).text_color(label_color).child(chapter_row::clipped(String::from(shown_label(&label)), behind)))
       .child(div().flex_none().w(px(columns.number)).flex().justify_end().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(shown_number))
-      .child(band_icon(&label, marked))
+      .child(band_icon(&label, marked, going))
       .child(
         div()
           .debug_selector(|| format!("band-{}", label))
@@ -164,7 +168,7 @@ mod tests {
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         *self.0.borrow_mut() = 1;
-        div().flex().child(band_icon("step", None))
+        div().flex().child(band_icon("step", None, TabState::Running))
       }
     }
     let view = drawn.clone();
@@ -193,6 +197,7 @@ mod tests {
         chapters: &[],
         active: 1,
         mark: None,
+        going: TabState::Quiet,
         failure: None,
         opened: false,
         open: Rc::new(|_: TextAt, _: &mut Window, _: &mut gpui::App| {}),

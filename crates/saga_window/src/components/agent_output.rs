@@ -109,7 +109,11 @@ pub fn result_label(round: &Round) -> &'static str {
 }
 
 pub fn outcome_word(outcome: &str) -> &str {
-  if outcome == "no verdict" { "no answer" } else { outcome }
+  match outcome {
+    "no verdict" => "no answer",
+    "check failed" => "not met yet",
+    _ => outcome,
+  }
 }
 
 pub fn rounds(lines: &[String]) -> Vec<Round> {
@@ -333,7 +337,7 @@ pub fn footer(run: &AgentRun) -> String {
   if run.running {
     return String::from("Running. Lines stream in as the agent prints them.");
   }
-  let ended = run.outcome.as_ref().map_or_else(|| String::from("Run ended."), |outcome| format!("Run ended: {}.", outcome));
+  let ended = run.outcome.as_ref().map_or_else(|| String::from("Run ended."), |outcome| format!("Run ended: {}.", outcome_word(outcome)));
   format!("{} Kept until the next agent run.", ended)
 }
 
@@ -481,6 +485,12 @@ mod tests {
     let run = parse(ENDED).unwrap();
 
     assert_eq!(footer(&run), "Run ended: approved. Kept until the next agent run.");
+
+    let unmet = AgentRun {
+      outcome: Some(String::from("check failed")),
+      ..run
+    };
+    assert_eq!(footer(&unmet), "Run ended: not met yet. Kept until the next agent run.");
   }
 
   #[test]
@@ -794,6 +804,8 @@ mod tests {
   #[test]
   fn a_reviewer_that_gave_no_verdict_reads_no_answer() {
     assert_eq!(outcome_word("no verdict"), "no answer");
+    assert_eq!(outcome_word("check failed"), "not met yet");
+    assert_eq!(outcome_word("rejected"), "rejected");
   }
 
   #[test]

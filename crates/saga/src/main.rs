@@ -1,4 +1,4 @@
-use crate::commands::{accept, costs, go, init, issues, registry, start, status, stop, watch, window};
+use crate::commands::{accept, costs, go, init, issues, registry, start, status, stop, watch, window, worked};
 use crate::format::lint;
 use crate::gates::{end, restore};
 use crate::output::texts::{IN_CHECK, REFUSED_HINT};
@@ -36,6 +36,7 @@ mod commands {
   pub(crate) mod stop;
   pub(crate) mod watch;
   pub(crate) mod window;
+  pub(crate) mod worked;
 }
 mod config;
 mod features;
@@ -95,7 +96,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const FORMS: [&str; 21] = [
+const FORMS: [&str; 22] = [
   "--version",
   "init",
   "lint <saga>",
@@ -107,6 +108,7 @@ const FORMS: [&str; 21] = [
   "reject [--id <id>] <reason>",
   "status [--saga <name>] [--session <id>]",
   "status --list",
+  "status --worked",
   "status [--saga <name>] --steps",
   "status [--saga <name>] --marks",
   "status --saga <name> --screens <n>",
@@ -219,6 +221,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["status"] => status::status(chosen, status::View::Blocks),
     ["status", "--session", session] if bare => status::session(state::owners::checked(session)?),
     ["status", "--list"] if bare => status::list(),
+    ["status", "--worked"] if bare => worked::worked(),
     ["status", "--steps"] => status::status(chosen, status::View::Steps),
     ["status", "--marks"] => status::status(chosen, status::View::Marks),
     ["status", "--costs"] => chosen.map_or_else(costs::everything, |name| costs::saga(&name)),

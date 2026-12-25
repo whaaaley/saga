@@ -1,3 +1,4 @@
+use crate::components::tabs::TabState;
 use crate::parse::{Run, View};
 use crate::tabs::{FirstRead, Launching, Lifecycle, Row};
 use crate::{Project, SagaWindow, fixtures, parse};
@@ -162,6 +163,72 @@ fn a_run_log_that_closes_takes_its_moving_marks_with_it(cx: &mut TestAppContext)
 
   assert_eq!(toggled(false, cx), 0);
   assert!(toggled(true, cx) > 0, "the marks move again once the run log is back");
+}
+
+fn fixing(heading: &str) -> View {
+  let steps = "Process\nchapter 1: Publish\n  passed  1. Write it\n  active  2. Review it (round 2)\n    active   Fix it\n  locked  3. Ship it\n";
+  let current = format!("Process: {heading}\nprompt: Fix it\ncheck: command scripts/check test\nnext: fix it\n");
+  parse::view(
+    exited(String::from(steps)),
+    exited(current),
+    exited(String::from("Process 1 command_succeed\nProcess 2 agent_review\nProcess 3 command_succeed\n")),
+  )
+}
+
+#[gpui::test]
+fn nothing_in_a_saga_s_body_moves_but_while_saga_runs_its_gate(cx: &mut TestAppContext) {
+  let moving = |heading: &str, width: f32, cx: &mut TestAppContext| {
+    let (opened, cx) = opened(fixing(heading), width, cx);
+    let count = |cx: &mut VisualTestContext| opened.read_with(cx, |opened, cx| crate::components::moving::kept(&opened.parts.as_ref().unwrap().body.read(cx).marks));
+    let quiet = count(cx);
+    let at = crate::epoch_millis();
+    opened.update(cx, |opened, cx| {
+      opened.workers.insert(fixtures::tab("/p", "plan"), crate::glance::Worked { at, until: at + 900_000 });
+      cx.notify();
+    });
+    cx.run_until_parked();
+    (quiet, count(cx))
+  };
+
+  let bar_row_fix_and_band = 4;
+  let shining_gate_names_beside_the_row_and_band = 2;
+  for (width, turning) in [(500., bar_row_fix_and_band), (900., bar_row_fix_and_band + shining_gate_names_beside_the_row_and_band)] {
+    assert_eq!(moving("running step 2 of 3\nrunning: check", width, cx), (turning, turning), "at {width}");
+    for still in [
+      "stopped at step 2 of 3, for the agent\nstop: check failed: exit status: 1, expected 0",
+      "stopped at step 2 of 3, for the user\nstop: sign-off: look at it",
+    ] {
+      assert_eq!(moving(still, width, cx), (0, 0), "{still} at {width}");
+    }
+  }
+}
+
+#[gpui::test]
+fn a_tab_says_where_its_saga_stands(cx: &mut TestAppContext) {
+  let shown = [
+    ("running step 2 of 3\nrunning: check", "tab-glance-0 Checking step 2"),
+    ("running step 2 of 3\nrunning: review", "tab-glance-0 Reviewing step 2"),
+    ("running step 2 of 3\nrunning: build", "tab-glance-0 Building step 2"),
+    ("stopped at step 2 of 3, for the agent\nstop: check failed: exit status: 1, expected 0", "tab-glance-0 On step 2"),
+    ("stopped at step 2 of 3, for the user\nstop: sign-off: look at it", "tab-glance-0 Waits for you"),
+    ("paused at step 2 of 3", "tab-glance-0 Paused"),
+  ];
+  for (heading, said) in shown {
+    let cx = opened(fixing(heading), 900., cx).1;
+    drawn(cx, said);
+  }
+}
+
+#[gpui::test]
+fn a_saga_s_icon_turns_only_while_saga_runs_its_gate(cx: &mut TestAppContext) {
+  let going = |heading: &str, cx: &mut TestAppContext| {
+    opened(fixing(heading), 900., cx)
+      .0
+      .read_with(cx, |window, _| [window.going(&fixtures::tab("/p", "plan")), window.going(&fixtures::tab("/p", "unread"))])
+  };
+
+  assert_eq!(going("running step 2 of 3\nrunning: check", cx), [TabState::Running, TabState::Quiet]);
+  assert_eq!(going("stopped at step 2 of 3, for the agent\nstop: check failed: exit status: 1, expected 0", cx), [TabState::Quiet, TabState::Quiet]);
 }
 
 #[gpui::test]

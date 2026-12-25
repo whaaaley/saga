@@ -184,6 +184,10 @@ impl Log {
     kept.heard = events.iter().map(|event| event.seq).max().unwrap_or_default().max(kept.heard);
   }
 
+  pub(crate) fn newest(&self, key: &RunKey) -> Option<u64> {
+    self.runs.get(key)?.entries.last().map(|entry| entry.seq)
+  }
+
   pub(crate) fn is_empty(&self) -> bool {
     self.runs.values().all(|kept| kept.entries.is_empty())
   }

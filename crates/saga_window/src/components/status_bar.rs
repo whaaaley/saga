@@ -12,6 +12,7 @@ const BUTTON_HEIGHT: f32 = 24.;
 const SIDE: f32 = 6.;
 
 pub struct StatusBarInput<'a> {
+  pub glance: Option<(String, u32)>,
   pub event: Option<&'a (u64, String)>,
   pub note: Option<&'a str>,
   pub raw: bool,
@@ -38,8 +39,12 @@ fn sidebar_button(id: &'static str, paths: (&'static str, &'static str), toggle:
   button.child(icon).on_click(move |_, window, cx| on_toggle(window, cx)).into_any_element()
 }
 
+fn told(event: &str) -> String {
+  event.strip_prefix("Check failed on step ").map_or_else(|| String::from(event), |rest| format!("Check not met yet on step {rest}"))
+}
+
 pub fn status_bar(input: StatusBarInput, on_raw: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
-  let StatusBarInput { event, note, raw, issues, run_log } = input;
+  let StatusBarInput { glance, event, note, raw, issues, run_log } = input;
   let issues = issues.map(|toggle| sidebar_button("issues-toggle", (ISSUES_OPEN_PATH, ISSUES_PATH), toggle));
   let run_log = run_log.map(|toggle| sidebar_button("sidebar-toggle", (SIDEBAR_OPEN_PATH, SIDEBAR_PATH), toggle));
   let bar = div()
@@ -56,13 +61,17 @@ pub fn status_bar(input: StatusBarInput, on_raw: impl Fn(&ClickEvent, &mut Windo
     .border_t_1()
     .border_color(rgb(LINE))
     .children(issues);
-  let said = div().flex_1().min_w_0().flex().items_center().gap_2();
+  let glance = glance.filter(|_| note.is_none()).map(|(text, color)| {
+    let drawn = format!("status-glance {text}");
+    div().debug_selector(move || drawn).flex_none().pr_2().text_color(rgb(color)).child(text)
+  });
+  let said = div().flex_1().min_w_0().flex().items_center().gap_2().children(glance);
   let said = if let Some(note) = note {
     let shown = fade::trailing(String::from(note), Fill { background: band_shade(), hovered: None }).text_color(rgb(MUTED));
     said.child(shown.debug_selector(|| String::from("status-note")))
   } else if let Some((at, event)) = event {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
-    let event = fade::trailing(event.clone(), Fill { background: band_shade(), hovered: None });
+    let event = fade::trailing(told(event), Fill { background: band_shade(), hovered: None });
     let ago = div().flex_none().text_color(rgb(MUTED)).child(parse::ago(now.saturating_sub(*at) / 1000));
     said.child(event).child(ago.debug_selector(|| String::from("status-ago")))
   } else {
@@ -94,6 +103,7 @@ mod tests {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       let event = (0, String::from("Step 3 passed"));
       let input = StatusBarInput {
+        glance: Some((String::from("Quiet for 3h"), MUTED)),
         event: Some(&event),
         note: self.0,
         raw: false,
@@ -118,7 +128,27 @@ mod tests {
   }
 
   #[gpui::test]
+  fn a_started_saga_s_bar_says_who_works_on_it_and_a_preview_s_does_not(cx: &mut gpui::TestAppContext) {
+    let glances = [None, Some("preview")].map(|note| {
+      let (_, cx) = cx.add_window_view(move |_, _| Bar(note));
+      cx.run_until_parked();
+      cx.debug_bounds("status-glance Quiet for 3h").is_some()
+    });
+
+    assert_eq!(glances, [true, false]);
+  }
+
+  #[gpui::test]
   fn a_started_saga_s_bar_has_no_note(cx: &mut gpui::TestAppContext) {
     assert_eq!(drawn(None, cx), None);
+  }
+
+  #[test]
+  fn a_check_that_is_not_met_yet_is_not_called_failed() {
+    assert_eq!(
+      told("Check failed on step 3: one test fails (exit status: 1, expected 0)"),
+      "Check not met yet on step 3: one test fails (exit status: 1, expected 0)"
+    );
+    assert_eq!(told("Step 3 passed: Check failed on step 2"), "Step 3 passed: Check failed on step 2");
   }
 }
