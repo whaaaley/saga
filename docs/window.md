@@ -204,7 +204,7 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 | `Step <n> is stuck: <why>` | a review that escalates or gives no answer, or the round cap |
 | `Review rejected on step <n>: <findings>` | an agent review gate's `reject` |
 | `Rejected by the user on step <n>: <reason>` | the user's reject |
-| `Check failed on step <n>: <reason>` | each failed check a run starts, a fix's and a `when` that fails included, `<reason>` as its stop gives it |
+| `Check failed on step <n>: <reason>` | each failed check a run starts, a fix's and a `when` that fails included, `<reason>` as its stop gives it. For a command that exits with a failure it is the last line the command printed, or the command itself when it printed nothing, then the exit status, as `` `test -s notes.md` (exit status: 1, expected 0) `` |
 | `Run ended on step <n>: <agent> <outcome> <duration ms> <lines> <new> <cached> <output> <calls> <cpu ms> <memory KiB>` | each builder, reviewer or check run as it ends, with the [tokens](gates.md#token-counts) it reported and [what its check used](commands.md#what-a-check-used), each 0 when there is none |
 | `Chapter <k> passed: <label>` | the command that leaves every step of labeled chapter `<k>` passed or skipped, at least one of them passed |
 | `Chapter <k> skipped: <label>` | the command that leaves every step of it skipped |

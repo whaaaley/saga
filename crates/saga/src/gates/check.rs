@@ -59,6 +59,8 @@ pub(crate) fn discard(launched: Launched) {
 
 const KEPT_LINES: usize = 40;
 
+pub(crate) const EXPECTED: &str = ", expected 0";
+
 pub(crate) type Printed = Arc<Mutex<Vec<u8>>>;
 
 pub(crate) fn take(printed: &Printed) -> String {
@@ -145,7 +147,7 @@ fn ran(child: &mut std::process::Child, log: &Log, (out, err): (&Printed, &Print
 }
 
 fn exited(status: std::process::ExitStatus) -> String {
-  format!("{}, expected 0", status)
+  format!("{}{}", status, EXPECTED)
 }
 
 pub(crate) fn ask(launched: Launched, run: &str) -> Answer {
