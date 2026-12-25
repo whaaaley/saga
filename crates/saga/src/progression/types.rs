@@ -191,7 +191,6 @@ pub(crate) struct Attempt {
   #[serde(default, skip_serializing_if = "String::is_empty")]
   pub(crate) reviewer: String,
   pub(crate) started: u64,
-  pub(crate) supervisor: Identity,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
   #[serde(default, skip_serializing_if = "Option::is_none")]

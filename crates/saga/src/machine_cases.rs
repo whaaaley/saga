@@ -3,7 +3,7 @@ use crate::gates::outcome::Answer;
 use crate::output::message::{self, Message};
 use crate::output::print::{Seen, Shown};
 use crate::progression::machine::{self, Applied, Decision, Event, Progression, Ready, Stop};
-use crate::progression::types::{Attempt, Gate, Identity, Judged, State, Stopped};
+use crate::progression::types::{Attempt, Gate, Judged, State, Stopped};
 use crate::requests::pin;
 
 const SAGA: &str = r#"
@@ -91,7 +91,6 @@ fn working(state: State, counted: bool) -> State {
     work: String::new(),
     reviewer: String::new(),
     started: 0,
-    supervisor: Identity { pid: 1, start: 1, boot: String::new() },
     runner: None,
     answer: None,
     judged: Judged::default(),

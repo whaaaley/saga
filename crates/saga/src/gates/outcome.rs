@@ -52,7 +52,6 @@ pub(crate) fn attempt(saga: &Saga, state: &State, gate: Gate, id: &str) -> anyho
     fixing: state.fixing(),
     reviewer: String::new(),
     started: process::now_millis(),
-    supervisor: process::own_identity()?,
     runner: None,
     answer: None,
     judged: Judged::default(),
@@ -152,6 +151,16 @@ pub(crate) fn refuse_running(state: &State) -> anyhow::Result<()> {
   Err(anyhow::anyhow!("a {} of step {} is running; wait for it to finish", gate_word(attempt.gate), index + 1))
 }
 
+pub(crate) fn as_it_stands(name: &str, state: State) -> State {
+  let Some(attempt) = state.running() else { return state };
+  let gone = match attempt.gate {
+    Gate::Review => review::taken_over(name, attempt).is_some(),
+    Gate::Check | Gate::Build | Gate::When => !review::driven(name),
+  };
+  let hash = attempt.hash.clone();
+  if gone { machine::without_attempt(state, &hash) } else { state }
+}
+
 pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
   let mut stored = stored;
   let Some(mut attempt) = stored.running().clone() else { return Ok(()) };
@@ -168,7 +177,7 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
       None => return Ok(()),
     },
     Gate::Check | Gate::Build | Gate::When => {
-      if process::alive(&attempt.supervisor) {
+      if review::driven(name) {
         return Ok(());
       }
       for runner in attempt.runner.iter().filter(|runner| process::alive(runner)) {

@@ -191,8 +191,16 @@ mod tests {
 
   #[test]
   fn a_command_past_its_limit_still_tells_what_it_used() {
-    let (waited, _) = waited(&format!("{BUSY}; sleep 30"), 3_000);
+    let marker = std::env::temp_dir().join(format!("spawn-worked-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let mut child = command(&format!("{BUSY}; touch '{}'; sleep 30", marker.display()), Start::Now, &[], None).spawn().unwrap();
+    while !marker.exists() {
+      std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 
+    let waited = wait(&mut child, std::time::Duration::from_millis(100), std::time::Duration::from_millis(10)).unwrap();
+
+    let _ = std::fs::remove_file(&marker);
     assert!(waited.exit.is_none(), "{:?}", waited);
     assert_worked(waited.used);
   }

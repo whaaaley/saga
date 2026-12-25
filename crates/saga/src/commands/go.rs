@@ -182,6 +182,7 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, manner: Man
   let round = state.rejected() + 1;
   let gate = prepared.as_ref().map_or(Gate::Check, |_| Gate::Build);
   let counted = manner.answering || prepared.is_some();
+  let _lease = review::take_driver_lease(name)?;
   let (id, launched) = outcome::issue(name, saga, state, gate, &working.check, counted)?;
   let commanded = matches!(working.check, Check::Command { .. } | Check::Build { .. });
   let log = match prepared {
@@ -205,6 +206,7 @@ fn run_check(guard: fs::File, name: &str, saga: &Saga, state: State, manner: Man
 
 fn run_when(guard: fs::File, name: &str, saga: &Saga, state: State, (run, answering): (&String, bool)) -> anyhow::Result<(String, Option<usize>)> {
   let asked = Check::Command { run: run.clone(), output: None, cwd: None };
+  let _lease = review::take_driver_lease(name)?;
   let (id, launched) = outcome::issue(name, saga, state, Gate::When, &asked, answering)?;
   drop(guard);
   let pid = launched.pid();

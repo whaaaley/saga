@@ -1,5 +1,5 @@
 use crate::format::include;
-use crate::gates::{check, outcome};
+use crate::gates::{check, outcome, review};
 use crate::output::{print, texts, warn};
 use crate::requests::pin;
 use crate::state::{history, runners, store};
@@ -64,7 +64,7 @@ fn broken_digest(name: &str) -> anyhow::Result<String> {
 }
 
 fn refuse_live(name: &str) -> anyhow::Result<()> {
-  if runners::has_live_runners(name) {
+  if review::driven(name) || runners::has_live_runners(name) {
     return Err(anyhow::anyhow!("a check or review of {} is running; wait for it to finish", name));
   }
   Ok(())

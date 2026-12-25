@@ -216,12 +216,15 @@ Timeouts hold without the run too:
 
 ### When a check's run dies
 
+A run holds the same lock on its lease file while it runs a check, a build or a [`when`](sagas.md#when), so a command in another PID namespace, such as an agent's sandbox, sees that it still runs.
+
 - The next command that takes the lock rejects the check with `check interrupted`, counting one failure as any failed check does.
-- It stops a dead check's process group only while its runner's lease is still held. Processes left behind after the runner exited are not stopped, since their group id may belong to another process.
+- It stops a dead check's process group only while its runner still lives, known by its pid, start time and boot. Processes left behind after the runner exited are not stopped, since their group id may belong to another process.
 
 ### Reading never changes a run
 
 - `saga status` and the window's reads only inspect a saga. They never settle, take over or stop a running check or review, so reading a saga from another process or PID namespace never ends its work.
+- Once the run of a gate is gone, `saga status` no longer calls it running and says `next: run saga go`. A review is gone only when its reviewer has ended too.
 - When a run reaches a step and another process is already running a gate of the same entry, it waits on that gate rather than starting a second one.
 
 ## Findings

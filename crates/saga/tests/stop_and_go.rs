@@ -2396,6 +2396,113 @@ mod a_when {
   }
 }
 
+mod a_dead_or_unseen_run {
+  use super::*;
+
+  const WAITS: &str = "touch asking; while [ ! -f ok ]; do sleep 0.05; done";
+
+  // One project for each gate that runs a command, with that gate running until `ok` is written.
+  fn asking() -> Vec<(Project, Running, &'static str)> {
+    let first = |more: &str| format!("version = 1\nname = \"Ship\"\n\n[[step]]\nprompt = \"First\"\n{}\n", more);
+    let gates = [
+      ("check", first(&format!("check = {{ gate = \"command_succeed\", run = \"{}\" }}", WAITS))),
+      ("build", first("check = { gate = \"agent_build\", run = \"exit 0\" }")),
+      ("when", first(&format!("when = \"{}\"\ncheck = {}", WAITS, PASS))),
+    ];
+    let begun = gates.map(|(gate, text)| {
+      let project = Project::new();
+      project.write("builder.sh", &format!("cat > build-brief.txt\n{}\n", WAITS));
+      project.start("ship", &text);
+      let running = project.spawn(&["go", "--saga", "ship"]);
+      assert!(eventually(|| project.root.join("asking").exists()), "the {} never began", gate);
+      (project, running, gate)
+    });
+    Vec::from(begun)
+  }
+
+  // Rewrites every pid saga recorded, as a process of another PID namespace finds them: naming nothing.
+  fn unseen_pids(project: &Project) {
+    for file in [".saga/state/ship.toml", ".saga/state/ship.runners"] {
+      let text = fs::read_to_string(project.root.join(file)).unwrap();
+      let lines: Vec<&str> = text.lines().map(|line| if line.starts_with("pid = ") { "pid = 4194305" } else { line }).collect();
+      assert!(lines.contains(&"pid = 4194305"), "{}", text);
+      project.write(file, &format!("{}\n", lines.join("\n")));
+    }
+  }
+
+  #[test]
+  fn status_tells_the_agent_to_go_once_the_run_of_a_gate_is_gone_and_changes_nothing() {
+    for (project, mut running, gate) in asking() {
+      has(&project.status("ship"), &format!("running: {}\n", gate));
+      running.child.kill().unwrap();
+      running.child.wait().unwrap();
+      let state = || fs::read_to_string(project.root.join(".saga/state/ship.toml")).unwrap();
+      let before = state();
+
+      let status = project.saga(&["status", "--saga", "ship"]);
+
+      assert_eq!((status.code, state() == before), (1, true), "{}", status.text);
+      has(&status.text, "Ship: running step 1 of 1\n");
+      lacks(&status.text, &format!("running: {}", gate));
+      assert!(status.text.ends_with("next: run saga go\n"), "{}", status.text);
+      project.write("ok", "");
+      has(&project.saga(&["go"]).text, "Ship: complete\n");
+    }
+  }
+
+  #[test]
+  fn status_leaves_a_review_that_outlives_its_run_in_flight_until_its_reviewer_ends() {
+    let project = shipping(&[("Judge it", REVIEW)]);
+    project.write("slow", "");
+    let mut running = project.spawn(&["go", "--saga", "ship"]);
+    assert!(eventually(|| project.root.join("reviewing").exists()), "no reviewer started");
+    running.child.kill().unwrap();
+    running.child.wait().unwrap();
+
+    let during = project.status("ship");
+    project.remove("slow");
+
+    has(&during, "running: review\n");
+    assert!(during.ends_with("next: stop\n"), "{}", during);
+    assert!(eventually(|| project.status("ship").ends_with("next: run saga go\n")), "{}", project.status("ship"));
+  }
+
+  #[test]
+  fn a_command_that_cannot_see_the_pid_of_a_live_gate_leaves_it_running() {
+    for (project, running, gate) in asking() {
+      unseen_pids(&project);
+
+      let status = project.status("ship");
+      let end = project.saga(&["end", "--reason", "done", "ship"]);
+      let stop = project.saga(&["stop", "--saga", "ship"]);
+      project.write("ok", "");
+      let ran = finished(running);
+
+      has(&status, &format!("running: {}\n", gate));
+      assert_eq!(end.code, 2, "{}", end.text);
+      has(&end.text, &format!("a {} of step 1 is running; wait for it to finish\n", gate));
+      has(&stop.text, &format!("Ship: pauses once the {} of step 1 finishes\n", gate));
+      lacks(&format!("{}{}", ran.text, project.status("ship")), "interrupted");
+    }
+  }
+
+  #[test]
+  fn a_saga_that_cannot_be_read_is_not_ended_under_a_live_gate_whose_pid_is_unseen() {
+    for (project, _running, gate) in asking() {
+      unseen_pids(&project);
+      let state = fs::read_to_string(project.root.join(".saga/state/ship.toml")).unwrap();
+      project.write(".saga/state/ship.toml", "broken");
+
+      let end = project.saga(&["end", "--reason", "broken", "ship"]);
+      project.write(".saga/state/ship.toml", &state);
+      project.write("ok", "");
+
+      assert_eq!(end.code, 2, "{}: {}", gate, end.text);
+      has(&end.text, "is running; wait for it to finish\n");
+    }
+  }
+}
+
 mod moved_sessions {
   use super::*;
 

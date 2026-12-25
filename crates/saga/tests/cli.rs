@@ -7388,6 +7388,7 @@ mod gates {
       project.write("go", "");
       assert!(wait_until(|| project.root.join("reviewed").exists()));
       wait_for_reviewer_gone(&project);
+      assert!(wait_until(|| !project.saga(&["status"]).text.contains("running: review")));
 
       project.saga(&["status", "--steps"]);
       project.saga(&["status", "--list"]);
@@ -7395,7 +7396,7 @@ mod gates {
       let unsettled = !fs::read_to_string(project.root.join(".saga/history/reviewed.log")).unwrap_or_default().contains("interrupted");
       let label = project.saga(&["stop"]);
 
-      assert!(current.contains("running: review"), "{}", current);
+      assert!(current.ends_with("next: run saga go\n"), "{}", current);
       assert!(unsettled);
       assert_eq!(label.code, 0, "{}", label.text);
       assert!(project.read(".saga/history/reviewed.log").contains("Review rejected on step 1: review interrupted"));

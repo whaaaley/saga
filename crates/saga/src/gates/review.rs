@@ -599,7 +599,11 @@ pub(crate) fn lease_held(path: &Path) -> bool {
   matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
 }
 
-fn take_driver_lease(name: &str) -> anyhow::Result<fs::File> {
+pub(crate) fn driven(name: &str) -> bool {
+  driver_lease(name).is_ok_and(|path| lease_held(&path))
+}
+
+pub(crate) fn take_driver_lease(name: &str) -> anyhow::Result<fs::File> {
   take_lease(&driver_lease(name)?, name)
 }
 
@@ -607,7 +611,7 @@ fn take_lease(path: &Path, name: &str) -> anyhow::Result<fs::File> {
   let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).with_context(|| format!("cannot open {}", path.display()))?;
   match file.try_lock() {
     Ok(()) => Ok(file),
-    Err(_) => Err(anyhow::anyhow!("another run is reviewing {}", name)),
+    Err(_) => Err(anyhow::anyhow!("another run is already running a gate of {}", name)),
   }
 }
 
@@ -619,7 +623,7 @@ fn vote_by_hash(output: &str, hash: &str) -> Option<Vote> {
 pub(crate) const INTERRUPTED: &str = "review interrupted";
 
 pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<(Answer, Judged)> {
-  if driver_lease(name).is_ok_and(|path| lease_held(&path)) {
+  if driven(name) {
     return None;
   }
   let late = gates::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
@@ -680,7 +684,6 @@ fn create_folder(folder: &Path) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::progression::types::Identity;
 
   #[test]
   fn a_reviewer_saga_could_not_record_is_stopped() {
@@ -702,15 +705,10 @@ mod tests {
 
     drop(first);
     let _ = fs::remove_file(&path);
-    assert_eq!(second.as_deref(), Some("another run is reviewing work"));
+    assert_eq!(second.as_deref(), Some("another run is already running a gate of work"));
   }
 
   fn attempt(answer: Option<Vote>) -> Attempt {
-    let supervisor = Identity {
-      pid: 1,
-      start: 1,
-      boot: String::from("boot"),
-    };
     Attempt {
       number: 1,
       gate: Gate::Review,
@@ -721,7 +719,6 @@ mod tests {
       work: String::new(),
       reviewer: String::from("sh b"),
       started: 0,
-      supervisor,
       runner: None,
       answer,
       judged: Judged::default(),

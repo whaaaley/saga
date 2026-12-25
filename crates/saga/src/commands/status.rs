@@ -1,6 +1,6 @@
 use crate::format::saga::{Chapter, Saga};
 use crate::format::{include, lint, version};
-use crate::gates::router;
+use crate::gates::{outcome, router};
 use crate::output::message::{self, Message};
 use crate::output::print::{self, Seen, Shown};
 use crate::output::texts::NO_SAGA;
@@ -60,6 +60,7 @@ fn view_words(names: &[String], view: View) -> anyhow::Result<Vec<&'static str>>
   let mut words = Vec::new();
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = store::load(name)?;
+    let state = outcome::as_it_stands(name, state);
     let shown = Shown { name, saga: &saga, state: &state };
     let seen = shown.seen();
     if index > 0 && matches!(view, View::Blocks | View::Steps) {
