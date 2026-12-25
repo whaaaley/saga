@@ -10,7 +10,6 @@ use std::rc::Rc;
 pub type Pressed = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub struct SignOffButtons {
-  pub rejectable: bool,
   pub busy: bool,
   pub on_press: Pressed,
   pub labels: (&'static str, &'static str),
@@ -70,8 +69,8 @@ fn button(accept: bool, large: bool, buttons: &SignOffButtons) -> AnyElement {
 }
 
 pub fn band_buttons(buttons: &SignOffButtons) -> AnyElement {
-  let row = div().flex_none().flex().items_start().gap_2().child(button(true, false, buttons));
-  row.children(buttons.rejectable.then(|| button(false, false, buttons))).into_any_element()
+  let pair = [true, false].map(|accept| button(accept, false, buttons));
+  div().flex_none().flex().items_start().gap_2().children(pair).into_any_element()
 }
 
 pub type Open = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -115,10 +114,8 @@ pub fn sign_off_dialog(shown: SignOffDialog, opacity: f32, on_close: Close) -> A
   let screens = shown.screens.map(|screens| div().id("dialog-screens").max_h(px(LINES_HEIGHT)).overflow_y_scroll().child(screens));
   let waiting = div().flex().flex_col().gap_2().child(title).child(dialog_lines(shown.lines)).children(listed).children(note).children(screens);
   let facts = (!shown.facts.is_empty()).then(|| facts_table(shown.facts));
-  let mut row = div().flex().gap_2().child(ringed(shown.focus == Focus::Accept, shown.buttons.accent, button(true, true, &shown.buttons)));
-  if shown.buttons.rejectable {
-    row = row.child(ringed(shown.focus == Focus::Reject, shown.buttons.accent, button(false, true, &shown.buttons)));
-  }
+  let pair = [true, false].map(|accept| ringed(shown.focus == Focus::on(accept), shown.buttons.accent, button(accept, true, &shown.buttons)));
+  let row = div().flex().gap_2().children(pair);
   let hint = div().flex().justify_center().text_size(px(12.)).text_color(rgb(MUTED)).child(shown.hint);
   let mut content = vec![waiting.into_any_element()];
   content.extend(facts);
@@ -202,7 +199,6 @@ mod tests {
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let buttons = |busy: bool| SignOffButtons {
-          rejectable: true,
           busy,
           on_press: Rc::new(|_, _, _| {}),
           labels: ("Reject", "Accept"),

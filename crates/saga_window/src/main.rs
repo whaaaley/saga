@@ -24,7 +24,7 @@ use crate::layout::Layout;
 use crate::list_rows::{LazyList, Placing};
 use crate::notices::{HeardPoll, Notices, Polled};
 use crate::parse::{ChapterLine, Mark, View};
-use crate::sign_off::{Answer, Busy, DialogTarget, Focus, Opened, SignOff, SignOffs, Waiting};
+use crate::sign_off::{Answer, Busy, DialogTarget, Focus, Opened, SignOff, SignOffs};
 use crate::sign_off_facts::ChapterFacts;
 use crate::socket::{Filed, StripRow};
 use crate::style::{AMBER, BACKGROUND, BLUE, GREEN, LINE, LINE_RATIO, MUTED, TEXT};
@@ -291,7 +291,7 @@ struct Signing {
   opened: Option<Opened>,
 }
 
-type DialogView = (String, Vec<String>, (&'static str, &'static str), bool);
+type DialogView = (String, Vec<String>, (&'static str, &'static str));
 
 impl SagaWindow {
   fn blank(focus: FocusHandle) -> SagaWindow {
@@ -519,7 +519,8 @@ impl SagaWindow {
       return sign_off::requested(&self.others, target).map(|(project, filed)| (project.clone(), filed.clone()));
     }
     let (tab, sign_off) = self.dialog_sign_off(target)?;
-    socket::pressed_request(socket::project_requests(&tab.project), &sign_off.accept).map(|filed| (tab.project, filed))
+    let filed = socket::project_requests(&tab.project).into_iter().find(|filed| filed.id == sign_off.id)?;
+    Some((tab.project, filed))
   }
 
   fn record_dismissal(&mut self, cx: &mut Context<Self>) {
@@ -542,9 +543,8 @@ impl SagaWindow {
   }
 
   fn waiting_tab(&self) -> Option<SagaTab> {
-    let waiting = |tab: &SagaTab| Some((tab.clone(), self.states.get(tab)?.sign_off.as_ref()?.waiting.step().is_none()));
-    let free = self.tabs.tabs.iter().filter(|tab| !self.busy.contains_key(tab));
-    free.filter_map(waiting).min_by_key(|(tab, complete)| (self.shown_tab() != Some(tab), *complete)).map(|(tab, _)| tab)
+    let asks = |tab: &&SagaTab| !self.busy.contains_key(tab) && self.states.get(tab).is_some_and(|state| state.sign_off.is_some());
+    self.tabs.tabs.iter().filter(asks).min_by_key(|tab| self.shown_tab() != Some(tab)).cloned()
   }
 
   fn open_dialog(&mut self, target: DialogTarget, focus: Focus, cx: &mut Context<Self>) {
@@ -573,32 +573,31 @@ impl SagaWindow {
         if fold.len() > 1 {
           let mut lines = vec![format!("{} {}", fold.len(), filed.title)];
           lines.extend(fold.iter().map(|filed| filed.title.clone()));
-          return Some((format!("{} REQUESTS FROM {}", fold.len(), filed.tool.to_uppercase()), lines, ("Reject all", "Accept all"), true));
+          return Some((format!("{} REQUESTS FROM {}", fold.len(), filed.tool.to_uppercase()), lines, ("Reject all", "Accept all")));
         }
         let mut lines = vec![filed.title.clone()];
         lines.extend(filed.detail.lines().filter(|line| !line.trim().is_empty()).map(String::from));
-        Some((sign_off::request_title(&filed.tool), lines, sign_off::LABELS, true))
+        Some((sign_off::request_title(&filed.tool), lines, sign_off::LABELS))
       }
       DialogTarget::Saga => {
         let (tab, sign_off) = self.shown_sign_off()?;
-        let mut lines = vec![sign_off::dialog_line(&sign_off.waiting, &tab.saga)];
+        let mut lines = vec![sign_off.title];
         if let Some(View::Saga { current: Some(current), .. }) = self.states.get(&tab).and_then(|shown| shown.view.as_ref()) {
           lines.extend(current.detail.iter().cloned());
         }
-        Some((sign_off::sign_off_title(&sign_off.waiting), lines, sign_off::LABELS, sign_off.reject.is_some()))
+        Some((sign_off::sign_off_title(sign_off.number), lines, sign_off::LABELS))
       }
     }
   }
 
   fn read_chapter_facts(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<ChapterFacts> {
-    let (tab, sign_off) = self.dialog_sign_off(target)?;
-    let Waiting::Step { number, title } = &sign_off.waiting else { return None };
+    let (tab, SignOff { number, title, .. }) = self.dialog_sign_off(target)?;
     let Some(View::Saga { status, .. }) = &self.states.get(&tab)?.view else { return None };
-    let waiting = status.chapters.iter().find(|line| line.number == *number)?;
+    let waiting = status.chapters.iter().find(|line| line.number == number)?;
     if waiting.mark != Some(Mark::User) {
       return None;
     }
-    let (chapter, label) = sign_off_facts::chapter_of(&status.chapters, *number)?;
+    let (chapter, label) = sign_off_facts::chapter_of(&status.chapters, number)?;
     let project = tab.project.clone();
     let opening = self.openings;
     cx.spawn(async move |this, cx| {
@@ -620,13 +619,12 @@ impl SagaWindow {
       reviews: sign_off_facts::reviews(&status.chapters, chapter),
       screenshot: None,
       design: None,
-      on_accept: sign_off_facts::on_accept(&status.chapters, *number),
+      on_accept: sign_off_facts::on_accept(&status.chapters, number),
     })
   }
 
   fn dialog_screens(&self, target: &DialogTarget, cx: &mut Context<Self>) -> Option<AnyElement> {
-    let (_, sign_off) = self.dialog_sign_off(target)?;
-    let number = sign_off.waiting.step()?;
+    let (_, SignOff { number, .. }) = self.dialog_sign_off(target)?;
     let (_, paths) = self.shown_state()?.screens.iter().find(|(shown, paths)| *shown == number && !paths.is_empty())?;
     Some(screens::screens_strip(number, paths, screen_opener(number, cx)))
   }
@@ -639,28 +637,25 @@ impl SagaWindow {
     if self.showing_shortcuts {
       return;
     }
-    let Some(target) = self.signing.as_ref().map(|signing| signing.target.clone()) else {
+    let Some(signing) = self.signing.as_mut() else {
       if self.switcher.is_none() {
         self.ring = focus::ring_moved(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref(), back);
         self.ring_bound = self.ring.as_ref().and_then(|(target, _)| self.bound(target));
         let ringed = self.ring.as_ref().and_then(|(target, _)| self.dialog_sign_off(target));
-        if let Some(number) = ringed.and_then(|(_, sign_off)| sign_off.waiting.step()) {
-          self.reveal_step(number, window, cx);
+        if let Some((_, sign_off)) = ringed {
+          self.reveal_step(sign_off.number, window, cx);
         }
         cx.notify();
       }
       return;
     };
-    let Some((_, _, _, rejectable)) = self.dialog_view(&target) else { return };
-    if let Some(signing) = self.signing.as_mut() {
-      signing.focus = sign_off::focus_moved(signing.focus, rejectable);
-    }
+    signing.focus = sign_off::focus_moved(signing.focus);
     cx.notify();
   }
 
-  fn focus_pairs(&self) -> Vec<(DialogTarget, bool)> {
-    let strip: Vec<DialogTarget> = self.shown_strip().iter().map(strip_target).collect();
-    focus::drawn_pairs(&strip, self.shown_sign_off().map(|(_, sign_off)| sign_off.reject.is_some()))
+  fn focus_pairs(&self) -> Vec<DialogTarget> {
+    let saga = self.shown_sign_off().map(|_| DialogTarget::Saga);
+    saga.into_iter().chain(self.shown_strip().iter().map(strip_target)).collect()
   }
 
   fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1418,24 +1413,20 @@ impl SagaWindow {
     status_bar::status_bar(event, note, self.raw, toggle)
   }
 
-  fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<(Waiting, SignOffButtons)> {
+  fn sign_off_buttons(&self, cx: &mut Context<Self>) -> Option<(usize, SignOffButtons)> {
     let (tab, sign_off) = self.shown_sign_off()?;
     let window = cx.entity();
     let seen = self.bound(&DialogTarget::Saga)?;
     let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_seen(seen.clone(), accept, cx)));
     let buttons = SignOffButtons {
-      rejectable: sign_off.reject.is_some(),
       busy: self.busy.contains_key(&tab),
       on_press,
       labels: sign_off::LABELS,
       row: None,
       ringed: self.ring_on(&DialogTarget::Saga),
-      accent: match sign_off.waiting {
-        Waiting::Step { .. } => AMBER,
-        Waiting::Complete => BLUE,
-      },
+      accent: AMBER,
     };
-    Some((sign_off.waiting, buttons))
+    Some((sign_off.number, buttons))
   }
 
   fn press_other(&mut self, project: PathBuf, filed: Filed, answer: Answer, cx: &mut Context<Self>) {
@@ -1585,7 +1576,6 @@ impl SagaWindow {
         tool,
         title,
         buttons: SignOffButtons {
-          rejectable: true,
           busy: self.others_pressing.is_some(),
           on_press,
           labels: row.labels,
@@ -1632,7 +1622,7 @@ impl SagaWindow {
       None => return self.nothing_drawn(),
     };
     let view = self.trouble.clone().map_or(view, View::Refused);
-    let (waiting, mut buttons) = self.sign_off_buttons(cx).unzip();
+    let asked = self.sign_off_buttons(cx);
     let (status, current, state) = match view {
       View::NotFound | View::NoSaga => return message::centered(SEARCH_PATH, MUTED, String::from("saga not found")),
       View::Refused(_) if self.raw && self.shown_preview().is_some() => {
@@ -1640,23 +1630,20 @@ impl SagaWindow {
       }
       View::Refused(reason) if self.shown_preview().is_some() => return message::refused_under(icons::TRIANGLE_PATH, &reason, true),
       View::Refused(reason) => {
-        let Some(buttons) = buttons else { return message::refused(&reason) };
+        let Some((_, buttons)) = asked else { return message::refused(&reason) };
         return message::refused_with_buttons(&reason, &buttons, failure);
       }
       View::Saga { status, current, state } => (status, current, state),
     };
     let complete = state.complete();
-    let line = waiting.as_ref().and_then(sign_off::header_line);
-    let signing = line.and_then(|line| Some((line, components::sign_off::band_buttons(&buttons.take()?))));
-    let taken = waiting.as_ref().and_then(Waiting::step).and_then(|number| Some((number, SignOffButtons { row: Some(number), ..buttons.take()? })));
-    let asking = taken.as_ref().map(|(number, _)| *number);
+    let asking = asked.as_ref().map(|(number, _)| *number);
     let mut lazy = self.lazy.borrow_mut();
     let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
     let columns = Columns {
       narrow,
       ..lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), cx)
     };
-    let row_buttons: HashMap<usize, SignOffButtons> = taken.into_iter().collect();
+    let row_buttons: HashMap<usize, SignOffButtons> = asked.into_iter().map(|(number, buttons)| (number, SignOffButtons { row: Some(number), ..buttons })).collect();
     let chaptered = lazy.rows.iter().any(|row| matches!(row, list_rows::ListRow::Header(_)));
     let selected = self.shown_tab().and_then(|tab| self.selected.get(tab).copied());
     let active = (!complete).then(|| parse::active_number(&status, complete));
@@ -1734,10 +1721,10 @@ impl SagaWindow {
       let kept = self.shown_tab().map(|tab| self.past_shown(tab, &status.chapters, parse::active_number(&status, complete))).unwrap_or_default();
       let past: Vec<std::sync::Arc<agent_output::AgentRun>> = kept.iter().map(|kept| kept.run.clone()).collect();
       let raw = raw_view::raw_view(said, &past, run, &mut self.raw_pane.borrow_mut());
-      let header = header::header(&status, state, signing);
+      let header = header::header(&status, state);
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
-    saga_view::saga_view(header::header(&status, state, signing), strip.take(), area, band, toasts.take())
+    saga_view::saga_view(header::header(&status, state), strip.take(), area, band, toasts.take())
   }
 
   fn list_width(&self, window_width: f32) -> f32 {
@@ -1901,7 +1888,7 @@ impl Render for SagaWindow {
       shown = shown.child(switcher::switcher_dialog(rows, selected, opacity, on_close.clone()));
     }
     if let Some(Signing { target, focus, .. }) = self.signing.clone()
-      && let Some((mut title, mut lines, labels, rejectable)) = self.dialog_view(&target)
+      && let Some((mut title, mut lines, labels)) = self.dialog_view(&target)
     {
       let mut note = None;
       let mut facts = Vec::new();
@@ -1918,7 +1905,6 @@ impl Render for SagaWindow {
       let window = cx.entity();
       let on_press: Pressed = Rc::new(move |accept, _, cx| window.update(cx, |this, cx| this.press_dialog(accept, cx)));
       let buttons = SignOffButtons {
-        rejectable,
         busy: false,
         on_press,
         labels,
@@ -2279,7 +2265,7 @@ impl SagaWindow {
     let mut now = Vec::new();
     for tab in &self.tabs.tabs {
       let sign_off = self.states.get(tab).and_then(|state| state.sign_off.as_ref());
-      now.extend(sign_off.and_then(|sign_off| questions::asked_by_run(tab, run_of(tab), sign_off)));
+      now.extend(sign_off.map(|sign_off| questions::asked_by_run(tab, run_of(tab), sign_off)));
     }
     let others: Vec<(PathBuf, Vec<Filed>)> = self.others.iter().map(|(project, filed)| (project.clone(), filed.clone())).collect();
     now.extend(questions::asked_by_requests(&others));

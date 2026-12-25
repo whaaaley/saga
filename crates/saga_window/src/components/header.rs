@@ -135,17 +135,17 @@ pub fn header_state(state: Lifecycle) -> (&'static str, u32) {
   }
 }
 
-pub fn header(status: &Status, state: Lifecycle, signing: Option<(String, AnyElement)>) -> impl IntoElement {
-  framed(status, parse::eyebrow(status), header_state(state), state.complete(), signing)
+pub fn header(status: &Status, state: Lifecycle) -> impl IntoElement {
+  framed(status, parse::eyebrow(status), header_state(state), state.complete())
 }
 
 pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
-  framed(status, eyebrow, ("PREVIEW", MUTED), false, None)
+  framed(status, eyebrow, ("PREVIEW", MUTED), false)
 }
 
 const TITLE_LINE: f32 = 28.;
 
-fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, signing: Option<(String, AnyElement)>) -> impl IntoElement {
+fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool) -> impl IntoElement {
   let state = div().text_color(rgb(color)).child(word);
   let name = chapter_row::clipped(status.name.clone(), rgb(BACKGROUND));
   let title = div()
@@ -163,26 +163,15 @@ fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), 
     .items_center()
     .gap_4()
     .child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD));
-  let mut shown = div()
+  div()
     .flex()
     .flex_col()
     .gap(px(20.))
     .px(px(EDGE))
     .pt(px(16.))
     .pb(px(20.))
-    .child(div().flex().justify_between().items_end().gap_4().child(title).child(side));
-  if let Some((line, buttons)) = signing {
-    shown = shown.child(
-      div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .child(div().flex_1().min_w(px(0.)).text_color(rgb(AMBER)).child(line))
-        .child(div().flex_none().child(buttons)),
-    );
-  }
-  shown.child(segments(status, complete))
+    .child(div().flex().justify_between().items_end().gap_4().child(title).child(side))
+    .child(segments(status, complete))
 }
 
 #[cfg(test)]
@@ -271,27 +260,12 @@ mod tests {
       let preview = div()
         .debug_selector(|| String::from("preview"))
         .child(preview_header(&shown, String::from("PREVIEW / 4 STEPS / 0 WEAK CHECKS / NOTHING STARTED")));
-      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, None));
+      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User));
       div().w(px(720.)).child(preview).child(waiting).into_any_element()
     });
 
     let (preview, waiting) = (cx.debug_bounds("preview").unwrap(), cx.debug_bounds("waiting").unwrap());
     assert_eq!(preview.size, waiting.size);
-  }
-
-  #[gpui::test]
-  fn a_long_sign_off_line_wraps_and_leaves_its_buttons_whole(cx: &mut gpui::TestAppContext) {
-    let cx = cx.add_empty_window();
-    let status = parse::parse_status(RELEASED);
-    let line = "Show the user the design, make every test pass and leave the tree formatted and lint-clean ".repeat(2);
-    let buttons = div().w(px(150.)).h(px(28.)).debug_selector(|| String::from("buttons")).into_any_element();
-
-    cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(720.), px(900.)), move |_, _| {
-      div().w(px(720.)).child(header(&status, Lifecycle::User, Some((line, buttons)))).into_any_element()
-    });
-
-    let shown = cx.debug_bounds("buttons").unwrap();
-    assert_eq!((shown.size.width, shown.right()), (px(150.), px(720. - EDGE)));
   }
 
   const SKIPPED: &str = "Plan\nmilestone 1: Release\nchapter 1: Build\n  passed  1. Build it\n  skipped 2. Time it\n    reason   nothing from: true\nchapter 2: Benchmarks\n  skipped 3. Run them\n    reason   nothing from: true\nmilestone 2: Again\nchapter 3: Next\n  active  4. Grow it\n";

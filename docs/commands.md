@@ -67,7 +67,7 @@ A started saga is always in exactly one of five states:
 
 - A saga or chapter file may declare `version = 1`, the saga format it is written for. `SAGA_VERSION` in `crates/saga_format/src/version.rs` sets it, and every library file declares it.
 - A file declaring another version exits 2 at any command with `<path> declares saga version <n>, but this saga reads version <m>: update the file first`.
-- The window draws no steps for a saga the CLI refuses to read, such as one whose file declares no version or another one. Its tab shows only the refusal and, while a `saga end` waits for the user's answer, that request's buttons, so the request can always be answered in the window. With no refusal and no request to show there is no tab.
+- The window draws no steps for a saga the CLI refuses to read, such as one whose file declares no version or another one. Its tab shows only the refusal.
 
 ### The `next:` line
 
@@ -112,7 +112,7 @@ The hint follows the state the output leaves, refusals and failures included:
 | stopped on the user's reason, on any other step | the hint of the gate it runs |
 | stopped for the user | `hint: the user answers this in the window` |
 | paused | `hint: saga go --saga <name> takes it up again where it stopped` |
-| a command left it complete | `hint: the saga is complete; saga end --reason <text> <name> clears it` |
+| a command left it complete | `hint: the saga is complete; add the next chapter at its end, then run saga go` |
 | a refusal, exit 2, after the reason | `hint: run saga status to see every started saga` |
 | `init` | `hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>` |
 | `end` | `hint: saga status shows what else is started` |

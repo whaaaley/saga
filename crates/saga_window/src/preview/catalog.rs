@@ -38,7 +38,7 @@ use crate::parse::Mark;
 use crate::preview::stress;
 use crate::preview::stress::{Arriving, Sweep};
 use crate::preview::text_field::{TextField, text_field};
-use crate::sign_off::{Focus, Waiting};
+use crate::sign_off::Focus;
 use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT};
 use crate::tabs::{FirstRead, SagaTab, bar_share};
 use crate::toasts::{TOAST_TOP, ToastKind};
@@ -127,7 +127,6 @@ fn padded() -> Div {
 
 fn buttons(labels: (&'static str, &'static str), accent: u32) -> SignOffButtons {
   SignOffButtons {
-    rejectable: true,
     busy: false,
     on_press: Rc::new(|_, _, _| {}),
     labels,
@@ -141,8 +140,8 @@ fn accepting(accent: u32) -> SignOffButtons {
   buttons(("Reject", "Accept"), accent)
 }
 
-fn saga_header(saga: &Saga, signing: Option<(String, AnyElement)>) -> AnyElement {
-  header::header(&saga.status, saga.state, signing).into_any_element()
+fn saga_header(saga: &Saga) -> AnyElement {
+  header::header(&saga.status, saga.state).into_any_element()
 }
 
 fn columns_in(width: f32, saga: &Saga, cx: &App) -> Columns {
@@ -251,14 +250,6 @@ fn synced(saga: &Saga, from_top: bool) -> LazyList {
   lazy
 }
 
-fn signing(waiting: &Waiting) -> Option<(String, AnyElement)> {
-  let shown = SignOffButtons {
-    rejectable: *waiting != Waiting::Complete,
-    ..accepting(BLUE)
-  };
-  crate::sign_off::header_line(waiting).map(|line| (line, sign_off::band_buttons(&shown)))
-}
-
 fn status_line(event: Option<(&str, u64)>, raw: bool) -> AnyElement {
   let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default();
   let event = event.map(|(said, ago)| (now.saturating_sub(ago * 1000), String::from(said)));
@@ -274,26 +265,25 @@ fn request_row(tool: &str, title: &str, labels: (&'static str, &'static str), bu
 }
 
 fn saga_views() -> Vec<State> {
-  let view_in = |width, name, code, status, current, waiting: Option<Waiting>, requested: bool, event: &'static str| {
+  let view_in = |width, name, code, status, current, requested: bool, event: &'static str| {
     let saga = samples::saga(code, status, current);
     let lazy = synced(&saga, true);
     let scroll = Scroll::new(rgb(LINE));
     state(name, width, Some(760.), move |_, cx| {
       let band = saga_band(width, &saga, &scroll, band_input(&saga), cx);
-      let header = saga_header(&saga, waiting.as_ref().and_then(signing));
+      let header = saga_header(&saga);
       let strip = requested.then(|| requests::requests_strip(vec![request_row("canon", "new rule: quote every value", ("Reject", "Accept"), false)], None));
       let view = saga_view::saga_view(header, strip, list_area(&saga, &lazy, columns_in(width, &saga, cx)), band, None);
       div().size_full().flex().flex_col().child(view).child(status_line(Some((event, 240)), false)).into_any_element()
     })
   };
-  let view = |name, code, status, current, waiting, requested, event| view_in(COLUMN, name, code, status, current, waiting, requested, event);
+  let view = |name, code, status, current, requested, event| view_in(COLUMN, name, code, status, current, requested, event);
   vec![
     view(
       "In progress",
       1,
       samples::RUNNING,
       samples::RUNNING_CURRENT,
-      None,
       false,
       "Review rejected on step 6: 1. tests/export.rs:77: No test covers a value holding a comma and a quote.",
     ),
@@ -302,14 +292,13 @@ fn saga_views() -> Vec<State> {
       1,
       samples::RUNNING,
       samples::RUNNING_CURRENT,
-      None,
       true,
       "Review rejected on step 6: 1. tests/export.rs:77: No test covers a value holding a comma and a quote.",
     ),
-    view("Waiting on you", 3, samples::ASKED, samples::ASKED_CURRENT, None, false, "Step 1 waits for the user: sign-off"),
-    view("Complete", 0, samples::COMPLETE, "complete\n", Some(Waiting::Complete), false, "Saga complete"),
-    view_in(420., "Waiting on you in a small window", 3, samples::ASKED, samples::ASKED_CURRENT, None, false, "Step 1 waits for the user: sign-off"),
-    view_in(420., "A rejected review in a small window", 1, samples::RUNNING, samples::RUNNING_CURRENT, None, false, "Review rejected on step 6"),
+    view("Waiting on you", 3, samples::ASKED, samples::ASKED_CURRENT, false, "Step 1 waits for the user: sign-off"),
+    view("Complete", 0, samples::COMPLETE, "complete\n", false, "Saga complete"),
+    view_in(420., "Waiting on you in a small window", 3, samples::ASKED, samples::ASKED_CURRENT, false, "Step 1 waits for the user: sign-off"),
+    view_in(420., "A rejected review in a small window", 1, samples::RUNNING, samples::RUNNING_CURRENT, false, "Review rejected on step 6"),
     raw_saga_view(),
     covered_saga_view(),
   ]
@@ -444,7 +433,7 @@ fn covered_saga_view() -> State {
     let area = list_area(&saga, &lazy, columns::list_columns(cx, chapters)).children(pill);
     let nothing: toasts::Dismissed = Rc::new(|_, _, _| {});
     let toast = toasts::toast_stack(vec![toast_card(1, ToastKind::Waiting, "Step waiting for you", "saga: release", true)], TOAST_TOP, nothing.clone(), nothing);
-    let view = saga_view::saga_view(saga_header(&saga, None), None, area, band, Some(toast));
+    let view = saga_view::saga_view(saga_header(&saga), None, area, band, Some(toast));
     div()
       .size_full()
       .flex()
@@ -460,7 +449,7 @@ fn raw_saga_view() -> State {
   let (pane, run) = (RefCell::new(RawPane::new()), raw_run(samples::REVIEW_LOG));
   state("Raw on", COLUMN, Some(760.), move |_, _| {
     let raw = raw_view::raw_view(samples::RUNNING_CURRENT, &[], run.as_ref(), &mut pane.borrow_mut());
-    let view = saga_view::saga_view(saga_header(&saga, None), None, raw, div(), None);
+    let view = saga_view::saga_view(saga_header(&saga), None, raw, div(), None);
     div()
       .size_full()
       .flex()
@@ -474,17 +463,13 @@ fn raw_saga_view() -> State {
 fn headers() -> Vec<State> {
   let plain = |name, code, status, current| {
     let saga = samples::saga(code, status, current);
-    state(name, COLUMN, None, move |_, _| saga_header(&saga, None))
-  };
-  let signed = |name, waiting: Waiting, code, status, current| {
-    let saga = samples::saga(code, status, current);
-    state(name, COLUMN, None, move |_, _| saga_header(&saga, signing(&waiting)))
+    state(name, COLUMN, None, move |_, _| saga_header(&saga))
   };
   vec![
     plain("In progress", 1, samples::RUNNING, samples::RUNNING_CURRENT),
     plain("Waiting on you", 3, samples::ASKED, samples::ASKED_CURRENT),
     plain("Paused", 1, samples::RUNNING, samples::PAUSED_CURRENT),
-    signed("Complete, waiting on your sign-off", Waiting::Complete, 0, samples::COMPLETE, "complete\n"),
+    plain("Complete", 0, samples::COMPLETE, "complete\n"),
   ]
 }
 
@@ -661,13 +646,6 @@ fn step_details() -> Vec<State> {
     rows_state("Fixes: done, active, locked and stopped", samples::FIXES, "", |_| {}),
     rows_state("Inside a chapter", samples::RUNNING, samples::RUNNING_CURRENT, |_| {}),
   ]
-}
-
-fn sign_off_step() -> Waiting {
-  Waiting::Step {
-    number: 9,
-    title: String::from("Show the user the running window"),
-  }
 }
 
 fn stopped_steps() -> Vec<State> {
@@ -1016,10 +994,10 @@ fn facts() -> Vec<Fact> {
   ]
 }
 
-fn sign_off_dialog(waiting: Waiting, lines: &[&str], focus: Focus) -> SignOffDialog {
+fn sign_off_dialog(lines: &[&str], focus: Focus) -> SignOffDialog {
   let labels = crate::sign_off::LABELS;
   SignOffDialog {
-    title: crate::sign_off::sign_off_title(&waiting),
+    title: crate::sign_off::sign_off_title(9),
     source: Some(String::from("saga / work")),
     lines: words(lines),
     listed: Vec::new(),
@@ -1030,16 +1008,6 @@ fn sign_off_dialog(waiting: Waiting, lines: &[&str], focus: Focus) -> SignOffDia
     hint: crate::sign_off::dialog_hint(labels, focus),
     buttons: buttons(labels, BLUE),
   }
-}
-
-fn asking(waiting: fn() -> Waiting, focus: Focus) -> Box<dyn Fn() -> SignOffDialog> {
-  Box::new(move || sign_off_dialog(waiting(), &[&crate::sign_off::dialog_line(&waiting(), "csv-export")], focus))
-}
-
-fn complete_dialog() -> SignOffDialog {
-  let mut complete = asking(|| Waiting::Complete, Focus::Accept)();
-  complete.buttons.rejectable = false;
-  complete
 }
 
 fn text_fields() -> Vec<State> {
@@ -1165,7 +1133,7 @@ fn sign_off_dialogs() -> Vec<State> {
         source: Some(String::from("saga / work")),
         note: Some(String::from("Step 9: Show the user the running window")),
         facts: facts(),
-        ..sign_off_dialog(sign_off_step(), &["Write the rows"], Focus::Accept)
+        ..sign_off_dialog(&["Write the rows"], Focus::Accept)
       }),
     ),
     shown(
@@ -1173,10 +1141,10 @@ fn sign_off_dialogs() -> Vec<State> {
       680.,
       Box::new(move || SignOffDialog {
         screens: Some(screens::screens_strip(1, &pictures, Rc::new(|_, _, _| {}))),
-        ..sign_off_dialog(sign_off_step(), &["Show the user the running window"], Focus::Accept)
+        ..sign_off_dialog(&["Show the user the running window"], Focus::Accept)
       }),
     ),
-    shown("Reject chosen", 320., asking(sign_off_step, Focus::Reject)),
+    shown("Reject chosen", 320., Box::new(|| sign_off_dialog(&["Show the user the running window"], Focus::Reject))),
     shown(
       "Several requests at once",
       420.,
@@ -1188,11 +1156,10 @@ fn sign_off_dialogs() -> Vec<State> {
           listed: words(&["new rule: quote every value", "new rule: header row first", "new rule: one column per file"]),
           hint: crate::sign_off::dialog_hint(labels, Focus::Accept),
           buttons: buttons(labels, BLUE),
-          ..sign_off_dialog(sign_off_step(), &["3 new rule: quote every value"], Focus::Accept)
+          ..sign_off_dialog(&["3 new rule: quote every value"], Focus::Accept)
         }
       }),
     ),
-    shown("A complete saga", 320., Box::new(complete_dialog)),
   ]
 }
 
@@ -1263,9 +1230,8 @@ fn pills() -> Vec<State> {
 fn button_rows() -> Vec<State> {
   let shown = |name, made: fn() -> SignOffButtons| state(name, COLUMN, None, move |_, _| padded().child(sign_off::band_buttons(&made())).into_any_element());
   vec![
-    shown("In the header", || accepting(BLUE)),
+    shown("On a request", || accepting(BLUE)),
     shown("On a waiting step", || accepting(AMBER)),
-    shown("A complete saga, with nothing to reject", || SignOffButtons { rejectable: false, ..accepting(BLUE) }),
     shown("Accept ringed", || SignOffButtons { ringed: Some(true), ..accepting(AMBER) }),
     shown("Reject ringed", || SignOffButtons { ringed: Some(false), ..accepting(AMBER) }),
     shown("Pressed", || SignOffButtons { busy: true, ..accepting(AMBER) }),
@@ -1325,7 +1291,7 @@ pub(crate) const COLORS: [(&str, u32, &str); 18] = [
   ("LIT", style::LIT, "a selected step, a toast under the pointer"),
   ("MUTED", style::MUTED, "labels and locked steps"),
   ("TEXT", style::TEXT, "text"),
-  ("BLUE", style::BLUE, "active, running, the header's Accept, a diff's line numbers"),
+  ("BLUE", style::BLUE, "active, running, a request's Accept, a diff's line numbers"),
   ("GREEN", style::GREEN, "passed, a diff's added lines"),
   ("AMBER", style::AMBER, "waiting on you"),
   ("RED", style::RED, "failed, a diff's removed lines"),

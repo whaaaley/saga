@@ -335,7 +335,7 @@ Each step's row shows its number, icon and title:
 - While a fix runs, the fixes sit as a small cycle under the active row, the running fix highlighted.
 - The rows sit with no gap between them, each holding its own space above and below as inner padding.
 - Each row with a spinner, which is each active step's row, is drawn on a subtle background in the border color. It covers that padding and runs from the window's left edge to its right, tying the label, number, title and mark into one line.
-- No other row is highlighted, waiting, rejected, failed and end-asked rows included. An active row's fixes and findings sit below the highlight.
+- No other row is highlighted, waiting, rejected and failed rows included. An active row's fixes and findings sit below the highlight.
 - Each row ends with a muted mark and its gate, read from `saga status --marks`, every mark lined up in one column wide enough for the longest. It tells you which kind of lock a step is behind and who holds its key.
 
 | Mark | Gate | Steps |
@@ -629,19 +629,19 @@ Each runs `saga accept --id <id>` or `saga reject --id <id> <reason>` in the sag
 | --- | --- |
 | waits for a sign-off | Accept and Reject under the title in the step's own row |
 | has a stuck step | the step's chapter label, number and title in red with a red warning circle, and no button, since the agent goes on from it |
-| is complete | `Saga complete: Accept closes it` in the header, in amber, with Accept beside it; there is no Reject, since nothing is left to refuse |
+| is complete | `COMPLETE` in the header and no button, since it waits for its next chapter |
 
-- Accept on a complete saga runs `saga end --reason complete --run <id> <name>`, which keeps the run under `.saga/completed/`, and closes its tab.
+- A complete saga keeps its place and its tab. A step added at its end carries on in the same run, and only `saga end` takes it away.
 - A saga whose file `saga status` refuses, its read exiting 2, keeps its tab, shows only the refusal and draws no steps.
 
 ### What a press does
 
-- Accept runs its command at the click, with no dialog, since the click is the sign-off. That holds wherever it sits: a stopped step's row, the header or the requests strip.
+- Accept runs its command at the click, with no dialog, since the click is the sign-off. That holds wherever it sits: a stopped step's row or the requests strip.
 - Once an Accept has passed its step, the window runs `saga go --saga <name> --carry-on` in the background, so the saga goes on at once, whether or not an agent is there. It keeps no output of that run and shows how it goes as it shows any other.
 - Reject runs its command at one press too, sending the reason `ask the user in the chat what to change`. The window holds buttons only and no text field, so the user tells the agent the rest in the chat.
 - The window runs each command directly, in the saga's project folder. The saga's name, its run id, the request's id and the reason are each passed as one argument, never through a shell.
 - A step the user rejected is the agent's again. It draws as any active step does, with the reason as its open finding.
-- While a button's command runs, every sign-off button of that saga shows busy and takes no clicks: on its header, the stopped step's row and the sign-off dialog. Enter does nothing for that saga, and Ctrl+Enter passes it over.
+- While a button's command runs, every sign-off button of that saga shows busy and takes no clicks: on the stopped step's row and in the sign-off dialog. Enter does nothing for that saga, and Ctrl+Enter passes it over.
 - A busy button is drawn on the quiet `LINE` fill with its label in the muted color, with no opacity and no spinner, as `.saga/design/consistency.png` draws.
 - The command stays bound to the project, saga, run and step it was started for, whichever tab is shown meanwhile.
 - The buttons return once the command exits and the next poll of that saga finishes, so they act on what that poll shows.
@@ -660,8 +660,8 @@ When it opens:
 - A new row in the requests strip opens the same dialog for that row. One that arrives while another dialog is open waits until that one closes.
 - Requests already waiting when the window opens open no dialog.
 - A press of the user's that fails shows its failed toast and leaves the question its buttons, with no second dialog.
-- Ctrl+Enter opens the dialog for what the shown saga asks: its question, or closing it once it is complete.
-- When the shown saga asks nothing, or the log shows, Ctrl+Enter shows the first tab from the left whose saga waits on the user, and opens its dialog. A question comes before closing a complete saga.
+- Ctrl+Enter opens the dialog for the question the shown saga asks.
+- When the shown saga asks nothing, or the log shows, Ctrl+Enter shows the first tab from the left whose saga waits on the user, and opens its dialog.
 
 What it holds:
 
@@ -671,9 +671,8 @@ What it holds:
 | --- | --- | --- |
 | a step's sign-off | `STEP <n>` and its title | Accept and Reject |
 | another tool's request | `REQUEST FROM <TOOL>` and the request's title | the request's own labels |
-| a complete saga | `COMPLETE` and the saga's name | Accept |
 
-- A muted line under the title names where the request comes from: `<folder> / <saga>` for a saga's sign-off or accept, and `<folder> / <tool>` for another tool's request. `<folder>` is the name of the project's folder as the tab switcher names it. A saga or tool named as its project's folder is named once, as `canon` for the `canon` saga of the `canon` folder.
+- A muted line under the title names where the request comes from: `<folder> / <saga>` for a saga's sign-off, and `<folder> / <tool>` for another tool's request. `<folder>` is the name of the project's folder as the tab switcher names it. A saga or tool named as its project's folder is named once, as `canon` for the `canon` saga of the `canon` folder.
 - Its hint reads `Tab and Shift+Tab choose, Enter presses <focused label>, Esc closes`.
 
 How it is answered:
@@ -721,7 +720,7 @@ The switcher, opened by Ctrl+P:
 - Ctrl+H and Ctrl+L show the tab to the left and right, and with Shift move the shown tab, each wrapping from one end of the bar to the other as tmux does. A move across the end swaps the shown tab with the one there.
 - Ctrl+PageUp and Ctrl+PageDown do the same as Ctrl+H and Ctrl+L, with Shift too, and Ctrl+1 and Ctrl+9 show the first and last tab, all as Chrome's tab keys do. Ctrl+W closes the shown tab as its X does.
 - Space and Shift+Space, or PageDown and PageUp, glide the list down and up by the part of the view below its top gradient, its height less the gradient's, stopping at either end.
-- With no dialog open, Tab and Shift+Tab move a focus ring through every button in the window, top to bottom, wrapping at either end: the header's sign-off pair, then the stopped row's pair, then the requests strip's pairs. The tab bar takes no focus, and the list glides so the ringed button stays in view.
+- With no dialog open, Tab and Shift+Tab move a focus ring through every button in the window, top to bottom, wrapping at either end: the stopped row's pair, then the requests strip's pairs. The tab bar takes no focus, and the list glides so the ringed button stays in view.
 - The ring is two pixels wide and three out from its button, in the color of the primary button of its pair: amber beside an amber Accept and blue beside a blue one, on both buttons of that pair. The dialog's ring follows the same rule.
 - Enter runs the ringed button exactly as its click does.
 - A click anywhere, a read that removes the ringed button, a tab switch, a new run or a new decision at the ringed place clears the ring until the next Tab. Enter therefore never presses a sign-off the ring was not placed on.

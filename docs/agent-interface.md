@@ -213,7 +213,7 @@ since your last answer:
   reviewed 11. Review the change (approved)
   passed 12. Commit the work
 
-hint: the saga is complete; saga end --reason <text> <name> clears it
+hint: the saga is complete; add the next chapter at its end, then run saga go
 skill: read saga's SKILL.md before acting on this output
 ```
 
@@ -533,18 +533,18 @@ The saga's history events after sequence `<seq>` of run `<run>`, one per line as
 
 ### `saga end --reason <text> [--run <id>] <name>`
 
-Finishes a saga for good, always a whole one. A complete saga ends at once (exit 0, `ended <name>`). Any other becomes a request the user answers (exit 3).
+Finishes a saga for good, always a whole one, and keeps its run. Run it only when the user asks for a reset, since a complete saga waits for its next chapter. Exit 0, or 2 when no such saga is started or a gate of it runs.
 
 ```text
-end of feature waits for the user
+ended feature
 ```
 
 ### `saga restore [--run <id>] <name>`
 
-Asks the user to bring back a kept run. Exit 3 while it waits, and 2 when the saga is started or no kept run matches.
+Brings back a kept run and prints its block. Exit 0, or 2 when the saga is started or no kept run matches.
 
 ```text
-restore of feature run 2 waits for the user
+restored feature run 2
 ```
 
 ### `saga issues`

@@ -65,7 +65,7 @@ The first step passes when the script really prints `hello`. The second passes w
 
 **3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Keep going until the saga is complete."
 
-**4. Click the amber line** the window shows once a step waits for you, and press Accept. That's a finished saga.
+**4. Click the amber line** the window shows once a step waits for you, and press Accept. That finishes the saga. It keeps its place and its tab, so your agent adds your next piece of work at its end and carries on.
 
 ### Build from source
 
@@ -277,6 +277,9 @@ No chapter is built into `saga`, so `tdd` is found once you have copied the [sta
 
 A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the next `saga go` takes the change and goes on.
 saga does not ask you before it takes a change.
+
+A finished saga waits for more. It keeps its tab, and a step added at its end carries on in the same run. Only `saga end` takes it away, keeping its record.
+
 To approve edits to certain files, such as a saga's own TOML, [set up countersign](docs/setup.md#countersign-for-files-that-matter), a separate tool whose questions appear in the saga window.
 
 ### Commands

@@ -35,7 +35,6 @@ mod tests {
       tool: String::from("other, demo"),
       title: String::from(title),
       buttons: SignOffButtons {
-        rejectable: true,
         busy: false,
         on_press: Rc::new(|_, _, _| {}),
         labels: ("Reject", "Accept"),

@@ -6,7 +6,7 @@ pub(crate) const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting o
 
 pub(crate) const REFUSED_HINT: &str = "run saga status to see every started saga";
 
-pub(crate) const COMPLETE_HINT: &str = "the saga is complete; saga end --reason <text> <name> clears it";
+pub(crate) const COMPLETE_HINT: &str = "the saga is complete; add the next chapter at its end, then run saga go";
 
 pub(crate) const ENDED_HINT: &str = "saga status shows what else is started";
 

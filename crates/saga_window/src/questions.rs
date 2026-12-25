@@ -60,13 +60,12 @@ impl Met {
   }
 }
 
-pub(crate) fn asked_by_run(tab: &SagaTab, run: u64, sign_off: &SignOff) -> Option<Asked> {
-  let (id, _) = socket::pressed(&sign_off.accept)?;
-  Some(Asked {
+pub(crate) fn asked_by_run(tab: &SagaTab, run: u64, sign_off: &SignOff) -> Asked {
+  Asked {
     asker: Asker::Run { tab: tab.clone(), run },
     target: DialogTarget::Saga,
-    id: String::from(id),
-  })
+    id: sign_off.id.clone(),
+  }
 }
 
 pub(crate) fn asked_by_requests(others: &[(PathBuf, Vec<Filed>)]) -> Vec<Asked> {
@@ -214,21 +213,10 @@ mod tests {
   }
 
   #[test]
-  fn a_complete_saga_asks_nothing_so_opens_no_dialog() {
-    let sign_off = SignOff {
-      waiting: crate::sign_off::Waiting::Complete,
-      accept: fixtures::args(&["end", "--reason", "complete", "--run", "7", "a"]),
-      reject: None,
-    };
-
-    assert_eq!(asked_by_run(&fixtures::tab("/p", "a"), 7, &sign_off), None);
-  }
-
-  #[test]
   fn a_run_asks_by_its_question_s_id() {
     let expected = Asked { asker: run("a", 7), ..asked("a", "91b7") };
 
-    assert_eq!(asked_by_run(&fixtures::tab("/p", "a"), 7, &fixtures::review_sign_off()), Some(expected));
+    assert_eq!(asked_by_run(&fixtures::tab("/p", "a"), 7, &fixtures::review_sign_off()), expected);
   }
 
   #[test]

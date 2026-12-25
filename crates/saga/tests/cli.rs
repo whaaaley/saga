@@ -6876,7 +6876,7 @@ mod hints {
     let run = project.review("approve");
 
     assert_eq!(run.code, 0, "{}", run.text);
-    let expected = format!("hint: the saga is complete; saga end --reason <text> <name> clears it\n{}", SKILL);
+    let expected = format!("hint: the saga is complete; add the next chapter at its end, then run saga go\n{}", SKILL);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -6903,7 +6903,7 @@ mod hints {
     let run = project.decide(&project.held_request(), "accept");
 
     assert_eq!(run.code, 0, "{}", run.text);
-    let expected = format!("hint: the saga is complete; saga end --reason <text> <name> clears it\n{}", SKILL);
+    let expected = format!("hint: the saga is complete; add the next chapter at its end, then run saga go\n{}", SKILL);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 

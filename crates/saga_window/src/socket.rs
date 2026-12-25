@@ -348,13 +348,6 @@ mod tests {
   }
 
   #[test]
-  fn the_drop_closing_a_complete_saga_is_no_press() {
-    let command: Vec<String> = ["end", "--reason", "complete", "--run", "4", "demo"].map(String::from).to_vec();
-
-    assert_eq!(pressed(&command), None);
-  }
-
-  #[test]
   fn a_tool_exiting_zero_acted() {
     assert_eq!(press_outcome(&fixtures::exited(0, "")), "acted");
   }

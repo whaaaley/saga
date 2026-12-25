@@ -1,7 +1,7 @@
 use crate::notices;
 use crate::notices::{Notices, ProjectPoll, RunKey, Seen};
 use crate::parse::{ChapterLine, Label, Run, Status, Step, StepLabel, View};
-use crate::sign_off::{Busy, Pressing, SignOff, Standing, Waiting};
+use crate::sign_off::{Busy, Pressing, SignOff, Standing};
 use crate::sound::Ding;
 use crate::tabs::{Lifecycle, Listed, SagaTab, SagaTabs};
 use crate::{parse, sound};
@@ -237,8 +237,8 @@ pub(crate) fn failed_run() -> Run {
 
 pub(crate) fn review_sign_off() -> SignOff {
   SignOff {
-    waiting: Waiting::Step { number: 2, title: String::from("Show it") },
-    accept: args(&["accept", "--id", "91b7"]),
-    reject: Some(String::from("91b7")),
+    number: 2,
+    title: String::from("Show it"),
+    id: String::from("91b7"),
   }
 }

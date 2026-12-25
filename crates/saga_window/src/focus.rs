@@ -2,21 +2,8 @@ use crate::sign_off::DialogTarget;
 
 pub(crate) type Ringed = (DialogTarget, bool);
 
-pub(crate) fn drawn_pairs(strip: &[DialogTarget], saga: Option<bool>) -> Vec<(DialogTarget, bool)> {
-  let mut pairs: Vec<(DialogTarget, bool)> = saga.map(|rejectable| (DialogTarget::Saga, rejectable)).into_iter().collect();
-  pairs.extend(strip.iter().map(|target| (target.clone(), true)));
-  pairs
-}
-
-pub(crate) fn focus_order(pairs: &[(DialogTarget, bool)]) -> Vec<Ringed> {
-  let mut order = Vec::new();
-  for (target, rejectable) in pairs {
-    order.push((target.clone(), true));
-    if *rejectable {
-      order.push((target.clone(), false));
-    }
-  }
-  order
+pub(crate) fn focus_order(pairs: &[DialogTarget]) -> Vec<Ringed> {
+  pairs.iter().flat_map(|target| [true, false].map(|accept| (target.clone(), accept))).collect()
 }
 
 pub(crate) fn ring_moved(order: &[Ringed], ringed: Option<&Ringed>, back: bool) -> Option<Ringed> {
@@ -76,7 +63,7 @@ mod tests {
   }
 
   fn order() -> Vec<Ringed> {
-    focus_order(&drawn_pairs(&[request("a1")], Some(true)))
+    focus_order(&[DialogTarget::Saga, request("a1")])
   }
 
   #[test]
@@ -84,12 +71,6 @@ mod tests {
     let expected = vec![(DialogTarget::Saga, true), (DialogTarget::Saga, false), (request("a1"), true), (request("a1"), false)];
 
     assert_eq!(order(), expected);
-  }
-
-  #[test]
-  fn the_ring_skips_a_missing_reject_and_a_saga_that_asks_nothing() {
-    assert_eq!(focus_order(&drawn_pairs(&[], Some(false))), vec![(DialogTarget::Saga, true)]);
-    assert_eq!(drawn_pairs(&[request("a1")], None), vec![(request("a1"), true)]);
   }
 
   #[test]
