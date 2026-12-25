@@ -7,7 +7,7 @@ pub fn is_listed(project: &std::path::Path, name: &str) -> bool {
   let Some(toml::Value::String(file)) = state.get("saga") else { return false };
   let Ok(text) = std::fs::read_to_string(project.join(file)) else { return false };
   let Ok(saga) = text.parse::<toml::Table>() else { return true };
-  saga.get("version") == Some(&toml::Value::Integer(SAGA_VERSION))
+  saga.get("version").is_none_or(|version| *version == toml::Value::Integer(SAGA_VERSION))
 }
 
 pub fn build_version(tag: Option<&str>) -> String {

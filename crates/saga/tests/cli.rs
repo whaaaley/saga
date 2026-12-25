@@ -2285,15 +2285,15 @@ check = { gate = "agent_review" }
   }
 
   #[test]
-  fn list_leaves_out_a_saga_whose_file_is_gone_or_declares_no_current_version() {
+  fn list_leaves_out_a_saga_whose_file_is_gone_or_declares_another_version() {
     let project = Project::new();
     project.write("sagas/one.toml", "version = 1\nname = \"One\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     project.write("sagas/two.toml", "version = 1\nname = \"Two\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     project.saga(&["start", "one"]);
     project.beside(&["start", "two"]);
     fs::remove_file(project.root.join("sagas/one.toml")).unwrap();
-    project.write("sagas/two.toml", "name = \"Two\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
-    project.write("sagas/three.toml", "version = 1\nname = \"Three\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
+    project.write("sagas/two.toml", "version = 2\nname = \"Two\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
+    project.write("sagas/three.toml", "name = \"Three\"\n\n[[step]]\nprompt = \"Go\"\ncheck = { gate = \"file_exists\", path = \"x\" }\n");
     project.beside(&["start", "three"]);
 
     let run = project.saga(&["status", "--list"]);

@@ -69,7 +69,7 @@ A started saga is always in exactly one of five states:
 
 - A saga or chapter file may declare `version = 1`, the saga format it is written for. `SAGA_VERSION` in `crates/saga_format/src/version.rs` sets it, and every library file declares it.
 - A file declaring another version exits 2 at any command with `<path> declares saga version <n>, but this saga reads version <m>: update the file first`.
-- The window draws no steps for a saga the CLI refuses to read, such as one whose file declares no version or another one. Its tab shows only the refusal.
+- The window draws no steps for a saga the CLI refuses to read, such as one with a gate it does not know. Its tab shows only the refusal.
 
 ### The `next:` line
 
@@ -561,7 +561,7 @@ The numbers come from the system as the command ends, so measuring slows nothing
 
 - `saga status --list` prints one line per started saga, sorted by name, `<name> <state> run <id>`. `<state>` is one of the five states above, and `<id>` the number `start` gives each run, new at every start.
 - It exits 0, printing nothing with no saga started.
-- It leaves out a started saga whose file is gone or declares no `version` or another one, and one whose state cannot be read is left out too, so no one saga stops the listing of the rest. One whose file does not parse is listed as `agent`, since its agent has the file to fix.
+- It leaves out a started saga whose file is gone or declares another `version`, and one whose state cannot be read is left out too, so no one saga stops the listing of the rest. One whose file does not parse is listed as `agent`, since its agent has the file to fix.
 
 #### `--steps`
 

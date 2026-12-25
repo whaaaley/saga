@@ -618,7 +618,7 @@ mod tests {
     let _ = std::fs::remove_dir_all(&project);
 
     assert!(current);
-    assert!(!missing);
+    assert!(missing);
     assert!(!outdated);
     assert!(cut_off);
   }
@@ -628,7 +628,7 @@ mod tests {
     let project = fixtures::socket_folder("old-project");
     std::fs::create_dir_all(project.join(".saga/state")).unwrap();
     std::fs::write(project.join(".saga/state/run.toml"), "saga = \"run.toml\"\n").unwrap();
-    std::fs::write(project.join("run.toml"), "name = \"Run\"\n").unwrap();
+    std::fs::write(project.join("run.toml"), format!("version = {}\nname = \"Run\"\n", SAGA_VERSION + 1)).unwrap();
 
     let held = holds_current_saga(&project);
     let _ = std::fs::remove_dir_all(&project);
