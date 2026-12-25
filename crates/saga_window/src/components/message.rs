@@ -1,3 +1,5 @@
+use crate::components::pill;
+use crate::components::pill::Clicked;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::icons::WARNING_PATH;
@@ -59,6 +61,17 @@ fn icon_over(icon: AnyElement, message: String) -> AnyElement {
     .child(icon)
     .child(div().debug_selector(|| message.clone()).max_w(px(420.)).text_center().text_color(rgb(MUTED)).child(message))
     .into_any_element()
+}
+
+pub fn unreadable(reason: &str, close: Option<Clicked>) -> AnyElement {
+  let said = div()
+    .debug_selector(|| String::from("unreadable"))
+    .flex_none()
+    .pb(px(72.))
+    .text_center()
+    .text_color(rgb(MUTED))
+    .child("Saga can't read this file. Once it is right, the tab shows the saga by itself.");
+  div().relative().flex_1().flex().flex_col().child(refused(reason)).child(said).children(close.map(pill::close_pill)).into_any_element()
 }
 
 pub fn refused_with_buttons(reason: &str, buttons: &SignOffButtons, failure: Option<String>) -> AnyElement {

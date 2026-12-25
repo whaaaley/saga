@@ -1745,7 +1745,10 @@ impl SagaWindow {
       }
       View::Refused(reason) if self.shown_preview().is_some() => return message::refused_under(icons::TRIANGLE_PATH, &reason, true),
       View::Refused(reason) => {
-        let Some((_, buttons)) = asked else { return message::refused(&reason) };
+        let Some((_, buttons)) = asked else {
+          let close = (self.tabs.tabs.len() > 1).then(|| Rc::new(cx.listener(|this, _, _, cx| this.close_shown(cx))) as Clicked);
+          return message::unreadable(&reason, close);
+        };
         return message::refused_with_buttons(&reason, &buttons, failure);
       }
       View::Saga { status, current, state } => (status, current, state),
@@ -2552,7 +2555,7 @@ fn main() {
             changed.extend(reread);
             system::answer(senders);
             let registry = projects::registry_under(env::var_os("XDG_STATE_HOME").as_deref(), env::var_os("HOME").as_deref());
-            let registered = registry.filter(|_| all).and_then(|path| fs::read(path).ok()).map(|bytes| projects::listed_projects(&bytes)).unwrap_or_default();
+            let registered = registry.filter(|_| all).and_then(|path| Some(projects::shown_projects(&path, &fs::read(&path).ok()?, &env::temp_dir()))).unwrap_or_default();
             if let Some(home) = socket::state_home() {
               for project in &registered {
                 if discovering.insert(project.clone()) {

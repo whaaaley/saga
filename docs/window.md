@@ -96,6 +96,7 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - A window shows the projects it was opened on, those [added to it](#adding-to-the-window-used-last) and no others, however many other projects run sagas.
 - `-C <dir>` is the same as giving `<dir>` bare, and may repeat. A `-C` without its folder exits 2 with the usage.
 - `--all` opens the one window for every project the registry lists, beside any given.
+- It leaves out a listed project in a temporary folder, so that a test or a demo gets no tab: one under the system's own, `$TMPDIR` or `/tmp`, or in any folder named `tmp`. Naming such a project still shows it. A registry that is itself in a temporary folder shows all it lists.
 - `saga window` runs the `saga-window` beside the `saga` executable, or else the one on the PATH, and exits as it does. When neither runs it exits 2 and prints one line on standard error: `saga: saga-window not found; install it with cargo install --path crates/saga_window`.
 - With no window to join and neither `WAYLAND_DISPLAY` nor `DISPLAY` set, as over SSH, `saga-window` prints `no display to open a window on: WAYLAND_DISPLAY and DISPLAY are not set` and exits 2. It never listens on a socket unseen.
 - The window checks its arguments before it opens, so a project that is not a directory prints a usage message and exits 2 with no display needed.
@@ -679,7 +680,7 @@ Each runs `saga accept --id <id>` or `saga reject --id <id> <reason>` in the sag
 | is complete | `COMPLETE` in the header and no button, since it waits for its next chapter |
 
 - A complete saga keeps its place and its tab. A step added at its end carries on in the same run, and only `saga end` takes it away.
-- A saga whose file `saga status` refuses, its read exiting 2, keeps its tab, shows only the refusal and draws no steps.
+- A saga whose file `saga status` refuses, its read exiting 2, keeps its tab, shows only the refusal, a line saying that the tab shows the saga once its file is right, and a `Close the tab` button when the window has another tab. It draws no steps.
 
 ### What a press does
 

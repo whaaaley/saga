@@ -204,6 +204,21 @@ fn nothing_in_a_saga_s_body_moves_but_while_saga_runs_its_gate(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn a_saga_whose_file_can_t_be_read_has_a_button_that_closes_its_tab(cx: &mut TestAppContext) {
+  let (window, cx) = opened(View::Refused(String::from("sagas/plan.toml: unknown field `goal`")), 900., cx);
+  drawn(cx, "unreadable");
+  assert!(cx.debug_bounds("close-pill").is_none(), "the only tab never closes");
+
+  window.update(cx, |window, cx| {
+    window.tabs.tabs.push(fixtures::tab("/q", "other"));
+    cx.notify();
+  });
+  cx.run_until_parked();
+  click(cx, "close-pill");
+  assert_eq!(window.read_with(cx, |window, _| window.tabs.tabs.clone()), [fixtures::tab("/q", "other")]);
+}
+
+#[gpui::test]
 fn a_tab_says_where_its_saga_stands(cx: &mut TestAppContext) {
   let shown = [
     ("running step 2 of 3\nrunning: check", "tab-glance-0 Checking step 2"),

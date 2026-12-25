@@ -1,7 +1,7 @@
 use crate::components::moving;
 use crate::components::tabs;
 use crate::go_to::Toward;
-use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH};
+use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CLOSE_PATH};
 use crate::style::{BLUE, MUTED, SURFACE, TEXT};
 use gpui::{AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
 use std::rc::Rc;
@@ -40,6 +40,15 @@ pub fn go_to_pill(label: String, toward: Toward, clicked: Clicked) -> AnyElement
 
 pub fn latest_pill(clicked: Clicked) -> AnyElement {
   pill("latest-pill", latest_face(), clicked)
+}
+
+pub fn close_pill(clicked: Clicked) -> AnyElement {
+  let face = GoToFace {
+    icon: CLOSE_PATH,
+    name: String::from("Close the tab"),
+    detail: String::from("Ctrl+W"),
+  };
+  pill("close-pill", face, clicked)
 }
 
 fn pill(id: &'static str, face: GoToFace, clicked: Clicked) -> AnyElement {
