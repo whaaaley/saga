@@ -11,6 +11,11 @@ why = "saga has no konsistent; its window crate builds gpui against Wayland, X11
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga's workspace build needs"
 
+[[files.".github/workflows/check.yaml".44bbd8b96e35]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
+
 [[files.".github/workflows/check.yaml".63f916f26c3c]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
@@ -21,12 +26,12 @@ why = "saga is Rust: rustup sets it up, its window crate builds against Wayland,
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
-[[files.".github/workflows/check.yaml".80c5d4e23576]]
+[[files.".github/workflows/check.yaml".d620548da8b3]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
-[[files.".github/workflows/check.yaml".d620548da8b3]]
+[[files.".github/workflows/check.yaml".e09d7281cd0b]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"

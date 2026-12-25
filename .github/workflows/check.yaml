@@ -91,6 +91,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/check lint
 
+      - name: Canon rules
+        if: ${{ !cancelled() }}
+        run: |
+          GOBIN="$RUNNER_TEMP" go install github.com/whaaaley/canon@v0.10.35
+          PATH="$RUNNER_TEMP:$PATH" scripts/check decisions
+
       - name: Test
         if: ${{ !cancelled() }}
         run: scripts/check test
