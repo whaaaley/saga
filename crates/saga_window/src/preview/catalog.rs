@@ -146,6 +146,7 @@ fn saga_header(saga: &Saga) -> AnyElement {
 
 fn columns_in(width: f32, saga: &Saga, cx: &App) -> Columns {
   Columns {
+    list: width,
     narrow: columns::narrow(width, width),
     ..columns::list_columns(cx, &saga.status.chapters)
   }

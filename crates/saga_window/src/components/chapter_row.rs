@@ -28,7 +28,7 @@ pub type Glide = Rc<dyn Fn(Row, &mut gpui::Window, &mut gpui::App)>;
 const CHAPTER_INDENT: f32 = 24.;
 
 fn detail_indent(columns: Columns) -> f32 {
-  if columns.narrow.is_some() {
+  if columns.narrow {
     return EDGE + CHAPTER_INDENT;
   }
   EDGE + columns.number + ICON_SIZE + COLUMN_GAP * 2.
@@ -76,9 +76,10 @@ fn icon(chapter: &ChapterLine) -> AnyElement {
 }
 
 pub fn row(chapter: &ChapterLine, indent: f32, selected: bool, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
-  let line = match columns.narrow {
-    Some(width) => narrow_line(chapter, pulsing, columns, width, opened),
-    None => step_line(chapter, None, indent, pulsing, columns),
+  let line = if columns.narrow {
+    narrow_line(chapter, pulsing, columns, opened)
+  } else {
+    step_line(chapter, None, indent, pulsing, columns, opened)
   };
   if !selected {
     return line;
@@ -90,17 +91,22 @@ pub(crate) fn ran(chapter: &ChapterLine) -> bool {
   matches!(chapter.mark, Some(Mark::Check | Mark::Review | Mark::Build)) && !matches!(chapter.label, Label::Locked | Label::Skipped)
 }
 
-pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns) -> AnyElement {
-  step_line(chapter, Some(label), 0., false, columns)
+pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns, opened: bool) -> AnyElement {
+  step_line(chapter, Some(label), 0., false, columns, opened)
 }
 
-fn text_width(columns: Columns, list: f32) -> f32 {
-  list - EDGE * 2. - columns.number - ICON_SIZE * 2. - COLUMN_GAP * 3.
+fn text_width(columns: Columns, indent: f32) -> f32 {
+  let mark = if columns.narrow { ICON_SIZE } else { columns.mark };
+  columns.list - EDGE * 2. - indent - columns.number - ICON_SIZE - mark - COLUMN_GAP * 3.
 }
 
-fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, list: f32, opened: bool) -> AnyElement {
+pub(crate) fn band_text_width(columns: Columns) -> f32 {
+  if columns.narrow { columns.list - EDGE * 2. } else { text_width(columns, columns.key + COLUMN_GAP) }
+}
+
+fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
   let (number, title) = tones(chapter, pulsing);
-  let mut text = long_text::long_text(chapter.title.clone(), text_width(columns, list), opened).flex_1().min_w(px(0.)).text_color(title);
+  let mut text = long_text::long_text(chapter.title.clone(), text_width(columns, 0.), opened).flex_1().min_w(px(0.)).text_color(title);
   let mut line = div().flex().items_start().line_height(px(ICON_SIZE)).gap(px(COLUMN_GAP)).px(px(EDGE)).py_1();
   if highlighted(&chapter.label) {
     text = text.font_weight(FontWeight::SEMIBOLD);
@@ -141,9 +147,10 @@ fn tones(chapter: &ChapterLine, pulsing: bool) -> (Hsla, Hsla) {
   (number, title)
 }
 
-fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsing: bool, columns: Columns) -> AnyElement {
+fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsing: bool, columns: Columns, opened: bool) -> AnyElement {
   let (number, title) = tones(chapter, pulsing);
-  let mut text = div().flex_1().min_w(px(0.)).text_color(title).child(chapter.title.clone());
+  let width = if band_label.is_some() { band_text_width(columns) } else { text_width(columns, indent) };
+  let mut text = long_text::long_text(chapter.title.clone(), width, opened).flex_1().min_w(px(0.)).text_color(title);
   if chapter.label == Label::Active {
     text = text.font_weight(FontWeight::SEMIBOLD);
   }
@@ -462,7 +469,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
     ListRow::Step(chapter) => {
       let (number, ran, pick) = (chapter.number, ran(chapter), pick.clone());
       let at = TextAt::List(number);
-      let open = columns.narrow.filter(|list| long_text::is_long(&chapter.title, text_width(columns, *list))).map(|_| drawing.open.clone());
+      let open = long_text::is_long(&chapter.title, text_width(columns, indent)).then(|| drawing.open.clone());
       div()
         .id(("step", number))
         .child(self::row(chapter, indent, selected == Some(number), pulses.contains_key(&number), columns, drawing.opened.contains(&at)))
@@ -502,7 +509,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
 }
 
 fn step_indent(chaptered: bool, columns: Columns) -> f32 {
-  if chaptered && columns.narrow.is_none() { CHAPTER_INDENT } else { 0. }
+  if chaptered && !columns.narrow { CHAPTER_INDENT } else { 0. }
 }
 
 pub(crate) fn content_inset(row: &ListRow, chaptered: bool, columns: Columns) -> f32 {
@@ -704,7 +711,8 @@ mod tests {
   }
 
   const COLUMNS: Columns = Columns {
-    narrow: None,
+    list: 600.,
+    narrow: false,
     number: 34.,
     key: 90.,
     mark: 120.,

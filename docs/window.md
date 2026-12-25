@@ -406,13 +406,16 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - A file name or path too long for its place, under a thumbnail or in the sign-off dialog, is cut with `…` at the middle of the width it has, as Finder cuts one, so as much of its start shows as of its ending.
 - Text is drawn with the platform's smoothing, on Linux subpixel wherever the GPU supports it, unless `subpixel_text = false` draws every glyph of every label, list, run log and diff grayscale.
 
+### A long step
+
+A step's text longer than four lines shows its first three with `Show all` under them, in a window of any width, so the band's check and next action stay in view. A click opens it, and `Show less` closes it, in the list and the band apart from each other.
+
 ### In a small window
 
 A window under 720 pixels wide, or a list under 600 beside an open sidebar, gives the text the room the columns took:
 
 - A step's row keeps its number, state and check mark. Its text takes the rest, and the check's name is left out, since the band names it for the active step.
 - Each row of the band puts its caption, mark and number on a line of their own, with its text under them at the full width.
-- A step's text longer than four lines shows its first three with `Show all` under them. A click opens it, and `Show less` closes it, in the list and the band apart from each other.
 - In a window of any width, a saga name too long for the header fades out before the state, which always shows whole.
 
 ### The band

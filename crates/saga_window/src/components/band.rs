@@ -69,9 +69,10 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     let step: Option<usize> = shown_number.parse().ok().filter(|_| label == "step");
     let listed_step = step.and_then(|step| chapters.iter().find(|chapter| chapter.number == step));
     if let Some(chapter) = listed_step
-      && columns.narrow.is_none()
+      && !columns.narrow
     {
-      return chapter_row::band_line(chapter, shown_label(&label), columns);
+      let line = chapter_row::band_line(chapter, shown_label(&label), columns, opened);
+      return opening(line, &chapter.title, chapter.number, columns, &open);
     }
     let weight = if label == "step" { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
     let (label_color, value_color) = match label.as_str() {
@@ -79,7 +80,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
       "state" => (rgb(GREEN), rgb(GREEN)),
       _ => (rgb(MUTED), rgb(TEXT)),
     };
-    if let Some(list) = columns.narrow {
+    if columns.narrow {
       let caption = Caption {
         text: shown_label(&label),
         color: label_color,
@@ -87,14 +88,16 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
         number: shown_number,
       };
       let value = listed_step.map_or(value, |chapter| chapter.title.clone());
-      let width = list - EDGE * 2.;
-      let long = step.filter(|_| long_text::is_long(&value, width));
-      let text = if step.is_some() { long_text::long_text(value, width, opened) } else { div().child(value) };
+      let title = value.clone();
+      let text = if step.is_some() {
+        long_text::long_text(value, chapter_row::band_text_width(columns), opened)
+      } else {
+        div().child(value)
+      };
       let text = text.debug_selector(|| format!("band-{}", label));
       let row = captioned(caption, text.text_size(px(BAND_TEXT)).font_weight(weight).text_color(value_color));
-      let Some(number) = long else { return row.into_any_element() };
-      let open = open.clone();
-      return row.id("band-step").on_click(move |_, window, cx| open(TextAt::Band(number), window, cx)).into_any_element();
+      let Some(number) = step else { return row.into_any_element() };
+      return opening(row.into_any_element(), &title, number, columns, &open);
     }
     let behind = style::band_shade();
     div()
@@ -122,6 +125,14 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
   let content = div().w_full().flex().py_2().max_h_full().child(rows);
   scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(style::band_shade()).border_t_1().border_color(rgb(LINE))
+}
+
+fn opening(row: AnyElement, title: &str, number: usize, columns: Columns, open: &long_text::Open) -> AnyElement {
+  if !long_text::is_long(title, chapter_row::band_text_width(columns)) {
+    return row;
+  }
+  let open = open.clone();
+  div().id("band-step").w_full().child(row).on_click(move |_, window, cx| open(TextAt::Band(number), window, cx)).into_any_element()
 }
 
 struct Caption<'a> {

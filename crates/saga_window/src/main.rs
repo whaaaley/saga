@@ -1230,7 +1230,7 @@ impl SagaWindow {
     let shown = if self.on_log {
       self.log_body(window_width < columns::NARROW_WINDOW, cx)
     } else {
-      self.body(columns::narrow(window_width, self.list_width(window_width)), &mut strip, &mut toasts, cx)
+      self.body(window_width, &mut strip, &mut toasts, cx)
     };
     let shown = saga_view::plain_view(shown, strip.take(), toasts.take());
     let fade = self.toasts.next_fade();
@@ -1615,7 +1615,7 @@ impl SagaWindow {
     }
   }
 
-  fn body(&self, narrow: Option<f32>, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+  fn body(&self, window_width: f32, strip: &mut Option<AnyElement>, toasts: &mut Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
     let (view, failure) = match self.shown_state() {
       Some(Project { view: Some(view), failure, .. }) => (view.clone(), failure.clone()),
       Some(_) => return div().flex_1().into_any_element(),
@@ -1639,8 +1639,10 @@ impl SagaWindow {
     let asking = asked.as_ref().map(|(number, _)| *number);
     let mut lazy = self.lazy.borrow_mut();
     let screens = self.shown_state().map_or(&[][..], |state| state.screens.as_slice());
+    let list = self.list_width(window_width);
     let columns = Columns {
-      narrow,
+      list,
+      narrow: columns::narrow(window_width, list),
       ..lazy.sync_saga(&status, asking, screens, self.shown_preview().is_some(), cx)
     };
     let row_buttons: HashMap<usize, SignOffButtons> = asked.into_iter().map(|(number, buttons)| (number, SignOffButtons { row: Some(number), ..buttons })).collect();

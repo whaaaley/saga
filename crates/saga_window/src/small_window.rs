@@ -122,6 +122,32 @@ fn a_long_step_in_a_small_window_shows_its_first_lines_until_it_is_clicked(cx: &
 }
 
 #[gpui::test]
+fn a_long_step_in_a_wider_window_leaves_the_check_and_the_next_action_in_view(cx: &mut TestAppContext) {
+  let cx = shown(rejected(), 900., cx);
+  cx.simulate_resize(size(px(900.), px(600.)));
+  cx.run_until_parked();
+
+  let next = drawn(cx, "band-next");
+  assert!(next.bottom() <= px(600. - crate::style::FOOT_HEIGHT), "{next:?}");
+}
+
+#[gpui::test]
+fn a_long_step_in_a_wider_window_opens_in_the_list_and_the_band_apart(cx: &mut TestAppContext) {
+  let cx = shown(rejected(), 900., cx);
+  let heights = |cx: &mut VisualTestContext| ["step-text-2", "band-step"].map(|text| drawn(cx, text).size.height);
+  let [list, band] = heights(cx);
+  assert!(list <= px(LINE * 4.) && band <= px(LINE * 4.), "{list:?} and {band:?}");
+
+  click(cx, "step-text-2");
+  let [opened, still] = heights(cx);
+  assert!(opened > px(LINE * 5.) && still == band, "{opened:?} and {still:?}");
+
+  click(cx, "band-step");
+  let [_, opened] = heights(cx);
+  assert!(opened > px(LINE * 5.), "{opened:?}");
+}
+
+#[gpui::test]
 fn a_click_on_a_short_step_leaves_the_long_one_closed(cx: &mut TestAppContext) {
   let cx = shown(waiting(), 420., cx);
   let heights = |cx: &mut VisualTestContext| ["step-text-1", "step-text-2"].map(|step| drawn(cx, step).size.height);

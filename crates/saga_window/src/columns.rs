@@ -5,7 +5,8 @@ use gpui::{App, FontWeight, font, px};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Columns {
-  pub(crate) narrow: Option<f32>,
+  pub(crate) list: f32,
+  pub(crate) narrow: bool,
   pub(crate) number: f32,
   pub(crate) key: f32,
   pub(crate) mark: f32,
@@ -17,8 +18,8 @@ pub(crate) const NARROW_WINDOW: f32 = 720.;
 
 pub(crate) const NARROW_LIST: f32 = 600.;
 
-pub(crate) fn narrow(window: f32, list: f32) -> Option<f32> {
-  (window < NARROW_WINDOW || list < NARROW_LIST).then_some(list)
+pub(crate) fn narrow(window: f32, list: f32) -> bool {
+  window < NARROW_WINDOW || list < NARROW_LIST
 }
 
 pub(crate) fn widest(texts: impl IntoIterator<Item = String>, width: &dyn Fn(&str) -> f32) -> f32 {
@@ -44,7 +45,8 @@ pub(crate) fn list_columns(cx: &App, chapters: &[ChapterLine]) -> Columns {
   let numbers = chapters.iter().map(|chapter| chapter.number.to_string());
   let words = chapters.iter().filter_map(|chapter| chapter.mark).map(|mark| String::from(parse::mark_word(mark)));
   Columns {
-    narrow: None,
+    list: 0.,
+    narrow: false,
     number: widest(numbers, &|text| measure(cx, text, 14., FontWeight::SEMIBOLD)),
     key: 0.,
     mark: mark_column(widest(words, &|text| measure(cx, text, 12., FontWeight::NORMAL))),
