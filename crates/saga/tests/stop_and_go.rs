@@ -105,10 +105,7 @@ impl Project {
   }
 
   fn spawn(&self, args: &[&str]) -> Running {
-    let mut child = self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let stdout = Printed::follow(child.stdout.take().unwrap());
-    let stderr = Printed::follow(child.stderr.take().unwrap());
-    Running { child, stdout, stderr }
+    running(&mut self.command(args))
   }
 
   fn start(&self, name: &str, text: &str) {
@@ -228,6 +225,13 @@ impl Drop for Running {
     let _ = self.child.kill();
     let _ = self.child.wait();
   }
+}
+
+fn running(command: &mut Command) -> Running {
+  let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+  let stdout = Printed::follow(child.stdout.take().unwrap());
+  let stderr = Printed::follow(child.stderr.take().unwrap());
+  Running { child, stdout, stderr }
 }
 
 fn finished(mut running: Running) -> Run {
@@ -2372,5 +2376,145 @@ mod a_when {
 
     has(&project.saga(&["stop", "--saga", "ship"]).text, "Ship: ");
     has(&events(&project).join("\n"), "Check failed on step 1: when interrupted");
+  }
+}
+
+mod moved_sessions {
+  use super::*;
+
+  fn from(project: &Project, folder: &str, args: &[&str]) -> Run {
+    finished(started(project, folder, args))
+  }
+
+  fn started(project: &Project, folder: &str, args: &[&str]) -> Running {
+    fs::create_dir_all(project.root.join(folder)).unwrap();
+    running(project.command(args).current_dir(project.root.join(folder)))
+  }
+
+  fn begin(project: &Project, folder: &str, saga: &str, steps: &[(&str, &str)], owner: &[&str]) {
+    project.write(&format!("{}/sagas/{}.toml", folder, saga.to_lowercase()), &saga_of(saga, steps));
+    let name = saga.to_lowercase();
+    let words = [&["start"], owner, &[name.as_str()]].concat();
+    let run = from(project, folder, &words);
+    assert_eq!(run.code, 0, "{}", run.text);
+  }
+
+  fn place(project: &Project, folder: &str) -> String {
+    format!("project: {}\n", fs::canonicalize(project.root.join(folder)).unwrap().display())
+  }
+
+  const MINE: &[&str] = &["--session", "s1"];
+
+  const DRIVE: &[&str] = &["go", "--session", "s1"];
+
+  const READ: &[&str] = &["status", "--session", "s1"];
+
+  #[test]
+  fn a_session_still_run_in_its_old_folder_drives_the_saga_of_its_new_one() {
+    let project = Project::new();
+    begin(&project, "old", "Old", &[("First", NEEDS_OK)], MINE);
+    let told = from(&project, "old", DRIVE);
+    begin(&project, "new", "New", &[("Pass", PASS), ("Second", NEEDS_OK)], MINE);
+
+    let run = from(&project, "old", DRIVE);
+
+    has(&told.text, "Old: stopped at step 1 of 1, for the agent\n");
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, &format!("{}New: stopped at step 2 of 2, for the agent\n", place(&project, "new")));
+  }
+
+  #[test]
+  fn a_session_outside_every_project_drives_its_saga() {
+    let project = Project::new();
+    begin(&project, "new", "New", &[("First", NEEDS_OK)], MINE);
+
+    let run = from(&project, "elsewhere", DRIVE);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, &format!("{}New: stopped at step 1 of 1, for the agent\n", place(&project, "new")));
+  }
+
+  #[test]
+  fn a_folder_inside_a_project_belongs_to_the_project() {
+    let project = Project::new();
+    begin(&project, "new", "New", &[("First", NEEDS_OK)], &[]);
+
+    let run = from(&project, "new/src/deep", DRIVE);
+    let read = from(&project, "new/src/deep", READ);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, "New: stopped at step 1 of 1, for the agent\n");
+    has(&read.text, "New: stopped at step 1 of 1, for the agent\n");
+    lacks(&run.text, "project: ");
+    assert!(!project.root.join("new/src/deep/.saga").exists());
+  }
+
+  #[test]
+  fn a_saga_elsewhere_that_is_not_the_session_s_is_left_alone() {
+    let project = Project::new();
+    begin(&project, "free", "Free", &[("Pass", PASS), ("Second", NEEDS_OK)], &[]);
+    begin(&project, "taken", "Taken", &[("Pass", PASS), ("Second", NEEDS_OK)], &["--session", "s2"]);
+
+    let run = from(&project, "elsewhere", DRIVE);
+    let read = from(&project, "elsewhere", READ);
+
+    assert_eq!((run.code, run.text.as_str()), (0, ""));
+    has(&read.text, "no saga is started");
+    has(&from(&project, "free", &["status"]).text, "Free: running");
+    has(&from(&project, "taken", &["status"]).text, "Taken: running");
+    assert!(!project.root.join("elsewhere/.saga").exists());
+  }
+
+  #[test]
+  fn an_accept_in_another_project_wakes_the_session() {
+    let project = Project::new();
+    begin(&project, "here", "Here", &[("Show it", USER)], MINE);
+    begin(&project, "there", "There", &[("Show it", USER), ("After", NEEDS_OK)], MINE);
+    let driver = started(&project, "here", DRIVE);
+    assert!(eventually(|| driver.stdout.text().contains("waiting for the user\n")), "{}", driver.stdout.text());
+
+    from(&project, "there", &["accept"]);
+    let run = finished(driver);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, &format!("{}There: stopped at step 2 of 2, for the agent\n", place(&project, "there")));
+    lacks(&run.text, "Here: ");
+  }
+
+  #[test]
+  fn a_saga_elsewhere_that_cannot_be_read_does_not_hold_up_the_one_here() {
+    let project = Project::new();
+    begin(&project, "broken", "Broken", &[("First", NEEDS_OK)], MINE);
+    project.write("broken/sagas/broken.toml", "version = 1\nname = ");
+    begin(&project, "here", "Here", &[("First", NEEDS_OK)], MINE);
+
+    let run = from(&project, "here", DRIVE);
+    let quiet = from(&project, "here", DRIVE);
+    let read = from(&project, "here", READ);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    has(&run.text, "Here: stopped at step 1 of 1, for the agent\n");
+    assert_eq!(quiet.code, 0, "{}", quiet.text);
+    has(&read.text, "Here: stopped at step 1 of 1, for the agent\n");
+    has(&read.text, &place(&project, "broken"));
+  }
+
+  #[test]
+  fn a_session_reads_its_unfinished_sagas_in_every_project() {
+    let project = Project::new();
+    begin(&project, "done", "Done", &[("Pass", PASS)], MINE);
+    from(&project, "done", &["go"]);
+    begin(&project, "here", "Here", &[("First", NEEDS_OK)], MINE);
+    begin(&project, "there", "There", &[("Show it", USER)], MINE);
+    from(&project, "there", &["go"]);
+
+    let here = from(&project, "here", READ);
+    let outside = from(&project, "elsewhere", READ);
+
+    assert_eq!(here.code, 1, "{}", here.text);
+    has(&here.text, "Here: running");
+    has(&here.text, &format!("\n\n{}There: ", place(&project, "there")));
+    lacks(&here.text, "Done");
+    has(&outside.text, &format!("{}Here: running", place(&project, "here")));
   }
 }

@@ -77,6 +77,7 @@ pub(crate) enum Message {
   Woke(Press),
   Rejected { step: usize, reason: String },
   Sleeping,
+  Project(std::path::PathBuf),
   Said(Said),
 }
 
@@ -120,6 +121,7 @@ pub(crate) fn render(message: &Message) -> Vec<String> {
     Message::Woke(press) => vec![said(press)],
     Message::Rejected { step: number, reason } => vec![format!("the user rejected step {}: {}", number, reason)],
     Message::Sleeping => vec![String::from("waiting for the user")],
+    Message::Project(folder) => vec![format!("project: {}", folder.display())],
     Message::Said(line) => vec![acknowledged(line)],
     Message::FollowUp => vec![String::from("Your reply did not end with a JSON line saga could read, so resend your review. The brief again:")],
   }
@@ -461,6 +463,7 @@ mod tests {
     assert_eq!(render(&Message::Woke(press("dismissed"))), lines(&[&format!("{}, which was dismissed", pressed)]));
     assert_eq!(render(&Message::Woke(press("failed: exit 2"))), lines(&[&format!("{}, which failed: exit 2", pressed)]));
     assert_eq!(render(&Message::Sleeping), lines(&["waiting for the user"]));
+    assert_eq!(render(&Message::Project("/work/search".into())), lines(&["project: /work/search"]));
   }
 
   #[test]

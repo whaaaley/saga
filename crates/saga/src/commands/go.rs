@@ -325,49 +325,110 @@ impl Waiting<'_> {
   }
 }
 
-pub(crate) fn go_session(session: &str) -> Outcome {
-  let folder = request::project_state_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
-  fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let owned = take_session(&folder, session)?;
-  let mut watch = Watch::new(&folder)?;
-  let stream = EventLog::in_folder(&folder);
-  let cursor_path = folder.join("waits").join(format!("{}.cursor", session));
-  let reported_path = folder.join("waits").join(format!("{}.reported", session));
-  let cursor = first_cursor(&cursor_path, &stream)?;
-  let deadline = Instant::now() + WAIT_TIMEOUT;
-  let mut waiting = Waiting {
-    session,
-    stream,
-    cursor_path,
-    cursor,
-    presses: session::Presses::default(),
-    answered: HashMap::new(),
-    asked: Vec::new(),
-  };
-  loop {
-    if !owned.still_ours() {
-      return Ok(0);
+enum Turn {
+  Woke,
+  Waits,
+  Done,
+}
+
+struct Place<'a> {
+  project: PathBuf,
+  here: bool,
+  owned: Owned,
+  reported_path: PathBuf,
+  waiting: Waiting<'a>,
+}
+
+impl<'a> Place<'a> {
+  fn take(project: PathBuf, here: bool, session: &'a str, watch: &mut Watch) -> anyhow::Result<Place<'a>> {
+    owners::enter(&project)?;
+    let folder = request::project_state_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
+    fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
+    let owned = take_session(&folder, session)?;
+    watch.join(&folder)?;
+    let stream = EventLog::in_folder(&folder);
+    let cursor_path = folder.join("waits").join(format!("{}.cursor", session));
+    let cursor = first_cursor(&cursor_path, &stream)?;
+    let waiting = Waiting {
+      session,
+      stream,
+      cursor_path,
+      cursor,
+      presses: session::Presses::default(),
+      answered: HashMap::new(),
+      asked: Vec::new(),
+    };
+    let reported_path = folder.join("waits").join(format!("{}.reported", session));
+    Ok(Place {
+      project,
+      here,
+      owned,
+      reported_path,
+      waiting,
+    })
+  }
+
+  fn names(&self) -> anyhow::Result<Vec<String>> {
+    if self.here {
+      return claim_unowned(self.waiting.session);
     }
-    waiting.read_presses();
-    let names = claim_unowned(session)?;
-    let mut reported = Reported::parse(&fs::read_to_string(&reported_path).unwrap_or_default());
-    let mut all = waiting.drive(&names, &reported)?;
-    waiting.expect_press(&names, &all);
-    waiting.presses.forget_unless(|saga| owners::drives(saga, session));
+    Ok(store::started()?.into_iter().filter(|name| owners::owner(name).as_deref() == Some(self.waiting.session)).collect())
+  }
+
+  fn turn(&mut self) -> anyhow::Result<Turn> {
+    owners::enter(&self.project)?;
+    let session = self.waiting.session;
+    self.waiting.read_presses();
+    let names = self.names()?;
+    let mut reported = Reported::parse(&fs::read_to_string(&self.reported_path).unwrap_or_default());
+    let mut all = self.waiting.drive(&names, &reported)?;
+    self.waiting.expect_press(&names, &all);
+    self.waiting.presses.forget_unless(|saga| owners::drives(saga, session));
     all.retain(|ran| owners::drives(&ran.name, session));
-    if let Some(woken) = waiting.woken(&all, &reported) {
+    if let Some(woken) = self.waiting.woken(&all, &reported) {
       reported.keep(&names);
       woken.iter().for_each(|ran| reported.note(&ran.name, &ran.mark));
-      save_reported(&reported_path, &reported.text());
-      waiting.tell(&woken);
-      return Ok(2);
+      save_reported(&self.reported_path, &reported.text());
+      if !self.here {
+        message::wake(&Message::Project(self.project.clone()));
+      }
+      self.waiting.tell(&woken);
+      return Ok(Turn::Woke);
     }
     if !all.iter().any(|ran| ran.stop.asks()) {
-      return Ok(0);
+      return Ok(Turn::Done);
     }
-    waiting.remember(&all);
+    self.waiting.remember(&all);
     question::file_all_locked();
-    let Some(left) = deadline.checked_duration_since(Instant::now()) else { return Ok(0) };
+    Ok(Turn::Waits)
+  }
+}
+
+pub(crate) fn go_session(session: &str) -> Outcome {
+  let found = owners::places(session)?;
+  let mut projects: Vec<(PathBuf, bool)> = found.elsewhere.into_iter().map(|project| (project, false)).collect();
+  projects.extend(found.here.map(|project| (project, true)));
+  projects.sort();
+  let mut watch = Watch::empty()?;
+  let taken: anyhow::Result<Vec<Place>> = projects.into_iter().map(|(project, here)| Place::take(project, here, session, &mut watch)).collect();
+  let mut places = taken?;
+  let deadline = Instant::now() + WAIT_TIMEOUT;
+  loop {
+    let mut waits = false;
+    for place in &mut places {
+      if !place.owned.still_ours() {
+        return Ok(0);
+      }
+      match place.turn() {
+        Ok(Turn::Woke) => return Ok(2),
+        Ok(Turn::Waits) => waits = true,
+        Ok(Turn::Done) => {}
+        Err(error) if place.here => return Err(error),
+        Err(error) => warn::warn(format!("skipped {}: {:#}", place.project.display(), error)),
+      }
+    }
+    let left = deadline.checked_duration_since(Instant::now()).filter(|_| waits);
+    let Some(left) = left else { return Ok(0) };
     message::print(&Message::Sleeping);
     use std::io::Write;
     let _ = std::io::stdout().flush();
@@ -419,10 +480,6 @@ impl Owned {
 }
 
 fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
-  let named = !session.is_empty() && session.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
-  if !named {
-    return Err(anyhow::Error::msg("--session takes an id of letters, digits and dashes"));
-  }
   let folder = state.join("waits");
   fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
   let own = process::own_identity()?;
@@ -460,23 +517,25 @@ impl Waiter for Watch {
 }
 
 impl Watch {
-  fn new(state: &Path) -> anyhow::Result<Watch> {
+  fn empty() -> anyhow::Result<Watch> {
     let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    let refused = format!("cannot watch {}", state.display());
-    let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw) }).ok_or(refused.clone()).map_err(anyhow::Error::msg)?;
-    let mut watch = Watch { fd, project: false };
-    watch.add(state).then_some(()).ok_or(refused).map_err(anyhow::Error::msg)?;
-    watch.add(&state.join("waits"));
-    watch.place_project();
-    Ok(watch)
+    let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw) });
+    Ok(Watch {
+      fd: fd.ok_or_else(|| anyhow::Error::msg("cannot watch any folder"))?,
+      project: false,
+    })
+  }
+
+  fn join(&mut self, state: &Path) -> anyhow::Result<()> {
+    self.add(state).then_some(()).ok_or_else(|| anyhow::anyhow!("cannot watch {}", state.display()))?;
+    self.add(&state.join("waits"));
+    self.project = false;
+    self.place_project();
+    Ok(())
   }
 
   fn project() -> Option<Watch> {
-    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    let mut watch = (raw >= 0).then(|| Watch {
-      fd: unsafe { OwnedFd::from_raw_fd(raw) },
-      project: false,
-    })?;
+    let mut watch = Watch::empty().ok()?;
     watch.place_project();
     Some(watch)
   }

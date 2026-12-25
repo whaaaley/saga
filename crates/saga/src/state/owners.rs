@@ -1,6 +1,9 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::commands::registry;
+use crate::format::projects;
+use crate::progression::types::STATES;
 use crate::requests::request;
 
 pub(crate) const BAD_ID: &str = "--session takes an id of letters, digits and dashes";
@@ -61,6 +64,34 @@ pub(crate) fn set(name: &str, session: &str) -> anyhow::Result<()> {
 
 pub(crate) fn clear(name: &str) {
   let _ = path(name).map(fs::remove_file);
+}
+
+pub(crate) struct Places {
+  pub(crate) here: Option<PathBuf>,
+  pub(crate) elsewhere: Vec<PathBuf>,
+}
+
+pub(crate) fn places(session: &str) -> anyhow::Result<Places> {
+  let from = fs::canonicalize(".").map_err(|error| anyhow::anyhow!("cannot resolve this folder: {}", error))?;
+  let here = from.ancestors().find(|folder| folder.join(STATES).is_dir()).map(Path::to_path_buf);
+  let registry = registry::registry_path().ok_or_else(|| anyhow::Error::msg(request::NO_STATE_FOLDER))?;
+  let listed = projects::listed_projects(&fs::read(&registry).unwrap_or_default());
+  let root = registry.with_file_name("");
+  let mut elsewhere: Vec<PathBuf> = listed.into_iter().filter(|project| Some(project) != here.as_ref() && owns_in(&root, project, session)).collect();
+  elsewhere.sort();
+  Ok(Places { here, elsewhere })
+}
+
+fn owns_in(root: &Path, project: &Path, session: &str) -> bool {
+  let owners = root.join(project.strip_prefix("/").unwrap_or(project)).join("owners");
+  fs::read_dir(owners).into_iter().flatten().flatten().any(|entry| {
+    let state = project.join(STATES).join(entry.file_name()).with_added_extension("toml");
+    state.is_file() && fs::read_to_string(entry.path()).is_ok_and(|owner| owner.trim() == session)
+  })
+}
+
+pub(crate) fn enter(project: &Path) -> anyhow::Result<()> {
+  std::env::set_current_dir(project).map_err(|error| anyhow::anyhow!("cannot enter {}: {}", project.display(), error))
 }
 
 #[cfg(test)]

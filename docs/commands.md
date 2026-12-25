@@ -836,14 +836,18 @@ A started saga may belong to one agent session, so a session's hooks drive and w
 | --- | --- |
 | `saga start <saga>` | starts the saga unowned |
 | `saga start --session <id> <saga>` | starts it owned by `<id>` |
-| `saga go --session <id>` | claims every unowned started saga for `<id>`, then drives the sagas `<id>` owns, printing nothing about the others |
+| `saga go --session <id>` | claims every unowned started saga of the project for `<id>`, then drives the sagas `<id>` owns in every project, printing nothing about the others |
 | `saga go --saga <name> --session <id>` | takes that saga over, whatever owned it |
-| `saga status --session <id>` | prints the sagas `<id>` owns and the unowned ones, then names the others |
+| `saga status --session <id>` | prints the project's sagas that `<id>` owns and the unowned ones, names the others, then prints the unfinished sagas `<id>` owns in other projects |
 
 - Each saga's owner is the one line `owners/<saga>` in saga's state folder for the project, holding a session id. A saga without one is unowned, and starting or ending a saga removes it.
 - `--session` takes letters, digits and dashes on `start` and `status` as on `go`, any other id exiting 2 with `--session takes an id of letters, digits and dashes`.
 - `saga status` without `--session` and the window show every saga whoever owns it, since ownership filters only what a session drives and wakes on.
-- `saga status --session <id>` ends with one line `owned by <owner>: <name>` per saga another session owns, sorted by name, then `next: saga go --saga <name> --session <id> to take it` when any is listed, naming the saga when only one is.
+- With `--session`, the project is the nearest folder at or above the current one that holds `.saga/state`. The other projects are those in saga's list of projects in which `<id>` owns a started saga.
+- Both commands print `project: <folder>` above what they print about another project. The commands that block names are run in that folder.
+- `saga go --session` never claims an unowned saga in another project. One process drives every project in turn, so a long check in one holds up the others.
+- A project other than the current one that can't be read is skipped with a warning. `saga status --session` prints `cannot be read: <reason>` for it.
+- For the current project, `saga status --session <id>` ends with one line `owned by <owner>: <name>` per saga another session owns, sorted by name, then `next: saga go --saga <name> --session <id> to take it` when any is listed, naming the saga when only one is.
 
 Changing hands:
 

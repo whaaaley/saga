@@ -178,7 +178,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["go", "--carry-on"] => chosen.map_or_else(|| Err(anyhow::Error::msg(USAGE)), |name| go::carry_on(&name)),
     ["go", "--session", session] => match chosen {
       Some(name) => go::take(&name, state::owners::checked(session)?),
-      None => go::go_session(session),
+      None => go::go_session(state::owners::checked(session)?),
     },
     ["stop"] => stop::stop(chosen),
     ["accept"] if bare => accept::accept(None),

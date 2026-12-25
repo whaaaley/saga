@@ -46,7 +46,7 @@ Run in the background each time the agent stops, `<id>` being the harness's own 
 saga go --session <id>
 ```
 
-This background process is called the driver. It drives every started saga the session owns, as [`saga go`](commands.md#saga-go) states, so a check or review that runs for minutes never holds the stop.
+This background process is called the driver. It drives every started saga the session owns, in whatever project it is, as [`saga go`](commands.md#saga-go) states, so a check or review that runs for minutes never holds the stop.
 
 | It ends with | When | The harness |
 | --- | --- | --- |
@@ -60,16 +60,16 @@ This background process is called the driver. It drives every started saga the s
 
 ## Claude Code hooks
 
-Put these two hooks in the project's `.claude/settings.json`. The first puts the active step back into the agent's context, and the second drives the saga each time the agent stops:
+Put these two hooks in the `.claude/settings.json` of the project, or of the workspace your agent starts in. The first puts the active step back into the agent's context, and the second drives the saga each time the agent stops:
 
 ```json
 {
   "hooks": {
     "SessionStart": [{
-      "hooks": [{ "type": "command", "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; s=$(jq -r .session_id); out=$(saga status --session \"$s\" 2>/dev/null); case $? in 1|3) printf '%s\\n' \"$out\";; esac" }]
+      "hooks": [{ "type": "command", "command": "input=$(cat); cd \"$(printf %s \"$input\" | jq -r .cwd)\" || exit 0; out=$(saga status --session \"$(printf %s \"$input\" | jq -r .session_id)\" 2>/dev/null); case $? in 1|3) printf '%s\\n' \"$out\";; esac" }]
     }],
     "Stop": [{
-      "hooks": [{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "cd \"$CLAUDE_PROJECT_DIR\" || exit 0; saga go --session \"$(jq -r .session_id)\"" }]
+      "hooks": [{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); cd \"$(printf %s \"$input\" | jq -r .cwd)\" || exit 0; saga go --session \"$(printf %s \"$input\" | jq -r .session_id)\"" }]
     }]
   }
 }
@@ -88,25 +88,13 @@ A session owns a saga once its `saga go --session <id>` has driven it, or when i
 - `--session` keeps one driver per session however many times the session stops.
 - Its `timeout` matches `WAIT_TIMEOUT`, in seconds, since Claude Code otherwise stops a background hook after its default.
 
-### An agent started above the project
+### Which projects the hooks reach
 
-In a workspace holding several projects, `$CLAUDE_PROJECT_DIR` is the workspace, so the hooks have to find the project themselves. Put these in the workspace's `.claude/settings.json` instead. This is the `Stop` entry:
+The hooks run saga in the folder the session is in now, and saga finds the projects itself. The same two hooks work from a workspace that holds several projects, and for a session that moves to another folder.
 
-```json
-{ "type": "command", "asyncRewake": true, "timeout": 43200, "command": "input=$(cat); s=$(printf %s \"$input\" | jq -r .session_id); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; cd \"$d\" && saga go --session \"$s\"" }
-```
-
-- It walks up to the nearest folder holding `.saga/state`, from the folder the session has worked in most, read from the `cwd` lines of its transcript.
-- So a session that stops once inside another project's repository does not drive that project.
-- Outside any project it does nothing.
-
-The `SessionStart` entry finds the project the same way, the shared lookup ending in `cd "$d"` before its command:
-
-```json
-{ "type": "command", "command": "input=$(cat); t=$(printf %s \"$input\" | jq -r .transcript_path); d=$(grep -o '\"cwd\":\"[^\"]*\"' \"$t\" 2>/dev/null | sort | uniq -c | sort -rn | head -1 | sed 's/.*\"cwd\":\"//; s/\"$//'); [ -n \"$d\" ] || d=$(printf %s \"$input\" | jq -r .cwd); while [ \"$d\" != / ] && [ ! -d \"$d/.saga/state\" ]; do d=$(dirname \"$d\"); done; [ -d \"$d/.saga/state\" ] || exit 0; s=$(printf %s \"$input\" | jq -r .session_id); cd \"$d\" || exit 0; out=$(saga status --session \"$s\" 2>/dev/null); case $? in 1|3) printf '%s\\n' \"$out\";; esac" }
-```
-
-- A new session's transcript holds no `cwd` line yet, so it falls back to the folder the session started in, and stays silent above the project.
+- From that folder, saga walks up to the nearest folder holding `.saga/state`. That is the project the session is in.
+- It adds every other project in which the session owns a started saga. So the session's sagas go on whatever folder it is in.
+- Outside any project, with no saga of its own, it does nothing.
 
 ## Recommended setup
 

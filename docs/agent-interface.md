@@ -334,6 +334,7 @@ Run by the window after an Accept, never by an agent. It drives that saga the sa
 ### `saga go --session <id>`
 
 Run by the harness's Stop hook in the background. It drives the same way but answers no stop and lifts no pause. While a saga waits for the user it waits too, printing `waiting for the user` each time it sleeps, then prints the wake lines (scenario 6) and exits 2, or exits 0 after `WAIT_TIMEOUT`.
+It also drives the sagas the session owns in other projects. When one of those wakes it, `project: <folder>` comes first, and the agent runs that saga's commands in that folder.
 
 ```text
 waiting for the user

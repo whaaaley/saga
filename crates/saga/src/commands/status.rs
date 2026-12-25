@@ -1,10 +1,12 @@
 use crate::format::saga::{Chapter, Saga};
 use crate::format::{include, lint, version};
 use crate::gates::router;
+use crate::output::message::{self, Message};
 use crate::output::print::{self, Seen, Shown};
 use crate::output::texts::NO_SAGA;
 use crate::progression::machine::{self, Decision, Stop};
 use crate::progression::types::{Finding, Judged, State};
+use crate::requests::question;
 use crate::state::agents::Count;
 use crate::state::{agents, history, owners, signed, store};
 use crate::{Outcome, USAGE};
@@ -51,6 +53,10 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
 }
 
 fn view_all(names: &[String], view: View) -> Outcome {
+  Ok(code(&view_words(names, view)?))
+}
+
+fn view_words(names: &[String], view: View) -> anyhow::Result<Vec<&'static str>> {
   let mut words = Vec::new();
   for (index, name) in names.iter().enumerate() {
     let (saga, state) = store::load(name)?;
@@ -67,7 +73,7 @@ fn view_all(names: &[String], view: View) -> Outcome {
     }
     words.push(word(&seen.decision));
   }
-  Ok(code(&words))
+  Ok(words)
 }
 
 fn print_tokens(saga: &Saga, name: &str) {
@@ -80,15 +86,54 @@ fn print_tokens(saga: &Saga, name: &str) {
 }
 
 pub(crate) fn session(session: &str) -> Outcome {
-  let names = store::started()?;
-  if names.is_empty() {
+  let found = owners::places(session)?;
+  let mut words = Vec::new();
+  let mut printed = false;
+  if let Some(here) = &found.here {
+    owners::enter(here)?;
+    let names = store::started()?;
+    printed = !names.is_empty();
+    words = session_here(session, names)?;
+  }
+  for project in &found.elsewhere {
+    owners::enter(project)?;
+    let unfinished = unfinished(session);
+    if unfinished.as_ref().is_ok_and(Vec::is_empty) {
+      continue;
+    }
+    if printed {
+      println!();
+    }
+    printed = true;
+    message::print(&Message::Project(project.clone()));
+    match unfinished.and_then(|names| view_words(&names, View::Blocks)) {
+      Ok(more) => words.extend(more),
+      Err(error) => println!("cannot be read: {:#}", error),
+    }
+  }
+  if !printed {
     return Err(anyhow::Error::msg(NO_SAGA));
   }
+  Ok(code(&words))
+}
+
+fn unfinished(session: &str) -> anyhow::Result<Vec<String>> {
+  let mut names = Vec::new();
+  for name in store::started()?.into_iter().filter(|name| owners::owner(name).as_deref() == Some(session)) {
+    let (saga, state) = store::load(&name)?;
+    if word(&question::decision(&saga, &state)) != "complete" {
+      names.push(name);
+    }
+  }
+  Ok(names)
+}
+
+fn session_here(session: &str, names: Vec<String>) -> anyhow::Result<Vec<&'static str>> {
   let (mine, others): (Vec<String>, Vec<String>) = names.into_iter().partition(|name| owners::drives(name, session));
-  let code = view_all(&mine, View::Blocks)?;
+  let words = view_words(&mine, View::Blocks)?;
   let owned: Vec<(String, String)> = others.into_iter().filter_map(|name| owners::owner(&name).map(|owner| (name, owner))).collect();
   if owned.is_empty() {
-    return Ok(code);
+    return Ok(words);
   }
   if !mine.is_empty() {
     println!();
@@ -98,7 +143,7 @@ pub(crate) fn session(session: &str) -> Outcome {
   }
   let name = if let [(name, _)] = owned.as_slice() { name.as_str() } else { "<name>" };
   println!("\nnext: saga go --saga {} --session {} to take it", name, session);
-  Ok(code)
+  Ok(words)
 }
 
 pub(crate) fn list() -> Outcome {
@@ -106,7 +151,7 @@ pub(crate) fn list() -> Outcome {
   for name in store::started()?.into_iter().filter(|name| version::is_listed(&project, name)) {
     let Ok(stored) = store::read_state(&name) else { continue };
     let word = match store::load(&name) {
-      Ok((saga, state)) => word(&crate::requests::question::decision(&saga, &state)),
+      Ok((saga, state)) => word(&question::decision(&saga, &state)),
       Err(_) => "agent",
     };
     println!("{} {} run {}", name, word, stored.run);
