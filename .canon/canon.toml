@@ -985,7 +985,7 @@ claims = [
   { op = "not matches", pattern = "scripts-are-sh-only" },
 ]
 why = """
-Every file under scripts/ is a shell script, opening with a sh or bash shebang, or a Python script, and never a Rust, Go or other compiled program.
+Every file under scripts/ is a shell script, opening with a sh or bash shebang, and never a Rust, Go or other compiled program.
 A script glues tools together where the repository can read it at once; work that needs a real program lives in a crate or its own folder and a script calls it.
 No exceptions.
 Decided by Dustin on 2026-12-19.
@@ -1046,7 +1046,7 @@ Decided by Dustin on 2026-12-23.
 
 [[rule]]
 title = "scripts holds only saga's own scripts"
-paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/ci/windows.py", "!scripts/screens", "!scripts/loc.sh", "!scripts/tests.py", "!scripts/compare.py"]
+paths = ["scripts/**", "!scripts/dev/**", "!scripts/check", "!scripts/ci/archive.sh", "!scripts/ci/build-archive.sh", "!scripts/screens", "!scripts/loc.sh"]
 kind = "file"
 forbidden = true
 why = """

@@ -18,15 +18,3 @@ serde_json = "1.0.154"
 sha2 = "0.11.3"
 toml = "1.2.3"
 toml_edit = "0.25.21"
-
-# What each test program reads and starts beyond itself and its own crate's program, and how many of its tests run at once for each core, for scripts/tests.py.
-[workspace.metadata.tests]
-"lib/lib" = { starts = ["sh", "ps", "sleep", "touch", "cat", "perl", "tr"] }
-"saga/saga" = { reads = ["crates/saga/src"], starts = ["sh", "ps", "kill", "find", "touch", "chmod", "grep", "wc", "cp", "cat", "ls", "sleep"] }
-"saga/cli" = { reads = ["crates/saga/src", "README.md"], starts = ["sh", "ps", "kill", "find", "touch", "chmod", "grep", "wc", "cp", "cat", "ls", "sleep", "git"], threads = 3 }
-"saga/progression_boundary" = { reads = ["crates/saga/src"] }
-"saga/stop_and_go" = { starts = ["sh", "ps", "kill", "find", "touch", "chmod", "grep", "wc", "cp", "cat", "ls", "sleep"], threads = 3 }
-"saga/watch" = {}
-"saga_format/saga_format" = {}
-"saga_window/saga-window" = { reads = ["crates/saga_window/src", "crates/saga_window/assets", "crates/saga_window/tests/fixtures", "assets"], starts = ["sh", "ps", "kill", "find", "touch", "chmod", "sleep"] }
-"saga_window/window" = { starts = ["bin:saga", "sh", "ps", "kill", "find", "touch", "chmod", "sleep"] }

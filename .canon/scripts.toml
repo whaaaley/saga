@@ -2,17 +2,18 @@ version = 4
 
 # Scripts and CI, shared word for word across sibling repositories
 
-[patterns.shell-or-python-shebang]
-regex = '\A#!(/usr/bin/env |/bin/|/usr/bin/)(sh|bash|python3)[ \n]'
-hits = ["#!/bin/bash\nset -e\n", "#!/bin/sh\n# runs go build\n", "#!/usr/bin/env python3\nimport re\n"]
-misses = ["#!/usr/bin/env node\n", "// a comment first\npackage main\n", "\u007fELF\u0002"]
+[patterns.shell-shebang]
+regex = '\A#!(/usr/bin/env |/bin/|/usr/bin/)(sh|bash)[ \n]'
+hits = ["#!/bin/bash\nset -e\n", "#!/bin/sh\n# runs go build\n"]
+misses = ["#!/usr/bin/env python3\nimport re\n", "#!/usr/bin/env node\n", "// a comment first\npackage main\n", "\u007fELF\u0002"]
 
 [[rule]]
-title = "Scripts are shell or Python"
+title = "Scripts are shell"
 paths = ["scripts/**"]
-claims = [{ op = "matches", pattern = "shell-or-python-shebang", each = true }]
+claims = [{ op = "matches", pattern = "shell-shebang", each = true }]
 why = """
-Every file under scripts/ opens with a sh, bash or python3 shebang, decided on 2026-12-19, so Rust, Go, other compiled programs and binaries never live there.
+Every file under scripts/ opens with a sh or bash shebang, so Rust, Go, Python, other programs and binaries never live there.
+Work a script is too small for goes in the tests, benchmarks or tools the language brings, decided on 2026-12-25.
 """
 
 [patterns.script-head]

@@ -433,10 +433,9 @@ library/                      the starter set
 assets/                       the logo, and the fonts and icons the window bundles
 scripts/
   check                       runs the format, lint, test and coverage checks
-  tests.py                    runs each test program, skipping any that passed before and has not changed since
   screens                     builds the window and takes pictures of it
   loc.sh                      draws results-size.svg
-  ci/                         builds the release archives, and tries the window on Windows
+  ci/                         builds the release archives
   dev/                        previews the window's components, and makes its icons and sounds
 SKILL.md                      the agent skill for working a saga
 AGENTS.md, CLAUDE.md          where a coding agent working on saga starts
@@ -457,7 +456,7 @@ results-time.svg, results-memory.svg
 ## Testing instructions
 
 - `scripts/check lint` checks the format, the lints and the size chart.
-- `scripts/check test` checks that the CLI builds without the window, then runs each test program once, skipping any that passed before and has not changed since.
+- `scripts/check test` checks that the CLI builds without the window, then runs every test with `cargo test`.
 - `scripts/check cov` fails when a changed line has no test.
 
 ## Releases

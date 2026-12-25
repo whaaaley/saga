@@ -1,28 +1,12 @@
 [files]
-[files.".canon/scripts.toml"]
-
-[[files.".canon/scripts.toml".4aa5ebe6adcf]]
-why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
-verdict = "project"
-behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
-
-[[files.".canon/scripts.toml".dc2e442cd8f4]]
-why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
-verdict = "project"
-behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
-
-[[files.".canon/scripts.toml".e950549ea855]]
-why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
-verdict = "project"
-behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
-
-[[files.".canon/scripts.toml".ecc47f19145d]]
-why = "saga is Rust and uses Go only to install motto, so it has no shared Go setup under .github/actions"
-verdict = "project"
-behavior = "aligning would add a Go build setup that no job of saga's needs, or name files saga does not have"
 [files.".github/workflows/check.yaml"]
 
 [[files.".github/workflows/check.yaml".10f696a7a077]]
+why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
+verdict = "project"
+behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
+
+[[files.".github/workflows/check.yaml".a93eb59821bb]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
@@ -32,17 +16,12 @@ why = "saga is Rust: rustup sets it up, its window crate builds against Wayland,
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
-[[files.".github/workflows/check.yaml".eb2f0af2c4a3]]
-why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
-verdict = "project"
-behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
-
-[[files.".github/workflows/check.yaml".edcf3d289d3a]]
+[[files.".github/workflows/check.yaml".d620548da8b3]]
 why = "saga is Rust: rustup sets it up, its window crate builds against Wayland, X11 and fontconfig headers, and CI keeps the build and the passed tests between runs"
 verdict = "project"
 behavior = "aligning would drop the toolchain and libraries saga needs, or build and test everything again on every run"
 
-[[files.".github/workflows/check.yaml".f650f2b89d2c]]
+[[files.".github/workflows/check.yaml".eb2f0af2c4a3]]
 why = "saga runs on Linux; only its window ships for Windows too, so one Linux job and one Windows job replace the Go test matrix"
 verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
@@ -204,6 +183,11 @@ why = "saga is Rust: its page names the rust topic and its README a Release and 
 verdict = "project"
 behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
 
+[[files."scripts/check".a82928fbf6c2]]
+why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
+verdict = "project"
+behavior = "aligning would require a go topic and a Go Reference badge for a project that is not Go"
+
 [[files."scripts/check".b361a96e7e45]]
 why = "saga is Rust: its page names the rust topic and its README a Release and License badge block, with no Go Reference badge for a crate that is no Go module"
 verdict = "project"
@@ -213,12 +197,6 @@ behavior = "aligning would require a go topic and a Go Reference badge for a pro
 why = "saga is Rust: cargo fmt and clippy check it in place of gofmt, go vet and exhaustive"
 verdict = "project"
 behavior = "aligning would run Go tooling against a Rust workspace"
-
-[[files."scripts/check".f190b315b35d]]
-why = "saga is Rust: scripts/tests.py runs and counts its tests, and its two files of system calls are glue as main.rs is"
-verdict = "project"
-behavior = "Aligning would run go test, which saga has none of, or ask a Linux test to compile Windows calls"
-notes = "scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage. linux.rs and windows.rs hold only calls to each system."
 [files."scripts/ci/archive.sh"]
 
 [[files."scripts/ci/archive.sh".file]]
@@ -231,12 +209,6 @@ behavior = "aligning would release an archive that may not start on the systems 
 why = "saga ships one Linux archive of saga and saga-window, built by this script in the release workflow"
 verdict = "project"
 behavior = "aligning would drop the archive the release uploads"
-[files."scripts/ci/windows.py"]
-
-[[files."scripts/ci/windows.py".file]]
-why = "only saga has a window that runs on Windows with its CLI inside WSL"
-verdict = "project"
-behavior = "Removing it would leave that pair unchecked before a release"
 [files."scripts/compared"]
 
 [[files."scripts/compared".file]]
@@ -341,9 +313,3 @@ behavior = "aligning would show one count for the CLI and the window together"
 why = "saga-window is a GUI the Go tools do not have; this script builds, captures or previews it"
 verdict = "project"
 behavior = "aligning would drop a tool the window's work uses"
-[files."scripts/tests.py"]
-
-[[files."scripts/tests.py".file]]
-why = "saga is Rust: scripts/tests.py runs each test program once, skips one that passed as it stands and counts coverage, which go test does by itself"
-verdict = "project"
-behavior = "aligning would drop the script every Rust project shares"

@@ -13,7 +13,7 @@ lint() {
 test() {
   # The CLI builds on its own, so the window is never needed to compile it; its tests run once, with the workspace's.
   cargo check -p saga --all-targets
-  scripts/tests.py
+  cargo test --workspace --locked
   scripts/dev/starter
 }
 
@@ -23,8 +23,7 @@ cov() {
   glue="crates/saga_window/src/main.rs crates/saga_window/src/window_preview.rs crates/saga_window/src/linux.rs crates/saga_window/src/windows.rs"
   report=$(mktemp)
   trap 'rm -f "$report"' EXIT
-  # Tests that already passed as they stand are not run again: their coverage was kept with the pass.
-  scripts/tests.py --lcov "$report"
+  cargo llvm-cov --workspace --locked --lcov --output-path "$report"
   changed=$(
     git diff -U0 HEAD -- 'crates/*/src/*.rs' | awk '
     /^\+\+\+ b\// { file = substr($0, 7) }

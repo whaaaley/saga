@@ -45,17 +45,15 @@ jobs:
           rustup component add rustfmt clippy llvm-tools
           echo "version=$(rustc -vV | sed -n 's/^commit-hash: //p')" >> "$GITHUB_OUTPUT"
 
-      # The dependencies' build, and each test program that passed: scripts/tests.py runs only what differs from one that did.
-      - name: Keep the build and the passed tests
+      - name: Keep the build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}-${{ github.run_attempt }}
+          key: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}-
             rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       # The window crate builds gpui against Wayland, X11 and fontconfig, so a workspace build needs their headers.
@@ -138,7 +136,7 @@ jobs:
       - name: Build
         run: |
           cargo build --package saga --target x86_64-unknown-linux-musl
-          cargo build --package saga_window --bin saga-window
+          cargo test --package saga_window --test windows --locked --no-run
 
       - name: Set up WSL
         uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
@@ -148,7 +146,10 @@ jobs:
           additional-packages: git procps
 
       - name: Open the window
-        run: python scripts/ci/windows.py target/debug/saga-window.exe target/x86_64-unknown-linux-musl/debug/saga "$RUNNER_TEMP/screenshots"
+        env:
+          SAGA_IN_WSL: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/debug/saga
+          SAGA_SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: cargo test --package saga_window --test windows --locked -- --ignored --nocapture
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}

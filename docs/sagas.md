@@ -146,11 +146,11 @@ saga's own work runs from the maintainer's global chapters in `~/.config/saga/ch
 - The tests review carries no `on_dirty`, since its tests are meant to fail until the implementation exists, so a failing test proves nothing there.
 - `tweak-ui` and `feature-ui` also hold a step after `check` whose prompt is to drive each key binding or control the work changed in the running release build, built at low priority, never a debug build. Sign-off still waits on the user.
 
-`scripts/check cov` takes the coverage `scripts/tests.py` counted, as [Testing instructions](development.md#testing-instructions) states:
+`scripts/check cov` runs every test with cargo-llvm-cov and reads the coverage it counted:
 
 - It fails, naming each `<path>:<line>`, when a line the working tree adds or changes against `HEAD` under a crate's `src/` runs in no test. It passes when no such line changed.
 - `scripts/check` lists the files no test can run, such as a program's startup wiring, as `glue`. Changed lines in those files are not counted, so keep any choice out of them and in a tested function beside them.
-- It exits 2 with `llvm-profdata is not installed: rustup component add llvm-tools` when the tool is missing.
+- It needs cargo-llvm-cov, which `cargo install cargo-llvm-cov` puts in place.
 
 ## What a check holds
 

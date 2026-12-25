@@ -75,6 +75,7 @@ cargo bench -p saga --bench compare -- run ~/compared    # measure time and memo
 | `crates/saga/tests/cli.rs` | the CLI tests, each running the built binary in its own temporary project |
 | `crates/saga/tests/left/mod.rs` | what fails a test that leaves a process running in the folder it deletes at its end, and stops that process. It looks for 10 seconds, on Linux alone |
 | `crates/saga_window/tests/window.rs` | the tests that run `saga-window` and `saga window` themselves, with no display. Every other test of the window sits in the file it tests |
+| `crates/saga_window/tests/windows.rs` | the window on Windows with saga inside WSL, which [CI](#in-ci) runs |
 | `rustfmt.toml` | the format settings, 240-column lines and two-space indents |
 | `.saga/` | the running saga's state, its lock, and its working files, kept out of git |
 
@@ -86,28 +87,15 @@ cargo bench -p saga --bench compare -- run ~/compared    # measure time and memo
 | --- | --- |
 | `cargo fmt --all --check` | lists any file that needs formatting |
 | `cargo clippy --workspace --all-targets -- -D warnings` | checks the code, the window included |
-| `scripts/check test` | runs the tests, skipping those that already passed as they stand |
-| `cargo test --workspace` | runs the tests without a cache |
-| `scripts/tests.py --fresh` | runs every test program again |
+| `scripts/check test` | runs every test |
+| `scripts/check cov` | runs every test with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov), and lists each changed line no test runs |
 
 `scripts/check test` ends with `scripts/dev/starter`, which copies `library/` as a user does, has `saga lint` read each chapter, and runs its check script and its via targets against stand-in agents. It installs via with `go install`, so it needs Go, and the network the first time.
 
-### Tests that are skipped
-
-`scripts/tests.py`, which `scripts/check test` and `scripts/check cov` share, runs each test program once, all side by side. It skips one that already passed as it stands, printing `(cached)` beside it.
-
-- A pass still stands when nothing the program depends on differs by content: the program itself, its crate's binaries, what `[workspace.metadata.tests]` in `Cargo.toml` declares it reads and starts, the toolchain and the script.
-- When a test starts reading another file or calling another tool, add that to the table, or a later change to it could be missed. Name a file outside the project by its absolute path.
-- `threads` in the table is how many tests of a program run at once for each core, 1 if left out. The programs that start `saga` over and over mostly wait for it, so theirs is 3. The window's tests measure time, so theirs stays at 1. `RUST_TEST_THREADS` sets the number for a run by hand.
-- A program the table leaves out always runs. So do a library's documentation tests.
-- A failure is never kept, so a failing program runs again each time.
-- Each pass keeps the coverage it counted, so `scripts/check cov` after `scripts/check test` runs nothing again.
-- The script is the same file in each of our Rust projects, and parity holds them to it. The table is each project's own.
-
 ### In CI
 
-- CI keeps the dependencies' build and the passes between runs, so a run tests only what differs from one that passed.
-- The Windows job builds `saga-window.exe` and opens it with the `saga` of the same commit inside WSL, through `scripts/ci/windows.py`. It checks that a project is read, a change is seen, `saga window` and a second start join, nothing runs while nothing changes, and closing it leaves nothing running. The run keeps its screenshots.
+- CI keeps the dependencies' build between runs, and runs every test each time, since Cargo keeps builds but no test results.
+- The Windows job builds `saga-window.exe` and opens it with the `saga` of the same commit inside WSL, through `crates/saga_window/tests/windows.rs`, a test that runs only when asked for since it changes the WSL it finds. It checks that a project is read, a change is seen, `saga window` and a second start join, nothing runs while nothing changes, and closing it leaves nothing running. The run keeps its screenshots.
 
 ## Code style
 
