@@ -21,6 +21,7 @@ struct Cover {
 
 #[derive(Default)]
 pub struct Kept {
+  under: Vec<Mark>,
   marks: Vec<Mark>,
   covers: Vec<Cover>,
 }
@@ -36,11 +37,19 @@ fn keeping() -> Option<Marks> {
 }
 
 pub fn opened(marks: Marks) -> impl IntoElement {
-  let start = move |_, (), _: &mut Window, _: &mut App| {
-    *marks.borrow_mut() = Kept::default();
-    KEEPING.set(Some(marks.clone()));
+  let placing = marks.clone();
+  let place = move |_, _: &mut Window, _: &mut App| {
+    placing.borrow_mut().under.clear();
+    KEEPING.set(Some(placing));
   };
-  canvas(|_, _, _| (), start).absolute().size_0()
+  let start = move |_, (), _: &mut Window, _: &mut App| {
+    let mut kept = marks.borrow_mut();
+    kept.marks.clear();
+    kept.covers.clear();
+    drop(kept);
+    KEEPING.set(Some(marks));
+  };
+  canvas(place, start).absolute().size_0()
 }
 
 pub fn forget(marks: &Marks) {
@@ -48,7 +57,7 @@ pub fn forget(marks: &Marks) {
 }
 
 pub fn closed() -> impl IntoElement {
-  canvas(|_, _, _| (), |_, (), _, _| KEEPING.set(None)).absolute().size_0()
+  canvas(|_, _, _| KEEPING.set(None), |_, (), _, _| KEEPING.set(None)).absolute().size_0()
 }
 
 pub fn mark(draw: Draw) -> Canvas<()> {
@@ -65,6 +74,26 @@ pub fn mark(draw: Draw) -> Canvas<()> {
     }
   };
   canvas(|_, _, _| (), paint)
+}
+
+pub fn under(draw: Draw) -> Canvas<bool> {
+  let kept = draw.clone();
+  let place = move |bounds, window: &mut Window, _: &mut App| {
+    let Some(marks) = keeping() else { return false };
+    marks.borrow_mut().under.push(Mark {
+      bounds,
+      mask: window.content_mask(),
+      text: window.text_style(),
+      draw: kept,
+    });
+    true
+  };
+  let paint = move |bounds, kept: bool, window: &mut Window, cx: &mut App| {
+    if !kept {
+      draw(bounds, &window.text_style(), 1., window, cx);
+    }
+  };
+  canvas(place, paint)
 }
 
 #[cfg(test)]
@@ -126,22 +155,33 @@ fn placed(index: usize, mark: &Mark, covers: &[Cover]) -> (Vec<Bounds<Pixels>>, 
   (pieces, opacity)
 }
 
+#[derive(Clone, Copy)]
+pub enum Layer {
+  Under,
+  Over,
+}
+
 pub struct Moving {
+  layer: Layer,
   parts: Vec<Marks>,
 }
 
 impl Moving {
-  pub fn new(parts: Vec<Marks>) -> Moving {
-    Moving { parts }
+  pub fn new(layer: Layer, parts: Vec<Marks>) -> Moving {
+    Moving { layer, parts }
   }
 }
 
-fn repaint(parts: &[Marks], layer: EntityId, window: &mut Window, cx: &mut App) {
+fn repaint(layer: Layer, parts: &[Marks], view: EntityId, window: &mut Window, cx: &mut App) {
   let mut moves = false;
   for part in parts {
     let kept = part.borrow();
-    for (index, mark) in kept.marks.iter().enumerate() {
-      let (pieces, opacity) = placed(index, mark, &kept.covers);
+    let (marks, covers) = match layer {
+      Layer::Under => (&kept.under, &[][..]),
+      Layer::Over => (&kept.marks, &kept.covers[..]),
+    };
+    for (index, mark) in marks.iter().enumerate() {
+      let (pieces, opacity) = placed(index, mark, covers);
       moves |= !pieces.is_empty();
       for bounds in pieces {
         window.with_content_mask(Some(ContentMask { bounds }), |window| (mark.draw)(mark.bounds, &mark.text, opacity, window, cx));
@@ -149,15 +189,15 @@ fn repaint(parts: &[Marks], layer: EntityId, window: &mut Window, cx: &mut App) 
     }
   }
   if moves {
-    animation::keep_moving(layer, window);
+    animation::keep_moving(view, window);
   }
 }
 
 impl Render for Moving {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let parts = self.parts.clone();
-    let layer = cx.entity_id();
-    let paint = canvas(|_, _, _| (), move |_, (), window, cx| repaint(&parts, layer, window, cx)).size_full();
+    let (layer, view) = (self.layer, cx.entity_id());
+    let paint = canvas(|_, _, _| (), move |_, (), window, cx| repaint(layer, &parts, view, window, cx)).size_full();
     div().absolute().top_0().left_0().size_full().child(paint)
   }
 }
@@ -293,7 +333,7 @@ mod tests {
       let part = cx.new(|_| Counted { drawn, seen, marks: marks.clone(), kept });
       Root {
         part,
-        layer: cx.new(|_| Moving::new(vec![marks])),
+        layer: cx.new(|_| Moving::new(Layer::Over, vec![marks])),
       }
     });
     cx.run_until_parked();

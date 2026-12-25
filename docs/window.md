@@ -413,7 +413,8 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - They move so whenever the window can be seen, with or without the focus. A window the desktop hides gets no frames, so nothing in it moves until it shows again.
 - The window asks for the next frame only while something moves. A window with nothing moving in view, or one the desktop hides, draws none.
 - A sidebar or status bar that goes takes its moving marks with it.
-- Such a frame draws those marks alone, over the issues, tabs, body, run log and status bar kept as they were last drawn. Each of those is drawn again when what it shows changes and on its own pulse or fade. The body, the run log and the status bar are also drawn once a second, for their times. A poll that finds nothing new draws nothing else.
+- Such a frame draws those marks alone, with the issues, tabs, body, run log and status bar kept as they were last drawn. Each of those is drawn again when what it shows changes and while its ding fades.
+- A spinner or the progress bar's pulse is drawn over what is kept. The pulse of a tab is drawn under it, so the tab's icon and name stay as they are, and the end of a name that is cut off fades into the pulse. The body, the run log and the status bar are also drawn once a second, for their times. A poll that finds nothing new draws nothing else.
 
 ### Text and colors
 

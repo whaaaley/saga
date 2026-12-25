@@ -1,5 +1,7 @@
+use crate::components::moving;
 use gpui::{
-  AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Rgba, SharedString, Styled, Window, div, linear_color_stop, linear_gradient, px,
+  AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, Rgba, SharedString, Styled, Window, div, fill, linear_color_stop, linear_gradient,
+  px,
 };
 use std::cell::Cell;
 use std::panic::Location;
@@ -11,6 +13,8 @@ pub struct Fill {
   pub background: Rgba,
   pub hovered: Option<(SharedString, Rgba)>,
 }
+
+pub type Shade = Rc<dyn Fn() -> Rgba>;
 
 fn gradient(color: Rgba) -> gpui::Background {
   linear_gradient(90., linear_color_stop(Rgba { a: 0., ..color }, 0.), linear_color_stop(color, 1.))
@@ -56,11 +60,32 @@ impl Element for Gate {
   }
 }
 
+fn strip() -> Div {
+  div().absolute().top_0().bottom_0().right_0().w(px(FADE_WIDTH))
+}
+
 pub fn trailing(content: impl IntoElement, fill: Fill) -> Div {
-  let mut fade = div().absolute().top_0().bottom_0().right_0().w(px(FADE_WIDTH)).bg(gradient(fill.background));
+  let mut fade = strip().bg(gradient(fill.background));
   if let Some((group, color)) = fill.hovered {
     fade = fade.group_hover(group, move |style| style.bg(gradient(color)));
   }
+  cut_by(content, fade)
+}
+
+pub fn trailing_pulse(content: impl IntoElement, shade: Shade, hovered: Option<(SharedString, Rgba)>) -> Div {
+  let draw: moving::Draw = Rc::new(move |bounds, _, opacity, window, _| {
+    window.paint_quad(fill(bounds, gradient(Rgba { a: opacity, ..shade() })));
+  });
+  let mut pulse = div().size_full().child(moving::mark(draw).size_full());
+  let mut fade = strip();
+  if let Some((group, color)) = hovered {
+    pulse = pulse.group_hover(group.clone(), |style| style.invisible());
+    fade = fade.group_hover(group, move |style| style.bg(gradient(color)));
+  }
+  cut_by(content, fade.child(pulse))
+}
+
+fn cut_by(content: impl IntoElement, fade: Div) -> Div {
   let cut = Rc::new(Cell::new(false));
   let gate = Gate {
     fade: fade.into_any_element(),

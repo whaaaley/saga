@@ -1,7 +1,7 @@
 use crate::animation;
 use crate::components::close_button;
 use crate::components::fade;
-use crate::components::fade::Fill;
+use crate::components::fade::{Fill, Shade};
 use crate::components::moving;
 use crate::icons::{BELL_PATH, CHECKED_PATH, LOG_PATH, WARNING_PATH};
 use crate::style;
@@ -30,6 +30,7 @@ pub struct Tab {
 }
 
 const TAB_ICON: f32 = 16.;
+const TAB_ROUNDING: f32 = 6.;
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 const TAB_MAX: f32 = 240.;
 const TAB_NAME_MIN: f32 = 72.;
@@ -86,8 +87,20 @@ pub fn tab_fill(input: &TabFillInput) -> Option<Rgba> {
   bell.then(|| style::blend(rgb(SURFACE), rgb(ATTENTION), animation::pulse_level(*step)))
 }
 
+pub fn pulses(input: &TabFillInput) -> bool {
+  let dings = !input.shown && input.since_ding.is_some_and(|since| since < animation::DING_FADE);
+  !dings && (input.waiting || (input.bell && !input.shown))
+}
+
+fn pulse(shade: Shade) -> impl IntoElement {
+  let draw: moving::Draw = Rc::new(move |bounds, _, _, window, _| {
+    window.paint_quad(gpui::fill(bounds, shade()).corner_radii(px(TAB_ROUNDING)));
+  });
+  moving::under(draw).absolute().top_0().left_0().size_full()
+}
+
 pub fn tab_frame(id: impl Into<ElementId>) -> Stateful<Div> {
-  div().id(id).flex().items_center().gap_2().h(px(32.)).line_height(px(14. * LINE_RATIO)).rounded(px(6.))
+  div().id(id).flex().items_center().gap_2().h(px(32.)).line_height(px(14. * LINE_RATIO)).rounded(px(TAB_ROUNDING))
 }
 
 pub type Picked = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -149,19 +162,28 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       ..HighlightStyle::default()
     };
     let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
-    let fill = tab_fill(&TabFillInput {
+    let looks = TabFillInput {
       shown: Some(index) == shown,
       bell: matches!(tab.state, TabState::Bell),
       waiting: tab.waiting,
       step: animation::animation_step(),
       since_ding: tab.since_ding,
+    };
+    let still = tab_fill(&looks).filter(|_| !pulses(&looks));
+    let shade: Option<Shade> = pulses(&looks).then(|| {
+      let shade = move || {
+        let step = animation::animation_step();
+        tab_fill(&TabFillInput { step, ..looks }).unwrap_or(rgb(style::BACKGROUND))
+      };
+      Rc::new(shade) as Shade
     });
     let hovered = (Some(index) != shown).then(|| (SharedString::from("tab"), rgb(HOVERED)));
-    let behind = Fill {
-      background: fill.unwrap_or(rgb(style::BACKGROUND)),
-      hovered,
+    let background = still.unwrap_or(rgb(style::BACKGROUND));
+    let name = match shade.clone() {
+      Some(shade) => fade::trailing_pulse(text, shade, hovered),
+      None => fade::trailing(text, Fill { background, hovered }),
     };
-    let name = fade::trailing(text, behind).text_color(rgb(if Some(index) == shown { TEXT } else { MUTED }));
+    let name = name.text_color(rgb(if Some(index) == shown { TEXT } else { MUTED }));
     let close_picked = on_close.clone();
     let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
       .invisible()
@@ -169,6 +191,8 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     let show_picked = on_show.clone();
     let mut button = tab_frame(("tab", index))
       .group("tab")
+      .relative()
+      .children(shade.map(pulse))
       .flex_initial()
       .debug_selector(move || format!("tab-{index}"))
       .min_w(px(TAB_MIN))
@@ -179,7 +203,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .child(name)
       .child(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
-    if let Some(fill) = fill {
+    if let Some(fill) = still {
       button = button.bg(fill);
     }
     if Some(index) != shown {
@@ -200,6 +224,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
 mod tests {
   use super::*;
   use crate::animation::{DING_FADE, PULSE_STEPS};
+  use gpui::AppContext;
   use std::time::Duration;
 
   fn unseen(bell: bool, step: f64, since_ding: Option<Duration>) -> TabFillInput {
@@ -361,6 +386,92 @@ mod tests {
 
     assert_eq!(long, px(TAB_MAX));
     assert!(short > px(TAB_MIN) && short < long);
+  }
+
+  #[test]
+  fn a_tab_pulses_while_it_waits_or_rings_unseen_once_its_ding_has_faded() {
+    let dinged = |since: Duration| TabFillInput {
+      since_ding: Some(since),
+      ..waiting(false, 0.)
+    };
+    let ringing = |shown: bool| TabFillInput { shown, ..unseen(true, 0., None) };
+    let looks = [waiting(false, 0.), waiting(true, 0.), dinged(Duration::ZERO), dinged(DING_FADE), ringing(false), ringing(true), unseen(false, 0., None)];
+
+    assert_eq!(looks.map(|look| pulses(&look)), [true, true, false, true, true, false, false]);
+  }
+
+  struct Waiting {
+    drawn: Rc<std::cell::Cell<usize>>,
+    marks: moving::Marks,
+    name: String,
+  }
+
+  impl gpui::Render for Waiting {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      self.drawn.set(self.drawn.get() + 1);
+      let waits = Tab {
+        name: self.name.clone(),
+        detail: String::new(),
+        state: TabState::Unstarted,
+        since_ding: None,
+        waiting: true,
+      };
+      let bar = tab_bar(TabBarInput {
+        log: log_closed(),
+        tabs: vec![waits],
+        shown: None,
+        scroll: ScrollHandle::new(),
+        on_show: Rc::new(|_, _, _| {}),
+        on_close: Rc::new(|_, _, _| {}),
+        reading: None,
+      });
+      div().w(px(700.)).child(moving::opened(self.marks.clone())).child(bar).child(moving::closed())
+    }
+  }
+
+  struct Layers {
+    bar: gpui::Entity<Waiting>,
+    under: gpui::Entity<moving::Moving>,
+    over: gpui::Entity<moving::Moving>,
+  }
+
+  impl gpui::Render for Layers {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      let bar = self.bar.clone().cached(gpui::StyleRefinement::default().size_full());
+      div().size_full().relative().child(self.under.clone()).child(bar).child(self.over.clone())
+    }
+  }
+
+  fn frames_of_a_waiting_tab(name: String, cx: &mut gpui::TestAppContext) -> ([usize; 3], usize) {
+    let drawn = Rc::new(std::cell::Cell::new(0));
+    let counted = drawn.clone();
+    let (_, cx) = cx.add_window_view(move |_, cx| {
+      let marks = moving::Marks::default();
+      let kept = vec![marks.clone()];
+      Layers {
+        bar: cx.new(|_| Waiting { drawn: counted, marks, name }),
+        under: cx.new(|_| moving::Moving::new(moving::Layer::Under, kept.clone())),
+        over: cx.new(|_| moving::Moving::new(moving::Layer::Over, kept)),
+      }
+    });
+    cx.run_until_parked();
+    let first = drawn.get();
+    let asked = [(); 3].map(|()| {
+      let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+      cx.run_until_parked();
+      asked
+    });
+    (asked, drawn.get() - first)
+  }
+
+  #[gpui::test]
+  fn a_waiting_tab_pulses_on_every_frame_without_the_bar_drawn_again(cx: &mut gpui::TestAppContext) {
+    assert_eq!(frames_of_a_waiting_tab(String::from("Export"), cx), ([1; 3], 0));
+  }
+
+  #[gpui::test]
+  fn a_waiting_tab_s_long_name_fades_into_its_pulse_on_every_frame(cx: &mut gpui::TestAppContext) {
+    assert_eq!(frames_of_a_waiting_tab("Export every report to CSV ".repeat(8), cx), ([2; 3], 0));
   }
 
   #[gpui::test]

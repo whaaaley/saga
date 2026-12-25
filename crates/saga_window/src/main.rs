@@ -278,6 +278,7 @@ struct Parts {
   body: gpui::Entity<Part>,
   log: gpui::Entity<Part>,
   foot: gpui::Entity<Part>,
+  under: gpui::Entity<moving::Moving>,
   moving: gpui::Entity<moving::Moving>,
 }
 
@@ -289,8 +290,16 @@ impl Parts {
     let log = Part::of(SagaWindow::agent_sidebar, cx);
     let foot = Part::of(|this, window, cx| (!this.on_log).then(|| this.status_bar(window, cx)), cx);
     let marks = [&issues, &tabs, &body, &log, &foot].map(|part| part.read(cx).marks.clone());
-    let moving = cx.new(|_| moving::Moving::new(marks.to_vec()));
-    Parts { issues, tabs, body, log, foot, moving }
+    let [under, moving] = [moving::Layer::Under, moving::Layer::Over].map(|layer| cx.new(|_| moving::Moving::new(layer, marks.to_vec())));
+    Parts {
+      issues,
+      tabs,
+      body,
+      log,
+      foot,
+      under,
+      moving,
+    }
   }
 }
 
@@ -1230,14 +1239,8 @@ impl SagaWindow {
     switching || self.dialog_shown.is_some_and(|at| at.elapsed() < animation::DIALOG_FADE)
   }
 
-  fn tabs_pulse(&self) -> bool {
-    let fading = self.dings.values().any(|at| at.elapsed() < animation::DING_FADE);
-    let ringing = self.tabs.tabs.iter().any(|tab| notices::rings(&self.notices, tab));
-    fading || ringing || self.tabs.tabs.iter().any(|tab| self.states.get(tab).is_some_and(tabs::waits_on_user))
-  }
-
   fn tabs_part(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-    if self.tabs_pulse() {
+    if self.dings.values().any(|at| at.elapsed() < animation::DING_FADE) {
       animation::keep_moving(window.current_view(), window);
     }
     self.tab_bar(cx)
@@ -1904,7 +1907,7 @@ impl Render for SagaWindow {
       }
     }
     let columns = div().flex_1().w_full().min_h(px(0.)).flex().children(issues).child(body).children(log);
-    shown = shown.relative().child(tabs).child(columns).children(foot).child(parts.moving.clone());
+    shown = shown.relative().child(parts.under.clone()).child(tabs).child(columns).children(foot).child(parts.moving.clone());
     let open = self.showing_shortcuts || self.switcher.is_some() || self.signing.is_some() || self.viewing.is_some();
     self.dialog_shown = self.dialog_shown.filter(|_| open).or_else(|| open.then(std::time::Instant::now));
     let opacity = self.dialog_shown.map_or(1., |at| animation::dialog_opacity(animation::dialog_fade_share(at.elapsed())));
