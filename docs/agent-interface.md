@@ -66,8 +66,8 @@ since your last answer:
 stop: review rejected
 prompt: Review the tests
 check: the reviewer approves
-finding: 1. crates/saga/src/search.rs:41: the empty query returns every step instead of none (harm: high, rule: An empty query finds nothing)
-finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code (harm: medium, rule: A test covers what the step promises)
+finding: 1. high harm, certain: crates/saga/src/search.rs:41: the empty query returns every step instead of none (rule: An empty query finds nothing)
+finding: 2. medium harm, certain: crates/saga/tests/cli.rs:880: the test asserts only the exit code (rule: A test covers what the step promises)
 
 hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix
 rule: never loosen a check, and leave saga accept and saga reject to the user
@@ -100,7 +100,7 @@ Search: stopped at step 8 of 12, fix 1 of 2, round 2, for the agent
 stop: review rejected
 prompt: Reproduce each finding in a test
 check: command `! scripts/check test` must pass
-finding: 1. crates/saga/src/search.rs:71: the limit is off by one (harm: high, rule: A search returns at most 20 steps)
+finding: 1. high harm, certain: crates/saga/src/search.rs:71: the limit is off by one (rule: A search returns at most 20 steps)
 
 hint: going runs this fix's check; the review runs again once every fix passes
 rule: never loosen a check, and leave saga accept and saga reject to the user
@@ -458,7 +458,7 @@ chapter 1: Search
     began 1797539398990
   passed  1. Write the contract for saga search (2 rounds)
     round 1 / codex (gpt-6)
-      answered 1. PLAN.md:12: says nothing of an empty query (harm: medium, rule: The contract covers every input)
+      answered 1. medium harm, certain: PLAN.md:12: says nothing of an empty query (rule: The contract covers every input)
   active  2. Show the user the results page
     stop     sign-off: Show the user the results page
     asks     sign-off 91b7c2d0e8a4f635
@@ -631,7 +631,7 @@ unlock id: <id>
 **Follow-up when quoted lines are not in the file named:**
 ```text
 Your reply did not quote lines saga could find, so resend your whole review with these copied exactly as they stand in the file, or without a finding that was wrong.
-not found: src/a.rs:3: a failed send is dropped (harm: high, rule: A second start never loses a project)
+not found: high harm, certain: src/a.rs:3: a failed send is dropped (rule: A second start never loses a project)
 <the expected JSON line with the same id>
 unlock id: <id>
 ```

@@ -5,6 +5,7 @@ use crate::components::diff::{Piece, Row};
 use crate::components::diff_block;
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::finding;
 use crate::components::highlight;
 use crate::components::log_pane::LogPane;
 use crate::components::long_text::{self, TextAt};
@@ -188,7 +189,12 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
   let said: Vec<String> = agent_output::reviewed_by(round).into_iter().chain(said).collect();
-  let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
+  let lines = (!said.is_empty()).then(|| {
+    div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| match finding::split(&line) {
+      (_, Some(_)) if line.starts_with("skipped: ") => finding::finding(&line).whitespace_normal().text_color(rgb(MUTED)).into_any_element(),
+      _ => printed_line(line, MUTED),
+    }))
+  });
   div().bg(rgb(BAND)).child(bar).children(lines).children(round.verdict.as_ref().and_then(verdict_view)).into_any_element()
 }
 
@@ -200,7 +206,11 @@ fn verdict_view(verdict: &Verdict) -> Option<AnyElement> {
       let number = div().flex_none().pr_2().text_color(rgb(RED)).child(format!("{}.", index + 1));
       let place = div().text_color(rgb(TEXT)).child(finding.place.clone());
       let text = div().whitespace_normal().text_color(rgb(MUTED)).child(finding.text.clone());
-      div().flex().items_start().child(number).child(div().flex_1().min_w(px(0.)).flex().flex_col().child(place).child(text))
+      div()
+        .flex()
+        .items_start()
+        .child(number)
+        .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(place).child(text).children(finding.marks.as_ref().map(finding::marks_line)))
     })),
   };
   Some(div().px(px(EDGE)).py_2().bg(rgb(BAND)).child(shown).into_any_element())
@@ -837,6 +847,25 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
     assert_eq!(seen.borrow().map(|bounds| f32::from(bounds.top())), Some(RESULT_HEIGHT));
+  }
+
+  #[gpui::test]
+  fn a_result_draws_the_marks_of_its_findings_and_of_a_skipped_one(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let mut rejected = round(1, Some("reviewer"));
+    rejected.verdict = Some(Verdict::Reject(vec![agent_output::Finding {
+      place: String::from("a.rs:3"),
+      text: String::from("wrong"),
+      marks: finding::split("high harm, certain: wrong").1,
+    }]));
+    let skipped = vec![String::from("skipped: low harm, likely: a.rs:4: odd (rule: it works): asked again: no")];
+    for (round, said) in [(rejected, Vec::new()), (round(2, Some("reviewer")), skipped)] {
+      let mut ended = round;
+      ended.ended = Some((1_000, String::from("rejected")));
+      cx.draw(point(px(0.), px(0.)), size(px(400.), px(1_000.)), move |_, _| result(&ended, said));
+
+      assert!(cx.debug_bounds("finding-harm").is_some());
+    }
   }
 
   #[gpui::test]

@@ -1,6 +1,7 @@
 use crate::columns;
 use crate::columns::Columns;
 use crate::components::chapter_row;
+use crate::components::finding;
 use crate::components::long_text;
 use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
@@ -97,7 +98,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
       let text = if step.is_some() {
         long_text::long_text(value, chapter_row::band_text_width(columns), opened)
       } else {
-        div().child(value)
+        shown_value(&label, value)
       };
       let text = text.debug_selector(|| format!("band-{}", label));
       let row = captioned(caption, text.text_size(px(BAND_TEXT)).font_weight(weight).text_color(value_color));
@@ -123,13 +124,20 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
           .text_size(px(BAND_TEXT))
           .font_weight(weight)
           .text_color(value_color)
-          .child(value),
+          .child(shown_value(&label, value)),
       )
       .into_any_element()
   });
   let rows = div().flex_1().min_w(px(0.)).flex().flex_col().children(rows);
   let content = div().w_full().flex().py_2().max_h_full().child(rows);
   scroll.area("band", content).flex().flex_none().max_h(relative(0.45)).bg(style::band_shade()).border_t_1().border_color(rgb(LINE))
+}
+
+fn shown_value(label: &str, value: String) -> gpui::Div {
+  match label {
+    "finding" => finding::finding(&value),
+    _ => div().child(value),
+  }
 }
 
 fn opening(row: AnyElement, title: &str, number: usize, columns: Columns, open: &long_text::Open) -> AnyElement {
@@ -186,7 +194,7 @@ mod tests {
   impl Render for Reviewed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
       let findings: String = (1..=self.findings)
-        .map(|number| format!("finding: {}. src/export.rs:{}: {}\n", number, number, "a long finding ".repeat(self.findings)))
+        .map(|number| format!("finding: {}. high harm, likely: src/export.rs:{}: {} (rule: it works)\n", number, number, "a long finding ".repeat(self.findings)))
         .collect();
       let printed = format!(
         "S: stopped at step 1 of 1, for the agent, round 2\nstop: review rejected\nprompt: Review it\ncheck: an approving unlock from its opener\n{}next: fix it\n",
@@ -218,6 +226,15 @@ mod tests {
   #[gpui::test]
   fn a_review_too_long_for_the_band_leaves_the_list_over_half_the_window(cx: &mut gpui::TestAppContext) {
     assert_eq!(list_height(40, cx), Some(264.));
+  }
+
+  #[gpui::test]
+  fn a_finding_in_the_band_draws_its_marks_under_its_words(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Reviewed { findings: 1, scroll: Scroll::new(rgb(LINE)) });
+    cx.run_until_parked();
+    let [words, harm] = ["band-finding", "finding-harm"].map(|name| cx.debug_bounds(name).unwrap());
+
+    assert!(harm.top() > words.top() && harm.left() == words.left(), "{:?} {:?}", words, harm);
   }
 
   #[gpui::test]

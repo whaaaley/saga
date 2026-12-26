@@ -265,7 +265,7 @@ A run is known to be alive the same way while it runs a check, a build or a [`wh
 ```text
   active  9. Review the tests (round 2)
     round 1
-      open     1. src/window.rs:3748: asserts only the command (harm: medium, rule: A test covers what the step promises)
+      open     1. medium harm, certain: src/window.rs:3748: asserts only the command (rule: A test covers what the step promises)
 ```
 
 and once a later review is clean and the step passes:
@@ -273,7 +273,7 @@ and once a later review is clean and the step passes:
 ```text
   passed  9. Review the tests (2 rounds)
     round 1
-      answered 1. src/window.rs:3748: asserts only the command (harm: medium, rule: A test covers what the step promises)
+      answered 1. medium harm, certain: src/window.rs:3748: asserts only the command (rule: A test covers what the step promises)
 ```
 
 Each round is laid out in this order:

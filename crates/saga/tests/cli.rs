@@ -1854,7 +1854,7 @@ check = { gate = "agent_review" }
     let run = project.review_saga("second", "reject\ntoo long");
 
     assert_eq!(run.code, 2);
-    assert!(project.saga(&["status", "--saga", "second"]).text.contains("finding: 1. quoted.txt:1: too long (harm: high, rule: it works)"));
+    assert!(project.saga(&["status", "--saga", "second"]).text.contains("finding: 1. high harm, certain: quoted.txt:1: too long (rule: it works)"));
     assert_eq!(project.read(".saga/state/reviews.toml"), neighbor);
   }
 
@@ -1870,7 +1870,7 @@ check = { gate = "agent_review" }
     let run = project.review("reject\ntoo long");
 
     assert_eq!(run.code, 2);
-    assert!(project.saga(&["status", "--saga", "reviews"]).text.contains("finding: 1. quoted.txt:1: too long (harm: high, rule: it works)"));
+    assert!(project.saga(&["status", "--saga", "reviews"]).text.contains("finding: 1. high harm, certain: quoted.txt:1: too long (rule: it works)"));
   }
 
   #[test]
@@ -3243,7 +3243,7 @@ by = "user"
 
       assert_eq!(run.code, 2);
       assert!(
-        run.text.contains("stop: stuck: failed 5 times, the last: review rejected: quoted.txt:1: the last round (harm: high, rule: it works)\n"),
+        run.text.contains("stop: stuck: failed 5 times, the last: review rejected: high harm, certain: quoted.txt:1: the last round (rule: it works)\n"),
         "{}",
         run.text
       );
@@ -3803,7 +3803,7 @@ check = { gate = "file_exists", path = "last.txt" }
 
       assert!(run.text.starts_with("Gated: stopped at step 1 of 2, fix 1 of 2"), "{}", run.text);
       assert!(run.text.contains("prompt: Reproduce it\ncheck: file repro.txt must exist\n"), "{}", run.text);
-      assert!(run.text.contains("finding: 1. quoted.txt:1: too vague (harm: high, rule: it works)\n"), "{}", run.text);
+      assert!(run.text.contains("finding: 1. high harm, certain: quoted.txt:1: too vague (rule: it works)\n"), "{}", run.text);
       assert!(run.text.contains("\nnext: "), "{}", run.text);
     }
 
@@ -3891,7 +3891,7 @@ check = { gate = "file_exists", path = "last.txt" }
       assert!(
         run
           .text
-          .contains("      answered 1. quoted.txt:1: too vague (harm: high, rule: it works)\n      done     Reproduce it\n      done     Fix it\n"),
+          .contains("      answered 1. high harm, certain: quoted.txt:1: too vague (rule: it works)\n      done     Reproduce it\n      done     Fix it\n"),
         "{}",
         run.text
       );
@@ -5233,7 +5233,7 @@ mod history {
 
     assert_eq!(
       passes(&project, "review"),
-      vec!["Review rejected on step 1: 1. quoted.txt:1: too vague (harm: high, rule: it works) 2. quoted.txt:1: and long (harm: high, rule: it works)"]
+      vec!["Review rejected on step 1: 1. high harm, certain: quoted.txt:1: too vague (rule: it works) 2. high harm, certain: quoted.txt:1: and long (rule: it works)"]
     );
   }
 
@@ -6742,7 +6742,7 @@ mod findings {
     assert!(
       run
         .text
-        .contains("finding: 1. quoted.txt:1: the name is wrong (harm: high, rule: it works)\nfinding: 2. quoted.txt:1: the test is missing (harm: high, rule: it works)\n"),
+        .contains("finding: 1. high harm, certain: quoted.txt:1: the name is wrong (rule: it works)\nfinding: 2. high harm, certain: quoted.txt:1: the test is missing (rule: it works)\n"),
       "{}",
       run.text
     );
@@ -6755,7 +6755,7 @@ mod findings {
 
     let run = project.saga(&["status"]);
 
-    assert!(run.text.contains("finding: 1. quoted.txt:1: too terse (harm: high, rule: it works)\n"), "{}", run.text);
+    assert!(run.text.contains("finding: 1. high harm, certain: quoted.txt:1: too terse (rule: it works)\n"), "{}", run.text);
   }
 
   #[test]
@@ -6778,9 +6778,9 @@ mod findings {
     let run = project.saga(&["status", "--steps"]);
 
     assert!(
-      run
-        .text
-        .contains("  active  1. Review it (round 2)\n    stop     review rejected\n    round 1\n      open     1. quoted.txt:1: one (harm: high, rule: it works)\n      open     2. quoted.txt:1: two (harm: high, rule: it works)\n"),
+      run.text.contains(
+        "  active  1. Review it (round 2)\n    stop     review rejected\n    round 1\n      open     1. high harm, certain: quoted.txt:1: one (rule: it works)\n      open     2. high harm, certain: quoted.txt:1: two (rule: it works)\n"
+      ),
       "{}",
       run.text
     );
@@ -6806,7 +6806,7 @@ mod findings {
     let run = project.saga(&["status"]);
 
     assert!(
-      run.text.contains("finding: 1. quoted.txt:1: three (harm: high, rule: it works)\n") && !run.text.contains("finding: 1. quoted.txt:1: one (harm: high, rule: it works)"),
+      run.text.contains("finding: 1. high harm, certain: quoted.txt:1: three (rule: it works)\n") && !run.text.contains("finding: 1. high harm, certain: quoted.txt:1: one (rule: it works)"),
       "{}",
       run.text
     );
@@ -6823,7 +6823,7 @@ mod findings {
 
     assert!(
       run.text.contains(
-        "  active  1. Review it (round 3)\n    stop     review rejected\n    round 1\n      answered 1. quoted.txt:1: one (harm: high, rule: it works)\n    round 2\n      open     1. quoted.txt:1: three (harm: high, rule: it works)\n"
+        "  active  1. Review it (round 3)\n    stop     review rejected\n    round 1\n      answered 1. high harm, certain: quoted.txt:1: one (rule: it works)\n    round 2\n      open     1. high harm, certain: quoted.txt:1: three (rule: it works)\n"
       ),
       "{}",
       run.text
@@ -6842,7 +6842,7 @@ mod findings {
     assert!(
       run
         .text
-        .contains("  passed  1. Review it (2 rounds)\n    round 1\n      answered 1. quoted.txt:1: one (harm: high, rule: it works)\n      answered 2. quoted.txt:1: two (harm: high, rule: it works)\n"),
+        .contains("  passed  1. Review it (2 rounds)\n    round 1\n      answered 1. high harm, certain: quoted.txt:1: one (rule: it works)\n      answered 2. high harm, certain: quoted.txt:1: two (rule: it works)\n"),
       "{}",
       run.text
     );
@@ -6858,10 +6858,10 @@ mod findings {
     for round in 1..HOLD_AFTER - 1 {
       project.write(".answer", &format!("reject\n1. finding {}", round + 1));
       assert_eq!(project.advance(&[]).code, 2);
-      expected.push(format!("    round {}\n      answered 1. quoted.txt:1: finding {} (harm: high, rule: it works)", round, round));
+      expected.push(format!("    round {}\n      answered 1. high harm, certain: quoted.txt:1: finding {} (rule: it works)", round, round));
     }
-    expected.push(format!("    round {}\n      answered 1. quoted.txt:1: finding {} (harm: high, rule: it works)", HOLD_AFTER - 1, HOLD_AFTER - 1));
-    expected.push(format!("    round {}\n      open     1. quoted.txt:1: the last (harm: high, rule: it works)\n", HOLD_AFTER));
+    expected.push(format!("    round {}\n      answered 1. high harm, certain: quoted.txt:1: finding {} (rule: it works)", HOLD_AFTER - 1, HOLD_AFTER - 1));
+    expected.push(format!("    round {}\n      open     1. high harm, certain: quoted.txt:1: the last (rule: it works)\n", HOLD_AFTER));
     project.write(".answer", "reject\n1. the last");
 
     let holding = project.advance(&[]);
@@ -6897,7 +6897,7 @@ mod findings {
     assert!(run.text.contains("step 2 of 2"), "{}", run.text);
     let status = project.saga(&["status", "--steps"]).text;
     assert!(
-      status.contains("  passed  1. Review it (2 rounds)\n    round 1\n      answered 1. quoted.txt:1: one (harm: high, rule: it works)\n"),
+      status.contains("  passed  1. Review it (2 rounds)\n    round 1\n      answered 1. high harm, certain: quoted.txt:1: one (rule: it works)\n"),
       "{}",
       status
     );
@@ -7261,7 +7261,7 @@ mod gates {
       let status = project.saga(&["status", "--steps"]).text;
       assert!(status.contains("  active  1. Review it (round 2)\n"), "{}", status);
       assert!(
-        status.contains("      open     1. quoted.txt:1: one (harm: high, rule: it works)\n      open     2. quoted.txt:1: two (harm: high, rule: it works)\n"),
+        status.contains("      open     1. high harm, certain: quoted.txt:1: one (rule: it works)\n      open     2. high harm, certain: quoted.txt:1: two (rule: it works)\n"),
         "{}",
         status
       );
@@ -7427,7 +7427,7 @@ mod gates {
       let run = project.saga(&["go"]);
 
       assert_eq!(run.code, 2, "{}", run.text);
-      assert!(run.text.contains("1. quoted.txt:1: too vague (harm: high, rule: it works)"), "{}", run.text);
+      assert!(run.text.contains("1. high harm, certain: quoted.txt:1: too vague (rule: it works)"), "{}", run.text);
       assert!(!fs::read_to_string(project.root.join(".saga/history/reviewed.log")).unwrap_or_default().contains("interrupted"));
     }
 
@@ -7513,7 +7513,11 @@ mod gates {
 
       project.review("reject\n1. too vague");
 
-      assert!(project.read(".saga/history/reviewed.log").contains(" Review rejected on step 1: 1. quoted.txt:1: too vague (harm: high, rule: it works)"));
+      assert!(
+        project
+          .read(".saga/history/reviewed.log")
+          .contains(" Review rejected on step 1: 1. high harm, certain: quoted.txt:1: too vague (rule: it works)")
+      );
     }
   }
 
@@ -8061,7 +8065,7 @@ mod gates {
       assert_eq!(run.code, 2, "{}", run.text);
       let status = project.saga(&["status", "--steps"]).text;
       assert!(
-        status.contains("      open     1. quoted.txt:1: one (harm: high, rule: it works)\n      open     2. quoted.txt:2: two (harm: high, rule: it works)\n"),
+        status.contains("      open     1. high harm, certain: quoted.txt:1: one (rule: it works)\n      open     2. high harm, certain: quoted.txt:2: two (rule: it works)\n"),
         "{}",
         status
       );
@@ -10938,7 +10942,7 @@ mod building {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(project.root.join("fixed.txt").exists(), "{}", run.text);
     assert!(run.text.contains("passed fix 1\n"), "{}", run.text);
-    assert!(run.text.contains("finding: 1. quoted.txt:1: too long (harm: high, rule: it works)"), "{}", run.text);
+    assert!(run.text.contains("finding: 1. high harm, certain: quoted.txt:1: too long (rule: it works)"), "{}", run.text);
     assert!(status_line(&project, "fixing", 1).starts_with("  active "), "{}", run.text);
   }
 
@@ -14858,7 +14862,7 @@ mod longship {
     let run = project.saga(&["go"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("finding: 1. quoted.txt:1: the empty case is wrong (harm: high, rule: it works)\n"), "{}", run.text);
+    assert!(run.text.contains("finding: 1. high harm, certain: quoted.txt:1: the empty case is wrong (rule: it works)\n"), "{}", run.text);
     assert!(run.text.ends_with("next: fix each finding, then run saga go\n"), "{}", run.text);
   }
 

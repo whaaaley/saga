@@ -501,7 +501,10 @@ mod reviews {
 
     assert_eq!(go.code, 2, "{}", go.text);
     has(&go.text, "Ship: stopped at step 1 of 2, round 2, for the agent\nstop: review rejected\nprompt: Review it\n");
-    has(&go.text, "finding: 1. quoted.txt:1: wrong (harm: high, rule: it works)\nfinding: 2. quoted.txt:1: worse (harm: high, rule: it works)\n");
+    has(
+      &go.text,
+      "finding: 1. high harm, certain: quoted.txt:1: wrong (rule: it works)\nfinding: 2. high harm, certain: quoted.txt:1: worse (rule: it works)\n",
+    );
     has(&go.text, "hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix\n");
     assert!(go.text.ends_with("next: fix each finding, then run saga go\n"), "{}", go.text);
   }
@@ -533,7 +536,7 @@ mod reviews {
     has(&go.text, "reviewed 1. Review it (approved, 2 rounds)");
     assert_eq!(project.lines("reviews.txt"), 2);
     has(&steps, "  passed  1. Review it (2 rounds)\n");
-    has(&steps, "      answered 1. quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&steps, "      answered 1. high harm, certain: quoted.txt:1: wrong (rule: it works)\n");
   }
 
   #[test]
@@ -547,7 +550,7 @@ mod reviews {
     assert_eq!(steps.code, 1, "{}", steps.text);
     has(&steps.text, "  active  1. Review it (round 2)\n");
     has(&steps.text, "    stop     review rejected\n");
-    has(&steps.text, "      open     1. quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&steps.text, "      open     1. high harm, certain: quoted.txt:1: wrong (rule: it works)\n");
   }
 
   #[test]
@@ -565,7 +568,7 @@ mod reviews {
 
     let rejected = project.saga(&["go"]);
     has(&rejected.text, "Ship: stopped at step 1 of 1, fix 1 of 2, round 2, for the agent\nstop: review rejected\nprompt: Reproduce it\n");
-    has(&rejected.text, "finding: 1. quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&rejected.text, "finding: 1. high harm, certain: quoted.txt:1: wrong (rule: it works)\n");
     has(&rejected.text, "hint: going runs this fix's check; the review runs again once every fix passes\n");
 
     project.write("proof", "");
@@ -574,7 +577,7 @@ mod reviews {
     has(&second.text, "passed fix 1\n");
     has(&second.text, "fix 2 of 2, round 2, for the agent\n");
     has(&second.text, "prompt: Fix it\n");
-    has(&second.text, "finding: 1. quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&second.text, "finding: 1. high harm, certain: quoted.txt:1: wrong (rule: it works)\n");
     assert_eq!(project.lines("reviews.txt"), 1);
 
     project.write("fixed", "");
@@ -601,7 +604,10 @@ mod reviews {
     assert_eq!(builds_before, 0);
     assert_eq!(go.code, 0, "{}", go.text);
     assert_eq!(project.lines("builds.txt"), 1);
-    has(&fs::read_to_string(project.root.join("build-brief.txt")).unwrap(), "Findings to fix:\n1. quoted.txt:1: wrong (harm: high, rule: it works)");
+    has(
+      &fs::read_to_string(project.root.join("build-brief.txt")).unwrap(),
+      "Findings to fix:\n1. high harm, certain: quoted.txt:1: wrong (rule: it works)",
+    );
   }
 
   #[test]
@@ -956,7 +962,7 @@ mod approving_for_the_user {
 
     assert_eq!((go.code, project.requests()), (2, 0), "{}", go.text);
     has(&go.text, "Ship: stopped at step 1 of 2, round 2, for the agent\nstop: review rejected\n");
-    has(&go.text, "finding: 1. quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&go.text, "finding: 1. high harm, certain: quoted.txt:1: wrong (rule: it works)\n");
     has(&go.text, "hint: going closes these findings and starts the next review; ");
 
     project.remove("answer");
@@ -965,7 +971,7 @@ mod approving_for_the_user {
     has(&again.text, "  reviewed 1. Show it (approved for the user, 2 rounds)\n");
     has(
       &project.saga(&["status", "--steps"]).text,
-      "  passed  1. Show it (2 rounds)\n    round 1\n      answered 1. quoted.txt:1: wrong (harm: high, rule: it works)\n",
+      "  passed  1. Show it (2 rounds)\n    round 1\n      answered 1. high harm, certain: quoted.txt:1: wrong (rule: it works)\n",
     );
     assert_eq!(project.lines("reviews.txt"), 2);
     lacks(&history(&project), "waits for the user");
@@ -1025,7 +1031,7 @@ mod approving_for_the_user {
     let go = project.saga(&["go"]);
 
     assert_eq!(go.code, 0, "{}", go.text);
-    has(&go.text, "  left to the user: failed once: review rejected: quoted.txt:1: wrong (harm: high, rule: it works)\n");
+    has(&go.text, "  left to the user: failed once: review rejected: high harm, certain: quoted.txt:1: wrong (rule: it works)\n");
     lacks(&go.text, "finding: ");
   }
 
@@ -2117,7 +2123,7 @@ mod evidence {
 
     has(
       &run,
-      "finding: 1. quoted.txt:1: three (harm: high, rule: it works)\nfinding: 2. quoted.txt:1: two (harm: medium, rule: it works)\nfinding: 3. quoted.txt:1: one (harm: low, rule: it works)\n",
+      "finding: 1. high harm, certain: quoted.txt:1: three (rule: it works)\nfinding: 2. medium harm, certain: quoted.txt:1: two (rule: it works)\nfinding: 3. low harm, certain: quoted.txt:1: one (rule: it works)\n",
     );
   }
 
@@ -2128,9 +2134,9 @@ mod evidence {
 
     let run = go(&project);
 
-    has(&run, "finding: 1. quoted.txt:1: three (harm: high, rule: it works)\n\nhint: ");
+    has(&run, "finding: 1. high harm, certain: quoted.txt:1: three (rule: it works)\n\nhint: ");
     let sent = read(&project, "sent-back.txt");
-    has(&sent, "\nnot found: quoted.txt:1: one (harm: high, rule: it works)\nThe brief again:\n\nReview step 1");
+    has(&sent, "\nnot found: high harm, certain: quoted.txt:1: one (rule: it works)\nThe brief again:\n\nReview step 1");
     assert!(!sent.contains("two"), "{}", sent);
     has(&log(&project), " sent back\n");
   }
@@ -2143,8 +2149,11 @@ mod evidence {
     let run = go(&project);
 
     has(&run, "  reviewed 1. Review it (approved, 1 finding skipped)\n");
-    has(&steps(&project), "    round 1\n      skipped  1. quoted.txt:1: one (harm: high, rule: it works): the quoted lines are not in quoted.txt\n");
-    has(&log(&project), "\nsaga: skipped: quoted.txt:1: one (harm: high, rule: it works): the quoted lines are not in quoted.txt\n");
+    has(
+      &steps(&project),
+      "    round 1\n      skipped  1. high harm, certain: quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n",
+    );
+    has(&log(&project), "\nsaga: skipped: high harm, certain: quoted.txt:1: one (rule: it works): the quoted lines are not in quoted.txt\n");
   }
 
   #[test]
@@ -2155,7 +2164,7 @@ mod evidence {
 
     let run = go(&project);
 
-    has(&run, "finding: 1. quoted.txt:1: two (harm: high, rule: it works)\nskipped: 1 finding, kept in the agent log\n");
+    has(&run, "finding: 1. high harm, certain: quoted.txt:1: two (rule: it works)\nskipped: 1 finding, kept in the agent log\n");
     assert_eq!(project.lines("reviews.txt"), 2);
   }
 
@@ -2180,12 +2189,12 @@ mod evidence {
     has(
       &run,
       &format!(
-        "finding: 1. quoted.txt:90: one (harm: high, rule: it works)\nfinding: 2. quoted.txt:2-4: two (harm: high, rule: it works)\nfinding: 3. {}: three (harm: high, rule: it works)\nskipped: 3 findings, ",
+        "finding: 1. high harm, certain: quoted.txt:90: one (rule: it works)\nfinding: 2. high harm, certain: quoted.txt:2-4: two (rule: it works)\nfinding: 3. high harm, certain: {}: three (rule: it works)\nskipped: 3 findings, ",
         whole
       ),
     );
     for problem in ["four", "five", "six"] {
-      has(&steps(&project), &format!(": {} (harm: high, rule: it works): the quoted lines are not in quoted.txt\n", problem));
+      has(&steps(&project), &format!(": {} (rule: it works): the quoted lines are not in quoted.txt\n", problem));
     }
   }
 
@@ -2233,7 +2242,7 @@ mod evidence {
 
     has(
       &run,
-      "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\nfinding: 2. quoted.txt:1: two (harm: high, rule: it works)\nskipped: 1 finding, kept in the agent log\n",
+      "finding: 1. high harm, certain: quoted.txt:1: one (rule: it works)\nfinding: 2. high harm, likely: quoted.txt:1: two (rule: it works)\nskipped: 1 finding, kept in the agent log\n",
     );
     assert_eq!((project.lines("sent-back.txt"), project.lines("opinions.txt")), (0, 0));
   }
@@ -2250,7 +2259,7 @@ mod evidence {
     });
 
     assert_eq!(shown.code, 2, "{}", shown.text);
-    has(&shown.text, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\n");
+    has(&shown.text, "finding: 1. high harm, certain: quoted.txt:1: one (rule: it works)\n");
     assert_eq!((shown_at, answered), (1, [2, 3]));
   }
 
@@ -2259,11 +2268,11 @@ mod evidence {
     let project = unwatched(&[finding("one", FOUND, "certain")]);
     project.write("sagas/other.toml", &saga_of("Other", &[("Wait", NEEDS_OK)]));
     assert_eq!(project.saga(&["start", "other"]).code, 2);
-    has(&project.status("ship"), "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\n");
+    has(&project.status("ship"), "finding: 1. high harm, certain: quoted.txt:1: one (rule: it works)\n");
 
     let shown = go(&project);
 
-    has(&shown, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\n");
+    has(&shown, "finding: 1. high harm, certain: quoted.txt:1: one (rule: it works)\n");
     assert_eq!(project.lines("reviews.txt"), 1);
   }
 
@@ -2278,7 +2287,7 @@ mod evidence {
       project.lines("reviews.txt")
     });
 
-    has(&shown.text, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\n");
+    has(&shown.text, "finding: 1. high harm, certain: quoted.txt:1: one (rule: it works)\n");
     assert_eq!((shown_at, answered), (1, [2, 3]));
   }
 
@@ -2289,7 +2298,7 @@ mod evidence {
     let run = go(&project);
 
     has(&run, "  reviewed 1. Review it (approved, 2 findings skipped)\n");
-    has(&steps(&project), "      skipped  2. quoted.txt:1: two (harm: high, rule: it works): doubtful\n");
+    has(&steps(&project), "      skipped  2. high harm, doubtful: quoted.txt:1: two (rule: it works): doubtful\n");
     assert_eq!((project.lines("reviews.txt"), project.lines("opinions.txt")), (1, 0));
   }
 
@@ -2303,9 +2312,9 @@ mod evidence {
 
     has(
       &run,
-      "finding: 1. quoted.txt:1: two (harm: medium, rule: it works)\nfinding: 2. quoted.txt:1: one (harm: low, rule: it works)\nskipped: 1 finding, ",
+      "finding: 1. medium harm, likely: quoted.txt:1: two (rule: it works)\nfinding: 2. low harm, likely: quoted.txt:1: one (rule: it works)\nskipped: 1 finding, ",
     );
-    has(&steps(&project), "      skipped  1. quoted.txt:1: three (harm: high, rule: it works): asked again: line 4 checks it\n");
+    has(&steps(&project), "      skipped  1. high harm, likely: quoted.txt:1: three (rule: it works): asked again: line 4 checks it\n");
   }
 
   #[test]
@@ -2315,17 +2324,17 @@ mod evidence {
 
     let run = go(&project);
 
-    let open = "finding: 1. quoted.txt:1: two (harm: high, rule: it works)\nfinding: 2. quoted.txt:1: three (harm: high, rule: it works)\nfinding: 3. quoted.txt:1: four (harm: high, rule: it works)\nskipped: 1 finding, kept in the agent log\n\nhint: ";
+    let open = "finding: 1. high harm, certain: quoted.txt:1: two (rule: it works)\nfinding: 2. high harm, likely: quoted.txt:1: three (rule: it works)\nfinding: 3. high harm, likely: quoted.txt:1: four (rule: it works)\nskipped: 1 finding, kept in the agent log\n\nhint: ";
     has(&run, open);
     has(&project.status("ship"), open);
     has(
       &steps(&project),
-      "      open     3. quoted.txt:1: four (harm: high, rule: it works)\n      skipped  1. quoted.txt:1: one (harm: high, rule: it works): asked again: line 4 checks it\n",
+      "      open     3. high harm, likely: quoted.txt:1: four (rule: it works)\n      skipped  1. high harm, likely: quoted.txt:1: one (rule: it works): asked again: line 4 checks it\n",
     );
     let log = log(&project);
     has(&log, "\nsecond-opinion step 1: Review it\nrun: started ");
     has(&log, " second-opinion round 1\n");
-    has(&log, "\nsaga: skipped: quoted.txt:1: one (harm: high, rule: it works): asked again: line 4 checks it\nrun: ended ");
+    has(&log, "\nsaga: skipped: high harm, likely: quoted.txt:1: one (rule: it works): asked again: line 4 checks it\nrun: ended ");
     has(&log, " 2 of 3 stand\n");
     let runs = project.saga(&["status", "--saga", "ship", "--tokens"]);
     assert_eq!(runs.text, "1 1 reviewer 0 0 unknown\n1 1 second-opinion 0 0 unknown\n");
@@ -2358,8 +2367,8 @@ mod evidence {
 
     let run = go(&project);
 
-    has(&run, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\nasking again failed: it gave no answer\n");
-    has(&steps(&project), "      open     1. quoted.txt:1: one (harm: high, rule: it works)\n      failed   asking again: it gave no answer\n");
+    has(&run, "finding: 1. high harm, likely: quoted.txt:1: one (rule: it works)\nasking again failed: it gave no answer\n");
+    has(&steps(&project), "      open     1. high harm, likely: quoted.txt:1: one (rule: it works)\n      failed   asking again: it gave no answer\n");
     has(&log(&project), "\nsaga: asking again failed: it gave no answer\nrun: ended ");
     assert_eq!(project.lines("opinions.txt"), 1);
   }
@@ -2373,7 +2382,7 @@ mod evidence {
 
       let run = go(&project);
 
-      has(&run, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\nasking again failed: it gave no answer\n");
+      has(&run, "finding: 1. high harm, likely: quoted.txt:1: one (rule: it works)\nasking again failed: it gave no answer\n");
     }
   }
 
@@ -2384,7 +2393,7 @@ mod evidence {
 
     let run = go(&project);
 
-    has(&run, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\nasking again failed: could not start\n");
+    has(&run, "finding: 1. high harm, likely: quoted.txt:1: one (rule: it works)\nasking again failed: could not start\n");
     assert_eq!(project.lines("opinions.txt"), 0);
   }
 
@@ -2409,7 +2418,7 @@ mod evidence {
     let run = go(&project);
 
     has(&run, "  reviewed 1. Review it (approved, 1 finding skipped, 2 rounds)\n");
-    let kept = "    round 1\n      answered 1. quoted.txt:1: one (harm: high, rule: it works)\n      skipped  1. quoted.txt:1: two (harm: high, rule: it works): doubtful\n    round 2\n      skipped  1. quoted.txt:1: three (harm: high, rule: it works): doubtful\n";
+    let kept = "    round 1\n      answered 1. high harm, certain: quoted.txt:1: one (rule: it works)\n      skipped  1. high harm, doubtful: quoted.txt:1: two (rule: it works): doubtful\n    round 2\n      skipped  1. high harm, doubtful: quoted.txt:1: three (rule: it works): doubtful\n";
     has(&steps(&project), kept);
   }
 }

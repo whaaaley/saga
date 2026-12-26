@@ -244,7 +244,7 @@ A reviewer shows its evidence, so a finding that cites a line that is not there,
 | `low` | nobody using it would notice: wording, style or tidiness |
 
 - The brief states these tables in a few lines, so every reviewer learns them from saga. It says that a finding about something missing quotes the lines where it belongs and is `likely` at most.
-- Saga writes a finding as one line wherever it shows one, `<at>: <problem> (harm: <harm>, rule: <rule>)`, a newline inside a part joined into a space.
+- Saga writes a finding as one line wherever it shows one, `<harm> harm, <level>: <at>: <problem> (rule: <rule>)`, a newline inside a part joined into a space. The harm and level come first, in saga's own words, so a reader finds them whatever the reviewer wrote.
 - Saga orders the findings that stand by harm, `high` first and `low` last, and keeps the reviewer's order within each. Numbers follow that order.
 - Skipped findings are listed in the order saga set them aside: the `doubtful` ones, then those whose quote was not found, then those the reviewer found wrong when asked again, each group by harm the same way.
 - The harm never decides whether a finding stands: a `low` one sends the step back like any other.

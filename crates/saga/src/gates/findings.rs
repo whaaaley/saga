@@ -131,8 +131,10 @@ fn one_line(text: &str) -> String {
   text.split(['\r', '\n']).map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<&str>>().join(" ")
 }
 
+/// The harm and level come first, in saga's own words, so whoever reads the line finds them whatever the reviewer wrote after them.
 pub(crate) fn line_of(raised: &Raised) -> String {
-  format!("{}: {} (harm: {}, rule: {})", one_line(&raised.at), one_line(&raised.problem), raised.harm.name(), one_line(&raised.rule))
+  let (at, problem, rule) = (one_line(&raised.at), one_line(&raised.problem), one_line(&raised.rule));
+  format!("{} harm, {}: {}: {} (rule: {})", raised.harm.name(), raised.level.name(), at, problem, rule)
 }
 
 fn file_of(at: &str) -> &str {
@@ -274,7 +276,7 @@ mod tests {
     let expected = Vote::Reject {
       findings: vec![raised("one", Level::Likely), raised("three", Level::Certain)],
       skipped: vec![Skipped {
-        finding: String::from("src/a.rs:3: two (harm: high, rule: it works)"),
+        finding: String::from("high harm, doubtful: src/a.rs:3: two (rule: it works)"),
         reason: String::from("doubtful"),
       }],
     };
@@ -301,9 +303,12 @@ mod tests {
 
     let (answer, judged) = settle(read(&printed, "k1").unwrap(), &[None]);
 
-    let listed = "reject 1. src/a.rs:3: three (harm: high, rule: it works)\n2. src/a.rs:3: six (harm: high, rule: it works)\n3. src/a.rs:3: four (harm: medium, rule: it works)\n4. src/a.rs:3: one (harm: low, rule: it works)";
+    let listed = "reject 1. high harm, likely: src/a.rs:3: three (rule: it works)\n2. high harm, certain: src/a.rs:3: six (rule: it works)\n3. medium harm, certain: src/a.rs:3: four (rule: it works)\n4. low harm, certain: src/a.rs:3: one (rule: it works)";
     assert_eq!(kind(&answer), listed);
-    assert_eq!(reasons(&judged), [("src/a.rs:3: five (harm: high, rule: it works)", "doubtful"), ("src/a.rs:3: two (harm: low, rule: it works)", "doubtful")]);
+    assert_eq!(
+      reasons(&judged),
+      [("high harm, doubtful: src/a.rs:3: five (rule: it works)", "doubtful"), ("low harm, doubtful: src/a.rs:3: two (rule: it works)", "doubtful")]
+    );
   }
 
   #[test]
@@ -365,7 +370,7 @@ mod tests {
       ..raised("", Level::Certain)
     };
 
-    assert_eq!(line_of(&broken), "src/a.rs:3: one and more (harm: high, rule: it works)");
+    assert_eq!(line_of(&broken), "high harm, certain: src/a.rs:3: one and more (rule: it works)");
   }
 
   #[test]
@@ -454,8 +459,8 @@ mod tests {
 
     let (answer, judged) = settle(vote, &[Some(String::from("no")), None]);
 
-    assert_eq!(kind(&answer), "reject 1. src/a.rs:3: two (harm: high, rule: it works)\n2. src/a.rs:3: three (harm: high, rule: it works)");
-    assert_eq!(reasons(&judged), [("src/a.rs:3: one (harm: high, rule: it works)", "asked again: no")]);
+    assert_eq!(kind(&answer), "reject 1. high harm, certain: src/a.rs:3: two (rule: it works)\n2. high harm, likely: src/a.rs:3: three (rule: it works)");
+    assert_eq!(reasons(&judged), [("high harm, likely: src/a.rs:3: one (rule: it works)", "asked again: no")]);
   }
 
   #[test]

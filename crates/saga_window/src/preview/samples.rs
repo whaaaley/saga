@@ -69,7 +69,7 @@ chapter 1 / design blue: Settle the export's contract
   passed  2. Write the export command into README.md as the contract
   passed  3. Review README.md with the reviewer agent (2 rounds)
     round 1
-      answered 1. README.md:214: The contract never says which column order the file uses. (harm: medium, rule: the contract names every choice)
+      answered 1. medium harm, certain: README.md:214: The contract never says which column order the file uses. (rule: the contract names every choice)
     round 2
 chapter 2 / feature green: Write the rows
     began 1797741740736
@@ -77,13 +77,13 @@ chapter 2 / feature green: Write the rows
   passed  5. Make every test compile
   active  6. Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean (round 3)
     round 1
-      answered 1. tests/export.rs:41: The test passes when the header row is missing. (harm: medium, rule: the header row is written)
-      answered 2. tests/export.rs:58: The fixture could use a builder. (harm: medium, rule: tests share one fixture)
-      skipped  1. tests/export.rs:12: The name is long. (harm: medium, rule: names are short): doubtful
-      skipped  2. tests/export.rs:30: The case asserts nothing. (harm: medium, rule: every row is written): asked again: line 61 compares the file
+      answered 1. medium harm, certain: tests/export.rs:41: The test passes when the header row is missing. (rule: the header row is written)
+      answered 2. low harm, certain: tests/export.rs:58: The fixture could use a builder. (rule: tests share one fixture)
+      skipped  1. low harm, doubtful: tests/export.rs:12: The name is long. (rule: names are short): doubtful
+      skipped  2. medium harm, likely: tests/export.rs:30: The case asserts nothing. (rule: every row is written): asked again: line 61 compares the file
     round 2
-      open     1. tests/export.rs:77: No test covers a value holding a comma and a quote. (harm: medium, rule: every value reads back)
-      open     2. tests/export.rs:96: The empty table case asserts nothing. (harm: medium, rule: every row is written)
+      open     1. high harm, likely: tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+      open     2. medium harm, certain: tests/export.rs:96: The empty table case asserts nothing. (rule: every row is written)
   locked  7. Implement the export until every test passes
 milestone 2: Export from the window
 chapter 3 / feature green: Add the export button
@@ -98,8 +98,8 @@ CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: review rejected
 prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
-finding: 1. tests/export.rs:77: No test covers a value holding a comma and a quote. (harm: medium, rule: every value reads back)
-finding: 2. tests/export.rs:96: The empty table case asserts nothing. (harm: medium, rule: every row is written)
+finding: 1. high harm, likely: tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+finding: 2. medium harm, certain: tests/export.rs:96: The empty table case asserts nothing. (rule: every row is written)
 next: fix each finding, then run saga go
 ";
 
@@ -108,14 +108,14 @@ CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: review rejected
 prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
 check: agent review
-finding: 1. src/export.rs:41: A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file. (harm: medium, rule: every value reads back)
-finding: 2. src/export.rs:58: The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file. (harm: medium, rule: an empty result writes no file)
-finding: 3. tests/export.rs:77: No test covers a value holding a comma and a quote. (harm: medium, rule: every value reads back)
-finding: 4. tests/export.rs:96: The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it. (harm: medium, rule: every row is written)
-finding: 5. src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at. (harm: medium, rule: the export reads back as written)
-finding: 6. src/cli.rs:112: --output accepts a folder and then fails with a bare operating system error instead of naming the argument. (harm: medium, rule: the export reads back as written)
-finding: 7. src/cli.rs:130: The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one. (harm: medium, rule: the export reads back as written)
-finding: 8. docs/export.md:18: The example shows a semicolon between values, but the export writes commas. (harm: medium, rule: the export reads back as written)
+finding: 1. medium harm, certain: src/export.rs:41: A value holding a comma, a quote and a line break at once is quoted only for the comma, so the quote inside it ends the field early and every later column of that row moves one place to the right when a spreadsheet opens the file. (rule: every value reads back)
+finding: 2. medium harm, certain: src/export.rs:58: The header row is written before the filter runs, so a table with no matching row still exports a header alone, while the contract says an empty result writes no file. (rule: an empty result writes no file)
+finding: 3. high harm, likely: tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
+finding: 4. medium harm, certain: tests/export.rs:96: The empty table case asserts nothing: it calls the export and drops the result, so it passes whether the file is empty, missing or holds the rows of the case before it. (rule: every row is written)
+finding: 5. medium harm, certain: src/export/writers/spreadsheet/quoting/line_breaks_inside_quoted_values.rs:1204: The path above is long on purpose, and so is /home/you/projects/csv-export/target/release/build/export-5f2c9d1e7a3b4860/out/generated_quoting_table.rs, which has no space to wrap at. (rule: the export reads back as written)
+finding: 6. medium harm, certain: src/cli.rs:112: --output accepts a folder and then fails with a bare operating system error instead of naming the argument. (rule: the export reads back as written)
+finding: 7. medium harm, certain: src/cli.rs:130: The exit status is 0 when the disk fills part way through, so a script cannot tell a cut-off export from a whole one. (rule: the export reads back as written)
+finding: 8. medium harm, certain: docs/export.md:18: The example shows a semicolon between values, but the export writes commas. (rule: the export reads back as written)
 next: fix each finding, then run saga go
 ";
 
@@ -226,13 +226,13 @@ pub(super) const FINDINGS: &str = "\
 S
   active  6. Review the tests with the reviewer agent (round 4)
     round 1
-      answered 1. tests/export.rs:41: The test passes when the header row is missing. (harm: medium, rule: the header row is written)
-      answered 2. tests/export.rs:58: The fixture could use a builder. (harm: medium, rule: tests share one fixture)
-      skipped  1. tests/export.rs:12: The name is long. (harm: medium, rule: names are short): doubtful
-      skipped  2. tests/export.rs:30: The case asserts nothing. (harm: medium, rule: every row is written): asked again: line 61 compares the file
+      answered 1. medium harm, certain: tests/export.rs:41: The test passes when the header row is missing. (rule: the header row is written)
+      answered 2. low harm, certain: tests/export.rs:58: The fixture could use a builder. (rule: tests share one fixture)
+      skipped  1. low harm, doubtful: tests/export.rs:12: The name is long. (rule: names are short): doubtful
+      skipped  2. medium harm, likely: tests/export.rs:30: The case asserts nothing. (rule: every row is written): asked again: line 61 compares the file
     round 2
     round 3
-      open     1. tests/export.rs:77: No test covers a value holding a comma and a quote. (harm: medium, rule: every value reads back)
+      open     1. high harm, likely: tests/export.rs:77: No test covers a value holding a comma and a quote. (rule: every value reads back)
       failed   asking again: it gave no answer
 ";
 
@@ -282,7 +282,7 @@ run: ended 1797738111289 approved
 run: started 1797738184300 second-opinion round 1
 The case builds the empty table and compares the whole file.
 {\"id\":\"<id>\",\"judged\":[{\"finding\":1,\"stands\":false,\"reason\":\"line 61 compares the file\"}]}
-saga: skipped: tests/export.rs:58: The empty table case asserts nothing. (harm: medium, rule: every row is written): asked again: line 61 compares the file
+saga: skipped: medium harm, likely: tests/export.rs:58: The empty table case asserts nothing. (rule: every row is written): asked again: line 61 compares the file
 run: ended 1797738241289 0 of 1 stand
 run: started 1797741740736 reviewer round 2
 The header row is covered now. One case from the contract is still missing.
@@ -362,6 +362,13 @@ pub(super) const ISSUES: &str = r#"
 {"id":"csv-14","title":"Let the table name its columns","status":"open","priority":2,"deps":["csv-9"],"link":null}
 {"id":"csv-21","title":"Export only the selected rows","status":"open","priority":null,"deps":["csv-30"],"link":null}
 "#;
+
+pub(super) const MARKED: &[&str] = &[
+  "1. high harm, certain: src/export.rs:41: A quote inside a value ends its field early. (rule: every value reads back)",
+  "2. medium harm, likely: src/export.rs:58: A table with no matching row exports a header alone. (rule: the contract names every choice)",
+  "3. low harm, doubtful: tests/export.rs:58: The fixture could use a builder. (rule: tests share one fixture): doubtful",
+  "4. The words of a person carry no marks.",
+];
 
 #[cfg(test)]
 mod tests {

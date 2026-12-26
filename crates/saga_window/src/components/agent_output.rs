@@ -1,3 +1,5 @@
+use crate::components::finding::Marks;
+
 pub const AGENT_SIDEBAR_WIDTH: f32 = 0.32;
 pub const AGENT_SIDEBAR_MIN_WINDOW: f32 = 900.0;
 
@@ -69,6 +71,7 @@ pub enum Verdict {
 pub struct Finding {
   pub place: String,
   pub text: String,
+  pub marks: Option<Marks>,
 }
 
 fn opened(number: usize, started: u64) -> Round {
@@ -196,9 +199,12 @@ fn harm_of(finding: &serde_json::Value) -> Option<&str> {
 
 fn finding(finding: &serde_json::Value) -> Option<Finding> {
   let part = |name: &str| finding.get(name)?.as_str().map(String::from);
-  let problem = part("problem")?;
-  let text = harm_of(finding).map_or_else(|| problem.clone(), |harm| format!("{} (harm: {})", problem, harm));
-  Some(Finding { place: part("at")?, text })
+  let marks = part("harm").zip(part("level")).map(|(harm, level)| Marks { harm, level });
+  Some(Finding {
+    place: part("at")?,
+    text: part("problem")?,
+    marks,
+  })
 }
 
 fn judged(line: &str) -> bool {
@@ -408,22 +414,21 @@ mod tests {
   }
 
   #[test]
-  fn a_reject_lists_the_worst_finding_first_with_its_harm() {
+  fn a_reject_lists_the_worst_finding_first_with_its_harm_and_level() {
     let finding = |at: &str, harm: &str| format!(r#"{{"rule": "it works", "at": "{}", "lines": "x", "problem": "wrong", "level": "certain", "harm": "{}"}}"#, at, harm);
     let findings = [finding("a.rs:1", "low"), finding("a.rs:2", "medium"), finding("a.rs:3", "high"), finding("a.rs:4", "medium")].join(", ");
 
     let round = reviewed(&[&format!(r#"{{"verdict": "reject", "id": "k", "findings": [{}]}}"#, findings)]);
 
-    let listed = |place: &str, text: &str| Finding {
+    let listed = |place: &str, harm: &str| Finding {
       place: String::from(place),
-      text: String::from(text),
+      text: String::from("wrong"),
+      marks: Some(Marks {
+        harm: String::from(harm),
+        level: String::from("certain"),
+      }),
     };
-    let expected = [
-      listed("a.rs:3", "wrong (harm: high)"),
-      listed("a.rs:2", "wrong (harm: medium)"),
-      listed("a.rs:4", "wrong (harm: medium)"),
-      listed("a.rs:1", "wrong (harm: low)"),
-    ];
+    let expected = [listed("a.rs:3", "high"), listed("a.rs:2", "medium"), listed("a.rs:4", "medium"), listed("a.rs:1", "low")];
     assert_eq!(round.verdict, Some(Verdict::Reject(expected.to_vec())));
   }
 
@@ -545,6 +550,7 @@ mod tests {
     let finding = |place: &str, text: &str| Finding {
       place: String::from(place),
       text: String::from(text),
+      marks: None,
     };
     let findings = vec![finding("src/a.rs:3", "Rename it."), finding("src/b.rs", "Covers too little.")];
     assert_eq!((rounds[0].items.clone(), rounds[0].verdict.clone()), (Vec::new(), Some(Verdict::Reject(findings))));

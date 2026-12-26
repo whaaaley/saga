@@ -1,6 +1,7 @@
 use crate::columns::{Columns, MARK_GAP};
 use crate::components::fade;
 use crate::components::fade::Fill;
+use crate::components::finding;
 use crate::components::long_text;
 use crate::components::long_text::TextAt;
 use crate::components::section_heading;
@@ -249,9 +250,16 @@ pub(crate) fn step_color(label: &StepLabel) -> u32 {
   }
 }
 
+fn detail_words(step: &Step) -> Div {
+  match step.label {
+    StepLabel::Open | StepLabel::Answered | StepLabel::Skipped => finding::finding(&step.title),
+    _ => div().child(step.title.clone()),
+  }
+}
+
 pub fn step_row(step: &Step, inset: f32, going: TabState) -> AnyElement {
   let color: Hsla = rgb(step_color(&step.label)).into();
-  let mut title = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(step.title.clone());
+  let mut title = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(color).child(detail_words(step));
   if step.label == StepLabel::Active {
     title = title.font_weight(FontWeight::SEMIBOLD);
   }
@@ -768,6 +776,23 @@ mod tests {
 
   fn line(label: StepLabel) -> Step {
     Step { label, title: String::from("needs") }
+  }
+
+  #[gpui::test]
+  fn only_a_finding_in_the_step_list_draws_marks_and_a_fix_keeps_its_title(cx: &mut gpui::TestAppContext) {
+    let marked = |label: StepLabel, cx: &mut gpui::TestAppContext| {
+      let cx = cx.add_empty_window();
+      let step = Step {
+        label,
+        title: String::from("1. high harm, likely: a.rs:3: wrong (rule: it works)"),
+      };
+      cx.draw(point(px(0.), px(0.)), size(px(600.), px(200.)), move |_, _| step_row(&step, 20., TabState::Running));
+      cx.debug_bounds("finding-harm").is_some() && cx.debug_bounds("finding-level").is_some()
+    };
+
+    let drawn = [StepLabel::Open, StepLabel::Answered, StepLabel::Skipped, StepLabel::Active, StepLabel::Done, StepLabel::Stopped].map(|label| marked(label, cx));
+
+    assert_eq!(drawn, [true, true, true, false, false, false]);
   }
 
   fn needed(name: &str, state: NeedState) -> Need {

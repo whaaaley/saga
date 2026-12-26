@@ -796,9 +796,12 @@ mod tests {
     let settled = account(&attempt(None), false, &found(false, false, &answer.to_string()));
 
     let judged = settled.as_ref().map(|(_, judged)| judged.clone()).unwrap_or_default();
-    assert_eq!(told(settled).as_deref(), Some("reject 1. gone.rs:1: one (harm: high, rule: it works)\n2. gone.rs:1: three (harm: high, rule: it works)"));
+    assert_eq!(
+      told(settled).as_deref(),
+      Some("reject 1. high harm, likely: gone.rs:1: one (rule: it works)\n2. high harm, certain: gone.rs:1: three (rule: it works)")
+    );
     assert_eq!(judged.skipped.len(), 1);
-    assert_eq!(judged.skipped[0].finding, "gone.rs:1: two (harm: high, rule: it works)");
+    assert_eq!(judged.skipped[0].finding, "high harm, doubtful: gone.rs:1: two (rule: it works)");
     assert_eq!(judged.failed, None);
   }
 

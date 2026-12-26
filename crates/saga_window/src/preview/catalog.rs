@@ -10,6 +10,7 @@ use crate::components::dialog::Close;
 use crate::components::diff;
 use crate::components::diff::Kind;
 use crate::components::fade::Fill;
+use crate::components::finding;
 use crate::components::issues_sidebar::{IssuesInput, IssuesPane};
 use crate::components::log_view::LogInput;
 use crate::components::raw_view::RawPane;
@@ -85,6 +86,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Step list", "Step row", &["components/chapter_row"], step_rows()),
     component("Step list", "Long text", &["components/long_text"], long_texts()),
     component("Step list", "Step details", &["components/chapter_row"], step_details()),
+    component("Step list", "Finding", &["components/finding"], findings()),
     component("Step list", "Stopped step", &["components/chapter_row", "components/sign_off"], stopped_steps()),
     component("Step list", "Screens", &["screens"], screen_strips()),
     component("Sidebars", "Run log", &["components/agent_sidebar"], run_logs()),
@@ -688,6 +690,15 @@ fn step_details() -> Vec<State> {
     rows_state("Fixes: done, active, locked and stopped", samples::FIXES, "", |_| {}),
     rows_state("Inside a chapter", samples::RUNNING, samples::RUNNING_CURRENT, |_| {}),
   ]
+}
+
+fn findings() -> Vec<State> {
+  let shown = |name, width, lines: &'static [&'static str]| {
+    state(name, width, None, move |_, _| {
+      div().p_2().flex().flex_col().gap_2().text_color(rgb(TEXT)).children(lines.iter().map(|line| finding::finding(line))).into_any_element()
+    })
+  };
+  vec![shown("Each harm and level", COLUMN, samples::MARKED), shown("In a small window", 240., samples::MARKED)]
 }
 
 fn stopped_steps() -> Vec<State> {

@@ -91,6 +91,7 @@ mod components {
   pub mod diff_block;
   pub mod fade;
   pub mod file_name;
+  pub mod finding;
   pub mod header;
   pub mod highlight;
   pub mod hold_button;

@@ -264,6 +264,16 @@ pub(crate) enum Harm {
   Low,
 }
 
+impl Level {
+  pub(crate) fn name(self) -> &'static str {
+    match self {
+      Level::Certain => "certain",
+      Level::Likely => "likely",
+      Level::Doubtful => "doubtful",
+    }
+  }
+}
+
 impl Harm {
   pub(crate) fn name(self) -> &'static str {
     match self {

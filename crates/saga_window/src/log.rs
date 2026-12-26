@@ -1,3 +1,4 @@
+use crate::components::finding;
 use crate::components::scroll::Scroll;
 use crate::list_rows::{Estimate, OVERDRAW, changed_range, splice_in_place};
 use crate::notices::{Heard, RunKey};
@@ -59,9 +60,9 @@ fn passed(title: &str) -> String {
   }
 }
 
-fn first_finding(findings: &str) -> &str {
+fn first_finding(findings: &str) -> String {
   let first = findings.strip_prefix("1. ").map_or(findings, |rest| rest.split(" 2. ").next().unwrap_or(rest));
-  first_sentence(first)
+  String::from(first_sentence(&finding::split(first).0))
 }
 
 pub(crate) fn said(event: &str) -> Option<Said> {
@@ -288,6 +289,13 @@ mod tests {
       LogRow::Entry(_) => None,
     };
     log.rows(Moment::at(today).day).0.iter().filter_map(label).collect()
+  }
+
+  #[test]
+  fn a_rejected_review_s_line_leaves_out_its_finding_s_marks() {
+    let event = said("Review rejected on step 2: 1. high harm, certain: a.rs:3: wrong (rule: it works) 2. low harm, likely: a.rs:4: odd (rule: it works)");
+
+    assert_eq!(event.map(|event| event.text), Some(String::from("Review found something: a.rs:3: wrong (rule: it works)")));
   }
 
   #[test]
