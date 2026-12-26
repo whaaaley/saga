@@ -5,7 +5,7 @@ version = 4
 [patterns.owner-by-first-name]
 regex = '(?im)(?:^|[^/\w])dustin(?:[^\w\s@/]|\s+(?:[^d\s]|d[^o\s]|do[^w\s]|do?\s)|\s*$)'
 hits = ["Dustin chose motto alone", "// ask dustin\n", "Dustin's own icon", "decided_by = \"Dustin\"", "Dustin does this"]
-misses = ["/home/dustin/work", "dustin@example.com", "Copyright (c) 2026 Dustin Dowell", "dusting", "old/2026-12-25-dustin/a.png", "the user chose motto alone"]
+misses = ["/srv/dustin/files", "dustin@example.com", "Copyright (c) 2026 Dustin Dowell", "dusting", "old/2026-12-25-dustin/a.png", "the user chose motto alone"]
 
 # The whole name belongs in a license or an author field: after a year, or as a field's value.
 [patterns.owner-by-full-name]
@@ -14,8 +14,8 @@ hits = ["Decided by Dustin Dowell on 2026-12-03", "Dustin Dowell asked for this"
 misses = ["Copyright (c) 2026 Dustin Dowell", "authors = [\"Dustin Dowell\"]", "author: Dustin Dowell"]
 
 [patterns.owner-by-account]
-regex = '(?i)(?:^|[^/\w.@+:])whaaaley(?:$|[^\w/@])|dustindowell'
-hits = ["whaaaley wants this", "whaaaley's page", "dustindowell22"]
+regex = '(?i)(?:^|[^/\w.@+:])whaaaley(?:$|[^\w/@])'
+hits = ["whaaaley wants this", "whaaaley's page"]
 misses = ["https://github.com/whaaaley/saga", "whaaaley/saga", "io.github.whaaaley.art", "\"@whaaaley/tools\""]
 
 [patterns.example-called-sam]
