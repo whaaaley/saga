@@ -175,7 +175,9 @@ It parses only these lines:
 
 - `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused`, `held` or `complete`, a space, and `run <id>`.
 - `saga status --worked`: a line for each saga at `agent` or `held`, as [`--worked`](commands.md#--worked) states.
-- `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
+- `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`.
+  It passes over the block's `skipped: ` and `asking again failed: ` lines, since it draws both from `--steps`.
+  A line indented two spaces right after `prompt: ` is a further line of the prompt.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
   - Each step is two spaces, its label `passed`, `active`, `locked` or `skipped` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
   - The fix, `stop` and `asks` lines come under the active step, and `    reason   <reason>` under a skipped one.
@@ -535,7 +537,7 @@ What it shows:
 - The newest line stays in view as lines arrive. Scrolling up holds the user's place, and scrolling back to the bottom follows the newest line again.
 - Once the run ends its lines stay until the next builder or reviewer run of that saga replaces them. A footer reads `Run ended: <outcome>. Kept until the next agent run.`, or `Run ended. Kept until the next agent run.` when the output names no outcome. It sits above the status bar and is as tall, both `FOOT_HEIGHT` in `crates/saga_window/src/style.rs`.
 - The footer's right end reads `Reviewer <model>`, as `.saga/design/reviewer-model.png` draws. It is the model of the newest review in the log, as that review [named it](gates.md#the-model), or `unknown` once it has ended and named none. The runs of the chapter's earlier steps count too, so the name stays while a check runs, or the next review until that names its own. With no review in the log the footer holds only its text.
-  - A builder's model and a second opinion's are never shown there.
+  - A builder's model, and the reviewer's when it was asked again, are never shown there.
   - The name takes at most two thirds of the footer. The text at its left gives way first, and each fades out where it is cut.
 - A line that names a model is never drawn, whichever agent printed it.
 - With no log it reads `No agent has run yet. When a builder or reviewer works a step, its output streams here.` This is centered under its top bar in balanced lines of near equal width, as CSS's `text-wrap: balance` sets them. A tab that shows a refusal reads the same, so switching tabs never moves the list.

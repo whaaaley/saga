@@ -716,7 +716,8 @@ mod tests {
       div().flex().flex_col().children(rows.iter().map(|row| list_row(row, &drawing, &pick)))
     });
 
-    let tops = ["one", "two", "unknown reviewer", "three"].map(|who| cx.debug_bounds(format!("round-reviewer {}", who).leak()).map(|bounds| bounds.top()));
+    assert!(cx.debug_bounds("round-reviewer two").is_none());
+    let tops = ["one", "unknown reviewer", "three"].map(|who| cx.debug_bounds(format!("round-reviewer {}", who).leak()).map(|bounds| bounds.top()));
 
     assert!(tops.iter().all(Option::is_some) && tops.is_sorted_by(|above, below| above < below), "{:?}", tops);
   }

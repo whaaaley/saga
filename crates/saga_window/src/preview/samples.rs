@@ -80,7 +80,7 @@ chapter 2 / feature green: Write the rows
       answered 1. tests/export.rs:41: The test passes when the header row is missing. (harm: medium, rule: the header row is written)
       answered 2. tests/export.rs:58: The fixture could use a builder. (harm: medium, rule: tests share one fixture)
       skipped  1. tests/export.rs:12: The name is long. (harm: medium, rule: names are short): doubtful
-      skipped  2. tests/export.rs:30: The case asserts nothing. (harm: medium, rule: every row is written): the second reviewer: line 61 compares the file
+      skipped  2. tests/export.rs:30: The case asserts nothing. (harm: medium, rule: every row is written): asked again: line 61 compares the file
     round 2
       open     1. tests/export.rs:77: No test covers a value holding a comma and a quote. (harm: medium, rule: every value reads back)
       open     2. tests/export.rs:96: The empty table case asserts nothing. (harm: medium, rule: every row is written)
@@ -229,11 +229,11 @@ S
       answered 1. tests/export.rs:41: The test passes when the header row is missing. (harm: medium, rule: the header row is written)
       answered 2. tests/export.rs:58: The fixture could use a builder. (harm: medium, rule: tests share one fixture)
       skipped  1. tests/export.rs:12: The name is long. (harm: medium, rule: names are short): doubtful
-      skipped  2. tests/export.rs:30: The case asserts nothing. (harm: medium, rule: every row is written): the second reviewer: line 61 compares the file
+      skipped  2. tests/export.rs:30: The case asserts nothing. (harm: medium, rule: every row is written): asked again: line 61 compares the file
     round 2
     round 3
       open     1. tests/export.rs:77: No test covers a value holding a comma and a quote. (harm: medium, rule: every value reads back)
-      failed   second opinion: it gave no answer
+      failed   asking again: it gave no answer
 ";
 
 pub(super) const NEEDS_OPEN: &str = "\
@@ -282,7 +282,7 @@ run: ended 1797738111289 approved
 run: started 1797738184300 second-opinion round 1
 The case builds the empty table and compares the whole file.
 {\"id\":\"<id>\",\"judged\":[{\"finding\":1,\"stands\":false,\"reason\":\"line 61 compares the file\"}]}
-saga: skipped: tests/export.rs:58: The empty table case asserts nothing. (harm: medium, rule: every row is written): the second reviewer: line 61 compares the file
+saga: skipped: tests/export.rs:58: The empty table case asserts nothing. (harm: medium, rule: every row is written): asked again: line 61 compares the file
 run: ended 1797738241289 0 of 1 stand
 run: started 1797741740736 reviewer round 2
 The header row is covered now. One case from the contract is still missing.

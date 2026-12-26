@@ -14105,10 +14105,12 @@ mod config_search {
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains("saga.hooks is not a table"), "{}", run.text);
 
-    project.write(".saga/config.toml", "[saga.hooks]\nread = \"sh scripts/review\"\nlint = \"sh scripts/review\"\n");
-    let run = project.saga(&["status", "--features"]);
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("saga.hooks.lint is not a hook"), "{}", run.text);
+    for unknown in ["lint", "second"] {
+      project.write(".saga/config.toml", &format!("[saga.hooks]\nread = \"sh scripts/review\"\n{unknown} = \"sh scripts/review\"\n"));
+      let run = project.saga(&["status", "--features"]);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains(&format!("saga.hooks.{unknown} is not a hook")), "{}", run.text);
+    }
   }
 
   #[test]

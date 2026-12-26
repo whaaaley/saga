@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const LOCAL_CONFIG: &str = ".saga/config.toml";
 pub(crate) const READ: &str = "hooks.read";
-pub(crate) const SECOND: &str = "hooks.second";
 pub(crate) const WRITE: &str = "hooks.write";
 pub(crate) const ISSUES: &str = "hooks.issues";
-const COMMAND_KEYS: [&str; 4] = [READ, SECOND, WRITE, ISSUES];
-const HOOKS: [&str; 4] = ["read", "second", "write", "issues"];
+const COMMAND_KEYS: [&str; 3] = [READ, WRITE, ISSUES];
+const HOOKS: [&str; 3] = ["read", "write", "issues"];
 
 type Table = serde_json::Map<String, serde_json::Value>;
 type Failure = (PathBuf, std::io::Result<String>);

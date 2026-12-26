@@ -74,7 +74,8 @@ A run reaching it stops with a `sign-off` question, which the user answers with 
 
 With `approve_for_me = true`, a run reaching a user gate asks the reviewer first, so the work goes on while the user is away. It is off unless the user's global `config.toml` sets it, as [Every setting](config.md#every-setting) states.
 
-The review is an agent review gate's in every way, its `hooks.read` command, brief, answer, second opinion and log included. The brief gains one line after its first, which tells the reviewer it answers for the user:
+The review is an agent review gate's in every way, its `hooks.read` command, brief, answer, asking again and log included.
+The brief gains one line after its first, which tells the reviewer it answers for the user:
 
 | The reviewer's answer | What happens |
 | --- | --- |
@@ -139,11 +140,13 @@ A configured command can pass the folder it is given as an argument:
 hooks.read = "via claude --read-only --add-dir {review_dir}"
 ```
 
-- Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces. `hooks.read` and `hooks.second` take `{review_dir}`, `hooks.write` takes `{build_dir}`, and `hooks.issues` takes none.
+- Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces.
+  `hooks.read` takes `{review_dir}`, `hooks.write` takes `{build_dir}`, and `hooks.issues` takes none.
 - Saga expands a placeholder only as a run starts, to that run's own value: `review/<saga>/` or `.saga/build/<saga>/`. The value is written single-quoted as one word, then the command runs through `sh -c`.
 - Every other command reading the saga config, `saga init` and `saga issues` included, reads each configured command as written, since the values differ by saga.
 
-Each mistake exits 2 at any command reading the saga config. `<key>` is `hooks.read`, `hooks.second`, `hooks.write` or `hooks.issues`:
+Each mistake exits 2 at any command reading the saga config.
+`<key>` is `hooks.read`, `hooks.write` or `hooks.issues`:
 
 | Mistake | It prints |
 | --- | --- |
@@ -243,7 +246,7 @@ A reviewer shows its evidence, so a finding that cites a line that is not there,
 - The brief states these tables in a few lines, so every reviewer learns them from saga. It says that a finding about something missing quotes the lines where it belongs and is `likely` at most.
 - Saga writes a finding as one line wherever it shows one, `<at>: <problem> (harm: <harm>, rule: <rule>)`, a newline inside a part joined into a space.
 - Saga orders the findings that stand by harm, `high` first and `low` last, and keeps the reviewer's order within each. Numbers follow that order.
-- Skipped findings are listed in the order saga set them aside: the `doubtful` ones, then those whose quote was not found, then those the second opinion found wrong, each group by harm the same way.
+- Skipped findings are listed in the order saga set them aside: the `doubtful` ones, then those whose quote was not found, then those the reviewer found wrong when asked again, each group by harm the same way.
 - The harm never decides whether a finding stands: a `low` one sends the step back like any other.
 
 ### Which findings stand
@@ -255,27 +258,20 @@ Only findings that stand reach the agent. Saga decides on each in this order:
 3. A quote it cannot find sends the review back to the same reviewer, by the same `hooks.read` command, with a follow-up naming each such finding. The answer to it replaces the first one whole.
 4. A finding whose quote is still not found is skipped, its reason `the quoted lines are not in <file>`. When the follow-up gives no answer, the first answer counts and its findings with no quote found are skipped so.
 5. A `certain` one left stands.
-6. A `likely` one left goes to a second opinion, and stands unless that finds it wrong.
+6.
+   The reviewer is asked again about a `likely` one left, and it stands unless the reviewer now finds it wrong.
 
 - A reviewer is sent back at most once for its quotes and at most once for a reply saga cannot read, both within the one `REVIEW_TIMEOUT` of its review.
 - A step none of whose findings stand passes, as an approval does, and the output says how many were skipped.
 - `review timed out` and `review interrupted` are saga's own words, not a reviewer's finding, so they always stand.
 - A review another command takes over, as [Reviews](commands.md#reviews) states, skips only `doubtful` findings and those already skipped. Nobody is left to ask about a quote or a `likely` finding, so each of those stands.
 
-### The second opinion
+### Asking the reviewer again
 
-- It is one more run, started once the reviewer has answered, on every `likely` finding left. No run starts when there is none, or when the reviewer escalated.
-- The command is `hooks.second` when a config sets it, and the same `hooks.read` command when none does. Set it to another model, which doesn't share the first one's blind spots:
-
-  ```toml
-  [saga]
-  hooks.read = "via claude --read-only"
-  hooks.second = "via agy --read-only"
-  ```
-
-- A `hooks.second` that gives no answer, as when its usage has run out, never stops a saga. The review goes on as if it were unset, so `hooks.read` judges the findings, and the log says `saga: second opinion failed: <why>, so the first reviewer judges`.
-- The `SAGA_REVIEW_DIR` of `hooks.second` is `review/<saga>/second-reviewer/` in saga's state folder for the project, which it keeps from review to review.
-- The `SAGA_REVIEW_DIR` of `hooks.read` is then `review/<saga>/second/`, emptied before each run. A reviewer that keeps its session there answers in a new one; one that keeps a session for the project, as the starter set's do, answers in that session.
+- It is one more run of the same `hooks.read` command, started once the reviewer has answered, on every `likely` finding left.
+  No run starts when there is none, or when the reviewer escalated.
+- Its `SAGA_REVIEW_DIR` is `review/<saga>/second/` in saga's state folder for the project, emptied before each run.
+  A reviewer that keeps its session there answers in a new one; one that keeps a session for the project, as the starter set's do, answers in that session.
 - Its brief names the step, then lists each finding's rule, place, lines and problem, numbered from 1, as a claim to test in the files. It names neither the level nor that a reviewer made the claim.
 - It ends its reply with one JSON line, read as a reviewer's is:
 
@@ -283,20 +279,24 @@ Only findings that stand reach the agent. Saga decides on each in this order:
   {"id": "<id>", "judged": [{"finding": 1, "stands": true}, {"finding": 2, "stands": false, "reason": "line 40 checks it first"}]}
   ```
 
-- `reason` goes with `stands` false and is left out with true. A finding judged false is skipped, its reason `the second reviewer: <reason>`. One the answer leaves out stands.
+- `reason` goes with `stands` false and is left out with true.
+  A finding judged false is skipped, its reason `asked again: <reason>`.
+  One the answer leaves out stands.
 - Its id opens no gate: it only ties the answer to this run.
 - It is part of the same round, so it adds nothing to the round count.
 
-A failed second opinion never skips anything. For `hooks.second` that means `hooks.read` judges next, and for `hooks.read`:
+When asking again fails, nothing is skipped:
 
 - It fails on any other last line, a finding number that was not listed or is given twice, a run that exits without an answer, or one still running after `REVIEW_TIMEOUT` of its own. It gets no follow-up.
-- Every finding then stands, and the round says `second opinion failed: <why>`, `<why>` being `it gave no answer`, `it timed out` or `could not start`.
+- Every finding then stands, and the round says `asking again failed: <why>`, `<why>` being `it gave no answer`, `it timed out` or `could not start`.
 
 In the log and the sidebar:
 
 - The agent log heads it `second-opinion step <n>: <title>` and `run: started <epoch ms> second-opinion round <r>`. Its tokens count in that round, apart from the reviewer's.
-- The sidebar draws it in the round of the review it follows, named `second opinion`, with its own bar reading `second opinion / <s> of <n> stand` and, under it, each finding it found wrong with its reason. Its JSON line is never drawn as text.
-- Under the output of the run that decided it, saga writes one line for each skipped finding, `saga: skipped: <finding>: <reason>`, and `saga: second opinion failed: <why>` when it failed. The reviewer's own answer above keeps each finding whole.
+- The sidebar draws it in the round of the review it follows, named `Asked again`, with its own bar reading `Asked again / <s> of <n> stand` and, under it, each finding it found wrong with its reason.
+  Its JSON line is never drawn as text.
+- Under the output of the run that decided it, saga writes one line for each skipped finding, `saga: skipped: <finding>: <reason>`, and `saga: asking again failed: <why>` when it failed.
+  The reviewer's own answer above keeps each finding whole.
 
 ## Agent builder gates
 
@@ -387,7 +387,7 @@ Beside the log saga keeps the run's record, `.saga/agents/<saga>.run`, holding w
 | Run | Outcomes |
 | --- | --- |
 | a review | `approved`, `rejected`, `escalated`, `cancelled` or `interrupted`; `no verdict` when saga could not read it; `sent back` when it was sent back for its quotes |
-| a second opinion | `<s> of <n> stand` or `no verdict` |
+| the reviewer asked again | `<s> of <n> stand` or `no verdict` |
 | a build | `check passed`, `check failed`, `builder timed out` or `cancelled`, once the check after it decides |
 | a check | `check passed`, `check failed` or `check timed out` |
 
@@ -420,7 +420,8 @@ A reviewer or builder can report what it spent, by printing one line that is a J
 - `saga status --saga <name> --tokens` prints one line for each agent in each round, `<n> <round> <agent> <new> <cached> <model>`, in step order and then round order, so a passed step keeps every round's. It exits as `saga status` does.
   - `<agent>` is `reviewer`, `second-opinion` or `builder`, each counted apart. A follow-up adds to the line of the agent it follows up.
   - `<model>` is the last one the agent [named](#the-model), its spaces kept, or `unknown` when it named none.
-  - A reviewer and a second opinion always have a line, `0 0` when they reported no tokens. A builder has one once it reported tokens or a model.
+  - A reviewer always has a line, and another when it was asked again, `0 0` when they reported no tokens.
+    A builder has one once it reported tokens or a model.
   - A round still running has no line until its agent reports either.
 - `--tokens` takes no other flag beside `--saga`, and a bare `--tokens` exits 2 with the usage.
 - The window's step list shows each round's count beside that round's `round <k>` label under the step's title, after its [reviewer](#the-model), as `<new> new, <cached> cached`. It is in the palette's faint color, one step dimmer than the label's muted color and never faded by opacity.
@@ -475,7 +476,7 @@ The window's sidebar draws the agent log, one round after another. [Run log](win
 ### The result bar
 
 - A round's `saga: ` lines draw under a bar reading `Result / <verdict>`, the verdict from the round's `run: ended` outcome, red when rejected or escalated and green when approved. The round's tokens and then its duration are at the bar's right. In a narrow run log the verdict and the duration stay whole, 16px from the tokens, whose end fades out.
-- The first line under the bar of a review or a second opinion says who gave it, `by <model>`, or `by an unknown reviewer` when it [named none](#the-model).
+- The first line under the bar of a review, or of the reviewer asked again, says who gave it, `by <model>`, or `by an unknown reviewer` when it [named none](#the-model).
 - The tokens line, a line that [names a model](#the-model) and the `run:` lines are not drawn as text, and a round still running has no bar.
 - A line of the round that is a JSON object with a `verdict` of `approve`, `reject` or `escalate` is never drawn as text, however many times the round printed it. A line that does not parse as such an object draws as the agent's text.
 
@@ -487,4 +488,4 @@ Under the bar the sidebar draws the last such line's answer, as `.saga/design/ve
 | `escalate` | its `reason` as one muted line |
 | `approve` | nothing |
 
-A second opinion draws in its review's round with a bar of its own, `second opinion / <s> of <n> stand`, in place of `Result`.
+What the reviewer said when asked again draws in its review's round with a bar of its own, `Asked again / <s> of <n> stand`, in place of `Result`.

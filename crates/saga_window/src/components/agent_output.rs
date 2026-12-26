@@ -107,7 +107,7 @@ pub fn heading_step(round: &Round) -> Option<String> {
 }
 
 pub fn result_label(round: &Round) -> &'static str {
-  if first_word(round) == Some(SECOND_OPINION) { "second opinion" } else { "Result" }
+  if first_word(round) == Some(SECOND_OPINION) { "Asked again" } else { "Result" }
 }
 
 pub fn outcome_word(outcome: &str) -> &str {
@@ -560,7 +560,7 @@ mod tests {
       "run: started 2100 second-opinion round 1 model m",
       "Line 4 checks it.",
       r#"{"id":"<id>","judged":[{"finding":1,"stands":false,"reason":"line 4 checks it"}]}"#,
-      "saga: skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it",
+      "saga: skipped: src/a.rs:3: one (rule: it works): asked again: line 4 checks it",
       "run: ended 3000 0 of 1 stand",
     ]
     .map(String::from);
@@ -568,9 +568,9 @@ mod tests {
     let rounds = rounds(&lines);
 
     assert_eq!(rounds.iter().map(|round| round.number).collect::<Vec<usize>>(), [1, 1]);
-    assert_eq!(result_label(&rounds[1]), "second opinion");
+    assert_eq!(result_label(&rounds[1]), "Asked again");
     assert_eq!(rounds[1].items, [Item::Agent(String::from("Line 4 checks it."))]);
-    assert_eq!(rounds[1].result, ["skipped: src/a.rs:3: one (rule: it works): the second reviewer: line 4 checks it"]);
+    assert_eq!(rounds[1].result, ["skipped: src/a.rs:3: one (rule: it works): asked again: line 4 checks it"]);
     assert_eq!(rounds[1].ended, Some((3000, String::from("0 of 1 stand"))));
   }
 
@@ -815,7 +815,7 @@ mod tests {
   fn a_second_opinion_s_result_bar_says_so_and_a_reviewer_s_says_result() {
     let rounds = rounds(&a_second_opinion_then_a_later_round());
 
-    assert_eq!((result_label(&rounds[0]), result_label(&rounds[1])), ("Result", "second opinion"));
+    assert_eq!((result_label(&rounds[0]), result_label(&rounds[1])), ("Result", "Asked again"));
   }
 
   #[test]

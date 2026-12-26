@@ -373,7 +373,7 @@ fn print_skipped(judged: &Judged) {
     println!("      skipped  {}. {}: {}", number + 1, skipped.finding, skipped.reason);
   }
   if let Some(why) = &judged.failed {
-    println!("      failed   second opinion: {}", why);
+    println!("      failed   asking again: {}", why);
   }
 }
 

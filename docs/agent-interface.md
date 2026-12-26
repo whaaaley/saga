@@ -265,7 +265,7 @@ prompt: <prompt>
 check: <check>
 finding: <k>. <text>
 skipped: <n> findings, kept in the agent log | skipped: 1 finding, kept in the agent log
-second opinion failed: <why>
+asking again failed: <why>
 
 hint: <the stop's hint>
 rule: never loosen a check, and leave saga accept and saga reject to the user
@@ -278,7 +278,8 @@ next: <the stop's answer>
 - A step's [`when`](sagas.md#when) that fails stops the run before the step begins. The stop is `when failed: <why>` with the lines it printed, its hint `the step has not begun: saga asks its when again when you go`, and its `next:` line `fix what failed, then run saga go`.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
 - `meanwhile:` names a question the run [went on past](sagas.md#going-on-past-a-question). Once the user has answered it reads `step <k> was accepted, taken up once this chapter ends`, or `was rejected`. The agent has nothing to do about it until the run comes back to that step.
-- `id:` and the detail belong to a sign-off, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
+- `id:` and the detail belong to a sign-off, and `finding:`, `skipped:` and `asking again failed:` to a stop for the agent.
+  The agent has nothing to do about the last two.
 
 ## Hooks
 
@@ -635,9 +636,9 @@ not found: src/a.rs:3: a failed send is dropped (harm: high, rule: A second star
 unlock id: <id>
 ```
 
-## The second reviewer
+## The reviewer asked again
 
-The same command as the reviewer, in a fresh session, when a review left `likely` findings.
+The same command as the reviewer, when a review left `likely` findings.
 
 **Brief, on stdin:**
 ```text

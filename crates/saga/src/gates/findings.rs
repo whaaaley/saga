@@ -124,7 +124,7 @@ fn skip(raised: &Raised, reason: String) -> Skipped {
 }
 
 pub(crate) fn refuted(reason: &str) -> String {
-  format!("the second reviewer: {}", reason)
+  format!("asked again: {}", reason)
 }
 
 fn one_line(text: &str) -> String {
@@ -455,7 +455,7 @@ mod tests {
     let (answer, judged) = settle(vote, &[Some(String::from("no")), None]);
 
     assert_eq!(kind(&answer), "reject 1. src/a.rs:3: two (harm: high, rule: it works)\n2. src/a.rs:3: three (harm: high, rule: it works)");
-    assert_eq!(reasons(&judged), [("src/a.rs:3: one (harm: high, rule: it works)", "the second reviewer: no")]);
+    assert_eq!(reasons(&judged), [("src/a.rs:3: one (harm: high, rule: it works)", "asked again: no")]);
   }
 
   #[test]

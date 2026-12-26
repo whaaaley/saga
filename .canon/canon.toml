@@ -262,6 +262,11 @@ regex = '(^|[^:/"])//($|[^/! \n]| ($|[^h])| h($|[^t])| ht($|[^t])| htt($|[^p])| 
 hits = ["// a note\n", "// https://example.com/page\n", "// https://github.com/a/b/issues/12 explains it\n", "// https://github.com/a/b/commit/12\n", "// see https://github.com/a/b/issues/1\n", "// http\n"]
 misses = ["let url = \"https://example.com\";\n", "// https://github.com/zed-industries/zed/issues/123\nfn a() {}\n", "  // https://github.com/rust-lang/rust/pull/42\n", "//! crate docs\n", "/// item docs\n"]
 
+[patterns.a-hook-for-a-second-reviewer]
+regex = 'hooks\.second|"second"'
+hits = ["hooks.second = \"via agy\"\n", "const HOOKS: [&str; 4] = [\"read\", \"second\", \"write\", \"issues\"];\n"]
+misses = ["const HOOKS: [&str; 3] = [\"read\", \"write\", \"issues\"];\n", "review/<saga>/second/\n"]
+
 [[rule]]
 title = "Rules sit under a category comment"
 paths = [".canon/*.toml"]
@@ -1824,5 +1829,16 @@ claims = [
 why = """
 A decision reads as well with its date alone, and a step that says what is wanted in plain words suits any project.
 Whose words they were stays in the project's own plan, which isn't published. The license names its holder.
+Decided on 2026-12-25.
+"""
+
+[[rule]]
+title = "Saga gives a step and a hook, and never decides what runs in the hook"
+paths = ["crates/saga/src/config.rs", "docs/config.md", "docs/setup.md", "README.md"]
+claims = [{ op = "not matches", pattern = "a-hook-for-a-second-reviewer" }]
+why = """
+Which agents a hook runs, how many, and how their answers are put together is the user's: it stands in a script of their own behind the hook, which gives saga one answer.
+So two reviewers are one script behind hooks.read. It rejects a hook or a setting for a second one, which v0.17.0 had and the release after v0.20.0 took out.
+Before a setting is added, ask whether a script in the hook does it already.
 Decided on 2026-12-25.
 """

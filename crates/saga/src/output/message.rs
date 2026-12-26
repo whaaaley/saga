@@ -197,7 +197,7 @@ fn block(shown: &Block) -> Vec<String> {
   lines.extend(shown.check.iter().map(|check| format!("check: {}", check)));
   lines.extend(shown.findings.iter().map(|(number, finding)| format!("finding: {}. {}", number, finding)));
   lines.extend(shown.skipped.iter().map(|skipped| format!("skipped: {}, kept in the agent log", skipped)));
-  lines.extend(shown.no_opinion.iter().map(|why| format!("second opinion failed: {}", why)));
+  lines.extend(shown.no_opinion.iter().map(|why| format!("asking again failed: {}", why)));
   lines.extend(shown.guide.iter().flat_map(guided));
   lines
 }

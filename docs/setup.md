@@ -14,12 +14,12 @@ The whole of it, in `~/.config/saga/config.toml`:
 ```toml
 [saga]
 hooks.read = "via claude --read-only"
-hooks.second = "via agy --read-only"
 hooks.write = "via codex --write"
 ```
 
 - The **reviewer** is an agent that reads a finished step and approves or rejects it.
-- The **second reviewer** is another model that judges only the findings the reviewer was unsure of, as [The second opinion](gates.md#the-second-opinion) states. It is optional.
+  Saga runs the same command once more to judge the findings it called only `likely`, as [Asking the reviewer again](gates.md#asking-the-reviewer-again) states.
+  That run gets a `SAGA_REVIEW_DIR` of its own, but `via` keeps one session for each project, so the reviewer answers in the same conversation.
 - The **builder** is an agent that writes the code of an `agent_build` step, so the agent you talk to does not have to. It is optional.
 - The **brief** is the text saga hands either of them on standard input, as [Gates](gates.md) states.
 

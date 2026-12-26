@@ -251,7 +251,7 @@ A run is known to be alive the same way while it runs a check, a build or a [`wh
 ### Skipped findings
 
 - Saga keeps each finding it skipped with its round and with why, and never asks the agent to answer it.
-- After the `finding:` lines `saga status` prints `skipped: <n> findings, kept in the agent log`, or `skipped: 1 finding, kept in the agent log`, when the open round has any, then `second opinion failed: <why>` when it did.
+- After the `finding:` lines `saga status` prints `skipped: <n> findings, kept in the agent log`, or `skipped: 1 finding, kept in the agent log`, when the open round has any, then `asking again failed: <why>` when it did.
 - An approval that skipped any reads `(approved, <n> findings skipped)`, or `(approved, 1 finding skipped)`, in the lines after `since your last answer:`, the round count after it.
 
 ### Kept rounds
@@ -284,7 +284,7 @@ Each round is laid out in this order:
 | `    round <k> / user` | the same, for a round the user rejected |
 | `      open     <k>. <finding>` or `      answered <k>. <finding>` | a finding, its label padded to eight characters |
 | `      skipped  <k>. <finding>: <reason>` | a skipped finding, numbered from 1 on its own |
-| `      failed   second opinion: <why>` | the second opinion, when it failed |
+| `      failed   asking again: <why>` | why the reviewer could not be asked again, when that failed |
 | `      done     <title>` | a fix that passed in answer to the round |
 | `      stopped  <title>` | a fix the round left unfinished |
 
@@ -310,7 +310,8 @@ The reason is always the command itself, with any line breaks as spaces.
 - Each round has a muted label in the same checklist, always shown, reading as `saga status --steps` heads the round, `round <k>`, or `round <k> / user` for one the user rejected. Beside the label come the model that reviewed and that round's tokens, as [The model](gates.md#the-model) states, which wrap under it where the window is narrow. The row's right column holds only its gate.
 - The findings come under the label, then the fixes that ran in answer to the round, placed as `.saga/design/round-rows.png` draws and colored as `.saga/design/round-rows.md` lists.
 - Answered findings are in the passed green. The fixes the agent ran are in blue, so its work on the findings reads apart from what passed: a done fix with its check, and the running fix with the active step's spinner. A fix not yet started is muted.
-- A second opinion has a label of its own under its round's, `second opinion`, with its model and its tokens.
+- When the reviewer was [asked again](gates.md#asking-the-reviewer-again) in a round, those tokens are added to the round's.
+  The round still has one label.
 - A round whose review gave no finding shows a row `no findings` under its label, with the passed check and in the passed green as an answered finding draws, as `.saga/design/no-findings-row.png` draws. The window works it out from the round having no finding, never asking the reviewer. The round's token count stays beside the label.
 - A round's skipped findings fold into one muted row under its findings, `<n> skipped`, which a click opens to show each with its reason, muted, and closes again. A round whose only findings were skipped keeps its `no findings` row above it.
 
@@ -544,7 +545,7 @@ A block holds these lines, each only when it applies:
 | `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces: `left to the user: <reason>` on a step the reviewer left to them, and none on any other |
 | `meanwhile: step <k> waits for the user: <title> (<id>)` | a question the run [went on past](sagas.md#going-on-past-a-question), or how it was answered |
 | `prompt:` and `check:` | those of the active step or fix |
-| `finding: <k>. <text>` | one for each open finding, then the `skipped: ` and `second opinion failed: ` lines [Skipped findings](#skipped-findings) states |
+| `finding: <k>. <text>` | one for each open finding, then the `skipped: ` and `asking again failed: ` lines [Skipped findings](#skipped-findings) states |
 
 - The first line adds `, fix <k> of <m>` after the total while on a fix, and then `, round <k>` past the first round.
 - `<what>` is `check failed: <reason>`, `build failed: <reason>`, `review rejected`, `rejected by the user`, `entry <id> needs <name>, which has not passed`, `stuck: <why>`, or `sign-off: <title>` on a stop for the user.

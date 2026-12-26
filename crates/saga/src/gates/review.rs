@@ -35,7 +35,6 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     Err(problem) if by_user => return leave_to_user(name, saga, state, &problem),
     reviewer => reviewer?,
   };
-  let second = hook_of(&config_path, &config_read, crate::config::SECOND)?;
   let id = keys::fresh_id()?;
   let session = review_folder(name)?;
   let round = state.rejected() + 1;
@@ -44,7 +43,6 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
     run: state.run,
     attempt_hash: keys::hash_key(&id),
     reviewer: &reviewer,
-    second: second.as_deref(),
     session: &session,
     number: at + 1,
     saga: &saga.name,
@@ -103,7 +101,6 @@ struct Reviewing<'a> {
   attempt_hash: String,
   id: String,
   reviewer: &'a str,
-  second: Option<&'a str>,
   session: &'a Path,
   number: usize,
   saga: &'a str,
@@ -222,20 +219,7 @@ struct Opinion {
   failed: Option<String>,
 }
 
-/// A second reviewer that gives no answer is as good as none, so the first then judges its own doubts.
 fn second_opinion(job: &Reviewing, attempt: usize, unsure: &[Raised]) -> anyhow::Result<Opinion> {
-  if let Some(second) = job.second {
-    let kept = create_folder(&review_folder(job.name)?.join("second-reviewer"));
-    let opinion = opinion_of(job, second, kept, attempt, unsure, ", so the first reviewer judges")?;
-    if opinion.failed.is_none() {
-      return Ok(opinion);
-    }
-  }
-  let fresh = fresh_folder(&review_folder(job.name)?.join("second"));
-  opinion_of(job, job.reviewer, fresh, attempt, unsure, "")
-}
-
-fn opinion_of(job: &Reviewing, command: &str, session: anyhow::Result<PathBuf>, attempt: usize, unsure: &[Raised], instead: &str) -> anyhow::Result<Opinion> {
   let failed = |why: &str| Opinion {
     wrong: Vec::new(),
     failed: Some(String::from(why)),
@@ -243,7 +227,7 @@ fn opinion_of(job: &Reviewing, command: &str, session: anyhow::Result<PathBuf>, 
   let id = keys::fresh_id()?;
   let log = Log::begin(job.name, agents::SECOND_OPINION, job.number, job.title, Some(&id), job.counted.clone(), false);
   let output = reviewing_folder(job.name)?.join(format!("second-{}.out", attempt));
-  let launched = session.and_then(|session| launch(command, &session, &log, &output));
+  let launched = fresh_folder(&review_folder(job.name)?.join("second")).and_then(|session| launch(job.reviewer, &session, &log, &output));
   let opinion = match launched {
     Ok(launched) => heard_opinion(job, &id, launched, unsure)?.map_err(failed),
     Err(_) => Err(failed("could not start")),
@@ -262,7 +246,7 @@ fn opinion_of(job: &Reviewing, command: &str, session: anyhow::Result<PathBuf>, 
   note_skipped(&log, &refuted.collect::<Vec<Skipped>>());
   match &opinion.failed {
     Some(why) => {
-      log.note(&format!("saga: second opinion failed: {}{}", why, instead));
+      log.note(&format!("saga: asking again failed: {}", why));
       log.end(NO_VERDICT);
     }
     None => log.end(&format!("{} of {} stand", stands, unsure.len())),
@@ -317,16 +301,7 @@ fn settle_vote(guard: &fs::File, job: &Reviewing, opinion: Opinion) -> anyhow::R
   gates::attempt::present(guard, &job.id, answer)
 }
 
-const SAGA_KEYS: [&str; 8] = [
-  features::APPROVE_FOR_ME,
-  crate::config::READ,
-  crate::config::SECOND,
-  crate::config::WRITE,
-  "round_cap",
-  "features",
-  crate::config::ISSUES,
-  "kinds",
-];
+const SAGA_KEYS: [&str; 7] = [features::APPROVE_FOR_ME, crate::config::READ, crate::config::WRITE, "round_cap", "features", crate::config::ISSUES, "kinds"];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
@@ -344,12 +319,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
   if let Some(unknown) = tools.keys().find(|key| !SAGA_KEYS.contains(&key.as_str())) {
     return Err(anyhow::Error::msg(unreadable(&format!("saga.{} is not a saga setting", unknown))));
   }
-  for (key, allowed) in [
-    (crate::config::READ, &["review_dir"][..]),
-    (crate::config::SECOND, &["review_dir"]),
-    (crate::config::WRITE, &["build_dir"]),
-    (crate::config::ISSUES, &[]),
-  ] {
+  for (key, allowed) in [(crate::config::READ, &["review_dir"][..]), (crate::config::WRITE, &["build_dir"]), (crate::config::ISSUES, &[])] {
     let refused = match tools.get(key) {
       None => None,
       Some(serde_json::Value::String(command)) => placeholders::refused(command, key, allowed),

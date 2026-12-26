@@ -303,6 +303,18 @@ fn skipped_in(steps: &[Step], round: usize, numbered: impl Fn(&Step) -> Option<u
   under.take_while(|step| step.label != StepLabel::Round).filter(|step| step.label == StepLabel::Skipped).count()
 }
 
+/// A reviewer asked again about the findings it was unsure of is the same reviewer, so its tokens count to the round's.
+fn each_with_what_it_asked_again(runs: &[Ran]) -> Vec<Ran> {
+  let mut rounds: Vec<Ran> = Vec::new();
+  for ran in runs {
+    match rounds.last_mut().filter(|last| ran.second() && last.round == ran.round) {
+      Some(last) => last.tokens = (last.tokens.0 + ran.tokens.0, last.tokens.1 + ran.tokens.1),
+      None => rounds.push(ran.clone()),
+    }
+  }
+  rounds
+}
+
 fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   let heading = |round: usize| Step {
     label: StepLabel::Round,
@@ -310,18 +322,9 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   };
   let numbered = |step: &Step| step.title.strip_prefix("round ").and_then(|round| round.split(' ').next()?.parse::<usize>().ok());
   let headed: Vec<usize> = chapter.steps.iter().filter(|step| step.label == StepLabel::Round).filter_map(numbered).collect();
-  let mut unheaded = chapter.runs.iter().filter(|ran| !headed.contains(&ran.round)).peekable();
-  let ran_row = |ran: &Ran| {
-    let step = if ran.second() {
-      Step {
-        title: String::from("second opinion"),
-        ..heading(ran.round)
-      }
-    } else {
-      heading(ran.round)
-    };
-    ListRow::Round(step, Some(ran.clone()))
-  };
+  let runs = each_with_what_it_asked_again(&chapter.runs);
+  let mut unheaded = runs.iter().filter(|ran| !headed.contains(&ran.round)).peekable();
+  let ran_row = |ran: &Ran| ListRow::Round(heading(ran.round), Some(ran.clone()));
   let clean = clean_rounds(&chapter.steps);
   let mut rows = Vec::new();
   let mut round = 0;
@@ -345,9 +348,7 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     while let Some(earlier) = unheaded.next_if(|ran| ran.round < round) {
       rows.push(ran_row(earlier));
     }
-    let (second, first): (Vec<&Ran>, Vec<&Ran>) = chapter.runs.iter().filter(|ran| ran.round == round).partition(|ran| ran.second());
-    rows.push(ListRow::Round(step.clone(), first.first().map(|ran| Ran::clone(ran))));
-    rows.extend(second.into_iter().map(ran_row));
+    rows.push(ListRow::Round(step.clone(), runs.iter().find(|ran| ran.round == round).cloned()));
     let clean_row = || {
       ListRow::Detail(Step {
         label: StepLabel::Answered,
@@ -762,7 +763,7 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_round_names_its_reviewer_and_its_second_one_under_a_heading_of_its_own() {
+  fn a_round_names_its_reviewer_once_with_the_tokens_of_what_it_was_asked_again() {
     let mut clean = parse::chapter_line(Label::Passed, "1", String::from("Review it"), 1).expect("a line");
     clean.runs = vec![ran(1, "reviewer", (6_000, 1_200_000), Some("one"))];
     let mut later = parse::chapter_line(Label::Passed, "2", String::from("Review again"), 3).expect("a line");
@@ -783,7 +784,8 @@ pub(crate) mod tests {
 
     let headed = |titles: &[&str], runs: &[Ran]| -> Vec<(String, Option<Ran>)> { titles.iter().map(|title| String::from(*title)).zip(runs.iter().cloned().map(Some)).collect() };
     assert_eq!(rounds(&clean), headed(&["round 1"], &clean.runs));
-    assert_eq!(rounds(&later), headed(&["round 1", "round 2", "second opinion", "round 3"], &later.runs));
+    let shown = [ran(1, "reviewer", (1, 2), None), ran(2, "reviewer", (6, 8), Some("two")), ran(3, "reviewer", (5, 6), Some("one"))];
+    assert_eq!(rounds(&later), headed(&["round 1", "round 2", "round 3"], &shown));
   }
 
   #[test]
@@ -1091,7 +1093,7 @@ pub(crate) mod tests {
       "      skipped  2. three: doubtful",
       "    round 2",
       "      skipped  1. four: doubtful",
-      "      failed   second opinion: it timed out",
+      "      failed   asking again: it timed out",
     ];
     parse::parse_status(&lines.join("\n")).chapters
   }
@@ -1112,7 +1114,7 @@ pub(crate) mod tests {
     let shut = folded(rows.clone(), &HashSet::new());
     let open = folded(rows, &HashSet::from([(6, 1)]));
 
-    let failed = "second opinion: it timed out";
+    let failed = "asking again: it timed out";
     assert_eq!(words(&shut), ["step", "round 1", "1. one", "6 1 2 false", "round 2", "no findings", "6 2 1 false", failed]);
     let expected = ["step", "round 1", "1. one", "6 1 2 true", "1. two: doubtful", "2. three: doubtful", "round 2", "no findings", "6 2 1 false", failed];
     assert_eq!(words(&open), expected);
