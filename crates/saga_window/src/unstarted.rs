@@ -194,7 +194,7 @@ pub(crate) fn read(project: &Path, argument: &str, global: Option<&Path>, printe
 mod tests {
   use super::*;
 
-  const SHOWN: &str = "CSV export\nchapter 1: Probe\n  locked  1. Write the probe\n  locked  2. Review\n  locked  3. Fix\nwarning: step 1: an empty file at .saga/probe.md passes; check what it must hold, such as grep -q '<text>' .saga/probe.md\nwarning: step 3 fix 2: touching out.txt passes; check what was written, such as grep -q '<text>' out.txt beside the -nt test\n\nhint: saga start <name> begins it, and the user's Begin starts its first step\nskill: read saga's SKILL.md before acting on this output\n";
+  const SHOWN: &str = "CSV export\nchapter 1: Probe\n  locked  1. Write the probe\n  locked  2. Review\n  locked  3. Fix\nwarning: step 1: an empty file at .saga/probe.md passes; check what it must hold, such as grep -q '<text>' .saga/probe.md\nwarning: step 3 fix 2: touching out.txt passes; check what was written, such as grep -q '<text>' out.txt beside the -nt test\n\nhint: saga start <name> begins it, and the user's Begin starts its first step\nrule: never loosen a check, and leave saga accept and saga reject to the user\n";
 
   #[test]
   fn a_preview_tab_is_named_preview_and_the_saga_and_no_started_saga_reads_as_one() {
@@ -281,8 +281,8 @@ mod tests {
   }
 
   #[test]
-  fn a_refusal_draws_without_the_hint_and_skill_lines_raw_mode_keeps() {
-    let printed = "saga: sagas/export.toml includes chapters/probe.toml, which does not exist\n\nhint: run saga status\nskill: read saga's SKILL.md\n";
+  fn a_refusal_draws_without_the_hint_and_rule_lines_raw_mode_keeps() {
+    let printed = "saga: sagas/export.toml includes chapters/probe.toml, which does not exist\n\nhint: run saga status\nrule: never loosen a check, and leave saga accept and saga reject to the user\n";
     let show = exited(2, "", printed);
 
     assert_eq!(

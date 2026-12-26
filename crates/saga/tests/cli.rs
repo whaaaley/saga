@@ -6905,7 +6905,7 @@ mod findings {
 mod hints {
   use super::*;
 
-  const SKILL: &str = "skill: read saga's SKILL.md before acting on this output\n";
+  const RULE: &str = "rule: never loosen a check, and leave saga accept and saga reject to the user\n";
 
   const HAND_OFF: &str = "hint: saga go runs every gate it can until one does not pass\n";
 
@@ -6925,7 +6925,7 @@ mod hints {
   // The file step's hint block, its commands naming `selector` when several sagas are started.
   fn file_block(selector: &str) -> String {
     let go = format!("saga go{}", selector);
-    format!("hint: {} runs every gate it can until one does not pass\n{}next: run {}\n", go, SKILL, go)
+    format!("hint: {} runs every gate it can until one does not pass\n{}next: run {}\n", go, RULE, go)
   }
 
   fn started(project: &Project) {
@@ -6967,7 +6967,7 @@ mod hints {
     let run = project.advance(&[]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    assert_eq!(block(&run.text), format!("hint: saga runs this check again when you go\n{}next: fix what failed, then run saga go\n", SKILL), "{}", run.text);
+    assert_eq!(block(&run.text), format!("hint: saga runs this check again when you go\n{}next: fix what failed, then run saga go\n", RULE), "{}", run.text);
   }
 
   #[test]
@@ -6980,7 +6980,7 @@ mod hints {
 
     let run = project.saga(&["status"]);
 
-    let expected = format!("hint: going runs this fix's check; the review runs again once every fix passes\n{}next: fix each finding, then run saga go\n", SKILL);
+    let expected = format!("hint: going runs this fix's check; the review runs again once every fix passes\n{}next: fix each finding, then run saga go\n", RULE);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -6992,7 +6992,7 @@ mod hints {
     let run = project.saga(&["status"]);
 
     let next = "next: run saga go\n";
-    assert_eq!(block(&run.text), format!("{}{}{}", HAND_OFF, SKILL, next), "{}", run.text);
+    assert_eq!(block(&run.text), format!("{}{}{}", HAND_OFF, RULE, next), "{}", run.text);
   }
 
   #[test]
@@ -7004,7 +7004,7 @@ mod hints {
 
     let expected = format!(
       "hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix\n{}next: fix each finding, then run saga go\n",
-      SKILL
+      RULE
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
@@ -7016,7 +7016,7 @@ mod hints {
 
     let run = project.advance(&[]);
 
-    let expected = format!("hint: the user answers this in the window\n{}next: show the user the work, then stop\n", SKILL);
+    let expected = format!("hint: the user answers this in the window\n{}next: show the user the work, then stop\n", RULE);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -7041,7 +7041,7 @@ mod hints {
     let run = project.saga(&["start", "hinted"]);
 
     assert_eq!(run.code, 2, "{}", run.text);
-    let expected = format!("hint: run saga status to see every started saga\n{}", SKILL);
+    let expected = format!("hint: run saga status to see every started saga\n{}", RULE);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -7063,7 +7063,7 @@ mod hints {
     let run = project.review("approve");
 
     assert_eq!(run.code, 0, "{}", run.text);
-    let expected = format!("hint: the saga is complete; add the next chapter at its end, then run saga go\n{}", SKILL);
+    let expected = format!("hint: the saga is complete; add the next chapter at its end, then run saga go\n{}", RULE);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -7090,7 +7090,7 @@ mod hints {
     let run = project.decide(&project.held_request(), "accept");
 
     assert_eq!(run.code, 0, "{}", run.text);
-    let expected = format!("hint: the saga is complete; add the next chapter at its end, then run saga go\n{}", SKILL);
+    let expected = format!("hint: the saga is complete; add the next chapter at its end, then run saga go\n{}", RULE);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -7105,7 +7105,7 @@ mod hints {
 
     let run = project.saga(&["status"]);
 
-    let expected = format!("hint: the user answers this in the window\n{}next: show the user the work, then stop\n", SKILL);
+    let expected = format!("hint: the user answers this in the window\n{}next: show the user the work, then stop\n", RULE);
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
 
@@ -7117,7 +7117,7 @@ mod hints {
 
     assert_eq!(
       block(&run.text),
-      format!("hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>\n{}", SKILL),
+      format!("hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>\n{}", RULE),
       "{}",
       run.text
     );
@@ -7130,7 +7130,7 @@ mod hints {
 
     let run = project.end_yes("hinted");
 
-    assert_eq!(block(&run.text), format!("hint: saga status shows what else is started\n{}", SKILL), "{}", run.text);
+    assert_eq!(block(&run.text), format!("hint: saga status shows what else is started\n{}", RULE), "{}", run.text);
   }
 
   #[test]
@@ -7155,7 +7155,7 @@ mod hints {
 
     let expected = format!(
       "hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix\n{}next: fix each finding, then run saga go --saga hinted\n",
-      SKILL
+      RULE
     );
     assert_eq!(block(&run.text), expected, "{}", run.text);
   }
@@ -8321,7 +8321,7 @@ mod gates {
 mod lint {
   use super::*;
 
-  const HINT: &str = "\nhint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it\nskill: read saga's SKILL.md before acting on this output\n";
+  const HINT: &str = "\nhint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it\nrule: never loosen a check, and leave saga accept and saga reject to the user\n";
   const FILE: &str = "an empty file at PLAN.md passes; check what it must hold, such as grep -q '<text>' PLAN.md";
   const FRESH: &str = "touching PLAN.md passes; check what was written, such as grep -q '<text>' PLAN.md beside the -nt test";
   const COUNT: &str = "a count of lines passes on files with nothing in them; count what they must hold, such as grep -c '<text>'";
@@ -8786,7 +8786,7 @@ mod lint {
 
     let linted = lint(&project, &["absent"]);
 
-    let tail = "\nhint: run saga status to see every started saga\nskill: read saga's SKILL.md before acting on this output\n";
+    let tail = "\nhint: run saga status to see every started saga\nrule: never loosen a check, and leave saga accept and saga reject to the user\n";
     assert_eq!(linted.code, 2, "{}", linted.stdout);
     assert!(linted.stderr.starts_with("saga: no saga absent: looked in "), "{}", linted.stderr);
     assert!(linted.stderr.ends_with(tail), "{}", linted.stderr);
@@ -11910,7 +11910,7 @@ mod the_press_stream {
     assert!(run.text.contains("Plan: stopped at step 2 of 2, for the agent\n"), "{}", run.text);
     assert!(run.text.contains("stop: check failed: done.txt is not a file\n"), "{}", run.text);
     assert!(run.text.contains("next: "), "{}", run.text);
-    assert!(run.text.contains("skill: read saga's SKILL.md before acting on this output"), "{}", run.text);
+    assert!(run.text.contains("rule: never loosen a check, and leave saga accept and saga reject to the user"), "{}", run.text);
   }
 
   #[test]
@@ -12002,7 +12002,7 @@ mod the_press_stream {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(once_woken(&run).starts_with("the user rejected step 1: not yet\nPlan: stopped at step 1 of 2, round 2, for the agent\n"), "{}", run.text);
-    assert!(run.text.contains("skill: read saga's SKILL.md before acting on this output"), "{}", run.text);
+    assert!(run.text.contains("rule: never loosen a check, and leave saga accept and saga reject to the user"), "{}", run.text);
   }
 
   #[test]

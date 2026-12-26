@@ -2,7 +2,7 @@ use crate::output::print;
 
 pub(crate) const NO_SAGA: &str = "no saga is started; run `saga start <saga>`";
 
-pub(crate) const SKILL_LINE: &str = "skill: read saga's SKILL.md before acting on this output";
+pub(crate) const RULE_LINE: &str = "rule: never loosen a check, and leave saga accept and saga reject to the user";
 
 pub(crate) const REFUSED_HINT: &str = "run saga status to see every started saga";
 

@@ -18,7 +18,7 @@ Every command but `window` and `--version`, and `status` with any flag but `--sa
 
 ```text
 hint: <what to know or read for the step ahead>
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: <the one action to take>
 ```
 
@@ -49,7 +49,7 @@ prompt: Write the failing tests for saga search
 check: command `! scripts/check test` must pass
 
 hint: saga runs this check again when you go
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: fix what failed, then run saga go
 ```
 
@@ -69,7 +69,7 @@ finding: 1. crates/saga/src/search.rs:41: the empty query returns every step ins
 finding: 2. crates/saga/tests/cli.rs:880: the test asserts only the exit code (harm: medium, rule: A test covers what the step promises)
 
 hint: going closes these findings and starts the next review; write why into .saga/decisions.md for any you will not fix
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: fix each finding, then run saga go
 ```
 
@@ -86,7 +86,7 @@ prompt: Implement saga search
 check: command `scripts/check test` must pass
 
 hint: saga runs this check again when you go
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: fix what failed, then run saga go
 ```
 
@@ -102,7 +102,7 @@ check: command `! scripts/check test` must pass
 finding: 1. crates/saga/src/search.rs:71: the limit is off by one (harm: high, rule: A search returns at most 20 steps)
 
 hint: going runs this fix's check; the review runs again once every fix passes
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: fix each finding, then run saga go
 ```
 
@@ -116,7 +116,7 @@ prompt: Show the user the results page
 check: the user signs off
 
 hint: the user answers this in the window
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: show the user the work, then stop
 ```
 
@@ -143,7 +143,7 @@ prompt: Review the tests
 check: the reviewer approves
 
 hint: going tries again, with the count of failures started over
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: tell the user why it is stuck, then stop; run saga go once you have their answer
 ```
 
@@ -175,7 +175,7 @@ check: the user signs off
 finding: 1. the empty state needs a message
 
 hint: going asks the user again
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: fix each finding, then run saga go
 ```
 
@@ -187,7 +187,7 @@ prompt: Implement saga search
 check: command `scripts/check test` must pass
 
 hint: saga go --saga search takes it up again where it stopped
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: tell the user the saga is paused, then stop
 ```
 
@@ -214,7 +214,7 @@ since your last answer:
   passed 12. Commit the work
 
 hint: the saga is complete; add the next chapter at its end, then run saga go
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 ```
 
 `saga status` prints a complete saga as the one line `Search: complete`.
@@ -225,7 +225,7 @@ skill: read saga's SKILL.md before acting on this output
 saga: <reason>
 
 hint: run saga status to see every started saga
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 ```
 
 For example, `no saga is started; run saga start <saga>`, `search waits for the user: sign-off`, `a check of step 7 is running; wait for it to finish`, `a check cannot change a saga`.
@@ -254,7 +254,7 @@ skipped: <n> findings, kept in the agent log | skipped: 1 finding, kept in the a
 second opinion failed: <why>
 
 hint: <the stop's hint>
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: <the stop's answer>
 ```
 
@@ -288,7 +288,7 @@ stop hook: saga go --session <id>
   for Claude Code, copy the two hooks from https://github.com/whaaaley/saga/blob/main/docs/harness.md#claude-code-hooks
 
 hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 ```
 
 ### `saga lint <saga>`
@@ -299,7 +299,7 @@ Warns on each check an empty or untouched file would pass, and on a started saga
 warning: step 3: an empty file at PLAN.md passes; check what it must hold, such as grep -q '<text>' PLAN.md
 
 hint: saga lint names checks an empty or untouched file would pass; strengthen each in the saga file before starting it
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 ```
 
 ### `saga status --preview [--marks | --inputs] <saga>`
@@ -323,7 +323,7 @@ prompt: Write the contract for saga search
 check: command `test -s PLAN.md` must pass
 
 hint: saga go runs every gate it can until one does not pass
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: run saga go
 ```
 
@@ -394,7 +394,7 @@ prompt: Review the tests
 check: the reviewer approves
 
 hint: saga wakes you only when it stops for you
-skill: read saga's SKILL.md before acting on this output
+rule: never loosen a check, and leave saga accept and saga reject to the user
 next: stop
 ```
 

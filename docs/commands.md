@@ -95,7 +95,7 @@ Whenever more than one saga is started, each `saga go` in a `next:` or `hint:` l
 
 ### The hint block
 
-Output ends with a hint block for the agent reading it, after one blank line: one `hint: <text>` line saying what to know or read for the step ahead, then `skill: read saga's SKILL.md before acting on this output`, then the `next:` line where there is one. An agent reading from the bottom meets the next step first.
+Output ends with a hint block for the agent reading it, after one blank line: one `hint: <text>` line saying what to know or read for the step ahead, then `rule: never loosen a check, and leave saga accept and saga reject to the user`, then the `next:` line where there is one. An agent reading from the bottom meets the next step first. The block names no file to read, so an agent that has only the command knows what to do.
 
 - Every command prints it but `window`, `--version`, and `status` with any flag but `--saga` and `--session`, whose output the window, hooks and scripts read. Output that is only `<Name>: complete` has none either.
 - Output holding several sagas' blocks gives each its own hint block, directly above its `next:` line.

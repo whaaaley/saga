@@ -5,17 +5,24 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
 </p>
 
-**Your agent says it's done. saga checks.**
+**Your agent says it's done. Saga checks.**
 
-saga is a software factory for coding agents.
-You build a saga: a list of steps, each with a check it must pass.
+You build a saga: a list of steps, each with a check your agent must pass.
 Your agent works on one step at a time, and moves on only when that step's check passes.
-saga runs the checks itself, and hands the work to a reviewer, which is a second agent that looks for what is wrong with it.
+Saga runs the checks itself, and hands the work to a reviewer, which is a second agent that looks for what is wrong with it.
 It stops for you only where you asked it to.
 
 ![The saga window: five sagas in the tab bar, one of them waiting for you, and a CSV export saga in its second review with the first round's findings answered](assets/window.png)
 
-**And it's fast.** saga runs twenty steps in 119 ms, 3 to 35 times faster than [the runners we compared it with](#time).
+**It catches what the agent missed.** Here the agent reported a script done, with a typo in it:
+
+```text
+Greeting: stopped at step 1 of 2, for the agent
+stop: check failed: printed other output
+  expected output hello, got helo
+```
+
+**And it's fast.** Saga runs twenty steps in 119 ms, 3 to 35 times faster than [the runners we compared it with](#time).
 
 <img src="results-time.svg" width="100%" alt="Time of saga, Conductor, Archon and Fabro to run twenty command steps">
 
@@ -51,6 +58,8 @@ sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
 ```
 
 On Windows, download the window by itself, as [Windows with WSL](#windows-with-wsl) shows.
+
+Saga doesn't run on macOS, since it relies on parts of Linux that a Mac doesn't have. The download is for x86_64 processors only.
 
 ### First run
 
@@ -113,15 +122,7 @@ saga builds itself: its own to-do list is a saga, and its own changes go through
 
 ## Usage
 
-Say your agent makes a typo in the [first run](#first-run)'s script and reports it done. saga runs the script, finds the typo, and sends the agent back to fix it:
-
-```text
-Greeting: stopped at step 1 of 2, for the agent
-stop: check failed: printed other output
-  expected output hello, got helo
-```
-
-The agent fixes it, saga checks again, and the work moves on:
+When a check fails, as at the typo at the top of this page, saga sends the agent back to fix it. Then it checks again, and the work moves on:
 
 ```text
 passed step 1

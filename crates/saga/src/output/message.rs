@@ -1,4 +1,4 @@
-use crate::output::texts::{self, SKILL_LINE};
+use crate::output::texts::{self, RULE_LINE};
 use crate::progression::types::Raised;
 use saga_format::stream::Press;
 
@@ -158,7 +158,7 @@ fn said(press: &Press) -> String {
 }
 
 fn guided(guide: &Guide) -> Vec<String> {
-  let mut lines = vec![String::new(), format!("hint: {}", guide.hint), String::from(SKILL_LINE)];
+  let mut lines = vec![String::new(), format!("hint: {}", guide.hint), String::from(RULE_LINE)];
   lines.extend(guide.next.iter().map(|next| format!("next: {}", next)));
   match &guide.named {
     Some(name) => lines.iter().map(|line| texts::with_saga(line, name)).collect(),
@@ -285,7 +285,7 @@ pub(crate) fn verdict_instruction(id: &str) -> String {
 mod tests {
   use super::*;
 
-  const SKILL: &str = "skill: read saga's SKILL.md before acting on this output";
+  const RULE: &str = "rule: never loosen a check, and leave saga accept and saga reject to the user";
 
   fn guide(hint: &str, next: Option<&str>) -> Guide {
     Guide {
@@ -329,7 +329,7 @@ mod tests {
         "finding: 2. src/a.rs:1: wrong",
         "",
         "hint: saga runs this check again when you go",
-        SKILL,
+        RULE,
         "next: fix what failed, then run saga go",
       ])
     );
@@ -368,7 +368,7 @@ mod tests {
 
     assert_eq!(
       render(&Message::Hint(named)),
-      lines(&["", "hint: saga go --saga work runs every gate; saga goes on", SKILL, "next: fix what failed, then run saga go --saga work"])
+      lines(&["", "hint: saga go --saga work runs every gate; saga goes on", RULE, "next: fix what failed, then run saga go --saga work"])
     );
     let mut given = guide("saga go --saga work takes it up again", None);
     given.named = Some(String::from("work"));

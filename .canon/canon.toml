@@ -93,9 +93,9 @@ hits = ["  active: Vec<usize>,\n"]
 misses = ["  active: Option<usize>,\n"]
 
 [patterns.exit-codes-hint-and-next]
-regex = 'let mut lines = vec!\[String::new\(\), format!\("hint: \{\}", guide\.hint\), String::from\(SKILL_LINE\)\];\s*lines\.extend\(guide\.next\.iter\(\)\.map\(\|next\| format!\("next: \{\}", next\)\)\);'
-hits = ["  let mut lines = vec![String::new(), format!(\"hint: {}\", guide.hint), String::from(SKILL_LINE)];\n  lines.extend(guide.next.iter().map(|next| format!(\"next: {}\", next)));\n"]
-misses = ["  let mut lines = vec![String::new(), format!(\"hint: {}\", guide.hint), String::from(SKILL_LINE)];\n  lines.push(next);\n"]
+regex = 'let mut lines = vec!\[String::new\(\), format!\("hint: \{\}", guide\.hint\), String::from\(RULE_LINE\)\];\s*lines\.extend\(guide\.next\.iter\(\)\.map\(\|next\| format!\("next: \{\}", next\)\)\);'
+hits = ["  let mut lines = vec![String::new(), format!(\"hint: {}\", guide.hint), String::from(RULE_LINE)];\n  lines.extend(guide.next.iter().map(|next| format!(\"next: {}\", next)));\n"]
+misses = ["  let mut lines = vec![String::new(), format!(\"hint: {}\", guide.hint), String::from(RULE_LINE)];\n  lines.push(next);\n"]
 
 [patterns.a-cargo-workspace]
 regex = '^\[package\]'

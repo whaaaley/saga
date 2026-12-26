@@ -346,7 +346,7 @@ mod the_agents_stop {
       &go.text,
       "Ship: stopped at step 2 of 2, for the agent\nsince your last answer:\n  passed 1. First\nstop: check failed: exit status: 1, expected 0\nprompt: Second\n",
     );
-    has(&go.text, "prompt: Second\ncheck: command `test -f ok` must pass\n\nhint: saga runs this check again when you go\nskill: ");
+    has(&go.text, "prompt: Second\ncheck: command `test -f ok` must pass\n\nhint: saga runs this check again when you go\nrule: ");
     assert!(go.text.ends_with("next: fix what failed, then run saga go\n"), "{}", go.text);
     assert_eq!(project.state("ship"), "agent");
   }
@@ -1516,7 +1516,8 @@ mod updating {
     let project = shipping(&[("Update it", r#"{ gate = "command_succeed", run = "rm bin/saga" }"#), ("Review it", REVIEW)]);
     let program = project.root.join("bin/saga");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_saga"), &program).unwrap();
+    // Copied by another process, since a test forking while this one holds the copy open for writing would make starting it fail.
+    assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_saga")).arg(&program).status().unwrap().success());
 
     let go = Run::from(project.command_of(&program, &["go"]).output().unwrap());
 
