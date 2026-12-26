@@ -15906,3 +15906,84 @@ mod worked {
     assert_eq!(complete.saga(&["status", "--worked"]).text, "");
   }
 }
+
+mod days {
+  use super::*;
+
+  const AT: u64 = 1_766_500_000_000;
+
+  fn git(project: &Project, args: &[&str]) {
+    let mut command = Command::new("git");
+    command.args(["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=none"]);
+    command.args(args).current_dir(&project.root).env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE").env_remove("GIT_WORK_TREE");
+    let run = command.output().unwrap();
+    assert!(run.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&run.stderr));
+  }
+
+  fn commit(project: &Project, subject: &str, seconds: u64) {
+    let author = format!("--date=@{seconds} +0000");
+    git(project, &["commit", "--quiet", "--allow-empty", "-m", subject, &author]);
+  }
+
+  fn logged_each_second(run: u64, at: u64, events: &[&str]) -> String {
+    events.iter().zip(0..).map(|(event, index)| format!("{run} {} {} {event}\n", index + 1, at + index * 1000)).collect()
+  }
+
+  fn days(project: &Project) -> String {
+    let run = project.saga(&["status", "--days"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    run.text
+  }
+
+  #[test]
+  fn what_started_and_ended_sagas_did_is_listed_by_time() {
+    let project = Project::new();
+    let events = [
+      "Step 1 passed: Write it",
+      "Check failed on step 2: no",
+      "Chapter 1 passed: Export",
+      "Milestone 1 passed: First",
+      "Step 2 waits for the user: sign-off: Show it",
+    ];
+    project.write(".saga/history/plan.log", &logged_each_second(7, AT, &events));
+    project.write(".saga/completed/old-3/history.log", &logged_each_second(3, AT - 60_000, &["Step 9 passed: Ship it (approved for the user)", "Saga complete"]));
+
+    assert_eq!(days(&project), format!("{} step\n{} saga\n{} step\n{} chapter\n", AT - 60_000, AT - 59_000, AT, AT + 2_000));
+  }
+
+  #[test]
+  fn an_event_two_logs_hold_counts_once() {
+    let project = Project::new();
+    let log = logged_each_second(7, AT, &["Step 1 passed: Write it"]);
+    project.write(".saga/history/plan.log", &log);
+    project.write(".saga/completed/plan-7/history.log", &log);
+
+    assert_eq!(days(&project), format!("{AT} step\n"));
+  }
+
+  #[test]
+  fn a_commit_made_while_a_run_passed_steps_is_listed_once_also_after_a_rebase() {
+    let project = Project::new();
+    let steps = ["Step 1 passed: Write it", "Review rejected on step 2: 1. no", "Step 2 passed: Review it", "Check failed on step 3: no"];
+    let spread: String = steps.iter().zip(0..).map(|(event, index)| format!("7 {} {} {event}\n", index + 1, AT + index * 100_000)).collect();
+    project.write(".saga/history/plan.log", &spread);
+    git(&project, &["init", "--quiet"]);
+    let start = AT / 1000;
+    commit(&project, "before the first step", start - 10);
+    commit(&project, "fix: the export", start + 50);
+    git(&project, &["branch", "copy"]);
+    git(&project, &["commit", "--quiet", "--amend", "--no-edit", "--allow-empty"]);
+    commit(&project, "after the last pass", start + 250);
+
+    let commits: Vec<String> = days(&project).lines().filter(|line| line.contains(" commit ")).map(String::from).collect();
+
+    assert_eq!(commits, [format!("{} commit a@example.com fix: the export", (start + 50) * 1000)]);
+  }
+
+  #[test]
+  fn a_project_with_no_history_lists_nothing() {
+    let project = Project::new();
+
+    assert_eq!(days(&project), "");
+  }
+}

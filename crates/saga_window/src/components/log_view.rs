@@ -1,3 +1,5 @@
+use crate::components::day_grid;
+use crate::components::day_grid::GridInput;
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::scroll_fade;
@@ -26,6 +28,7 @@ pub(crate) struct LogInput {
   pub(crate) live: Live,
   pub(crate) glanced: Glanced,
   pub(crate) on_pick: PickLine,
+  pub(crate) grid: GridInput,
 }
 
 fn face(kind: Kind) -> (&'static str, u32) {
@@ -47,7 +50,7 @@ fn text_color(kind: Kind) -> u32 {
   }
 }
 
-fn margin(narrow: bool) -> f32 {
+pub(crate) fn margin(narrow: bool) -> f32 {
   if narrow { EDGE } else { MARGIN }
 }
 
@@ -119,8 +122,9 @@ pub(crate) fn log_view(log: &LogList, input: LogInput) -> AnyElement {
   let head = head.child(title).child(div().debug_selector(move || counted).text_color(rgb(MUTED)).child(today));
   let rows = log.rows.clone();
   let drawn = list(log.state.clone(), move |index, _, _| match &rows[index] {
-    LogRow::Hour { label, count, .. } => hour_row(index, label, *count, input.narrow).into_any_element(),
-    LogRow::Entry(entry) => entry_row(index, entry, &input),
+    LogRow::Grid => div().w_full().px(px(side)).pb(px(EDGE)).child(day_grid::day_grid(&input.grid)).into_any_element(),
+    LogRow::Hour { label, count, .. } => hour_row(index - 1, label, *count, input.narrow).into_any_element(),
+    LogRow::Entry(entry) => entry_row(index - 1, entry, &input),
   });
   let fade = scroll_fade::fade_height(f32::from(log.scroll.view().size.height));
   let area = scroll_fade::scroll_fade(log.scroll.list_area(drawn), log.scroll.scrolled(), rgb(BACKGROUND), fade).flex_1();

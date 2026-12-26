@@ -36,6 +36,26 @@ TOML
   printf 'version = 1\nname = "%s"\n' "$3" > ".saga/sagas/$saga.toml"
 }
 
+# Gives this project four months of made-up finished work, so the grid of the days has some to show: worked <seed>
+worked() {
+  mkdir -p .saga/completed/earlier
+  awk -v seed="$1" -v now="$(date +%s)" 'BEGIN {
+    srand(seed)
+    for (day = 115; day > 0; day--) {
+      at = now - day * 86400 - 21600
+      for (left = int(rand() * rand() * 28); left > 0; left--) {
+        at += 600 + int(rand() * 1500)
+        printf "1 %d %d000 Step %d passed: Write it\n", ++line, at, ++steps
+        if (steps % 6 == 0) printf "1 %d %d001 Chapter %d passed: Build it\n", ++line, at, steps / 6
+      }
+    }
+    printf "1 %d %d002 Saga complete\n", ++line, at
+  }' > .saga/completed/earlier/history.log
+  awk '/Chapter/ { print substr($3, 1, 10) }' .saga/completed/earlier/history.log | while read -r at; do
+    GIT_COMMITTER_DATE="@$at +0000" git -c user.name=example -c user.email=a@example.com commit -q --allow-empty --date "@$at +0000" -m "feat: build it"
+  done
+}
+
 # Adds a chapter to that saga: chapter <title> <kind>, and the steps that follow it go in.
 chapter() {
   file=.saga/chapters/$(tr 'A-Z ' 'a-z-' <<< "$1").toml
@@ -61,6 +81,7 @@ leave_going() {
 }
 
 project reports csv-export "CSV export"
+worked 1
 chapter "Contract" design
 step "Write what the export holds into the docs" command_succeed "sleep 2"
 step "Agree on the column names" command_succeed "sleep 3"
@@ -81,6 +102,7 @@ export function toCsv(rows: string[][]): string {
 }
 TS
 cat > .saga/review.sh << 'SH'
+echo '{"model": "claude-fable-5-2"}'
 id=$(grep -oE '"id": *"[^"]+"' | head -1 | cut -d '"' -f 4)
 if [ ! -e .saga/first ]; then
   touch .saga/first
@@ -111,6 +133,7 @@ JSON
 begin
 
 project team invite-emails "Invite emails"
+worked 2
 chapter "Email" feature
 step "Write the invite email" command_succeed "sleep 4"
 step "Test the links in it" command_succeed "sleep 6"
@@ -120,6 +143,7 @@ step "Commit it" command_succeed false
 begin
 
 project notes faster-search "Faster search"
+worked 3
 chapter "Index" feature
 step "Measure a search of 10,000 notes" command_succeed "sleep 3"
 step "Index the titles first" command_succeed "sleep 4"
@@ -127,6 +151,7 @@ step "Measure it again" command_succeed "sleep 8"
 begin
 
 project website login-fix "Login fix"
+worked 4
 echo false > .saga/test.sh
 chapter "Bug" bugfix
 step "Write a test that signs in twice at once" command_succeed "sleep 7"
@@ -135,6 +160,7 @@ step "Commit it" command_succeed false
 begin
 
 project journal dark-mode "Dark mode"
+worked 5
 echo 'while [ -e "$GOING" ]; do sleep 0.2; done; false' > .saga/test.sh
 chapter "Colors" design
 step "Draw both themes side by side" command_succeed "sleep 5"

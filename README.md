@@ -30,7 +30,7 @@ stop: check failed: printed other output
 
 **Every project in one log.** You see each step as it passes, what a review found, and what waits for you.
 
-![The log of the saga window: lines of five sagas in five projects, newest first, with an amber line for the one that waits for you](assets/window-log.png)
+![The log of the saga window: a year of days, each as blue as the work done in it, over lines of five sagas in five projects, newest first, with an amber line for the one that waits for you](assets/window-log.png)
 
 **Your issues beside the work.** The list comes from the tracker you already use, and a lock marks an issue that waits for another.
 
@@ -320,6 +320,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 `saga window -a <project>` adds a project to the window you used last.
 
 - It opens on the log, newest first. Click a line to go to that step.
+- Above the log, a square for each day of the year shows how much got done. Click one to see its week by the hour.
 - Each saga has a tab, where every step is listed under its chapter with its gate, and with each round of findings a review gave.
 - A question opens one dialog with two buttons, Accept and Reject. From the log, click its amber line or press Ctrl+Enter. After a Reject, you tell your agent in the chat what to change.
 - The sidebar shows what the reviewer, the builder and each check print, as they print it. Its foot names the model that reviews, once the reviewer has said which one it is.

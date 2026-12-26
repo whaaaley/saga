@@ -9,6 +9,7 @@ use std::process::exit;
 
 mod animation;
 mod columns;
+mod days;
 #[cfg(test)]
 mod fixtures;
 mod focus;
@@ -48,6 +49,7 @@ mod components {
   pub mod band;
   pub mod chapter_row;
   pub mod close_button;
+  pub mod day_grid;
   pub mod dialog;
   pub mod diff;
   pub mod diff_block;
