@@ -165,6 +165,7 @@ pub(crate) enum Lifecycle {
   Agent,
   User,
   Paused,
+  Held,
   Complete,
 }
 
@@ -192,6 +193,7 @@ pub(crate) fn listed(text: &str) -> Vec<Listed> {
       "agent" => Lifecycle::Agent,
       "user" => Lifecycle::User,
       "paused" => Lifecycle::Paused,
+      "held" => Lifecycle::Held,
       "complete" => Lifecycle::Complete,
       _ => continue,
     };
@@ -1119,7 +1121,7 @@ mod tests {
 
   #[test]
   fn a_list_line_naming_no_known_state_is_skipped() {
-    assert_eq!(super::listed("plan held run 1\n"), Vec::new());
+    assert_eq!(super::listed("plan asleep run 1\n"), Vec::new());
   }
 
   #[test]

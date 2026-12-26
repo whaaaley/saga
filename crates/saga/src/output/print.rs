@@ -67,6 +67,7 @@ impl Shown<'_> {
   fn first(&self, decision: &Decision) -> String {
     let words = match decision {
       Decision::Stop(Stop::Complete) => String::from("complete"),
+      Decision::Stop(Stop::Held) => format!("stopped by the user at {}", self.place()),
       Decision::Stop(Stop::Paused) => format!("paused at {}", self.place()),
       Decision::Stop(Stop::Asks) => format!("stopped at {}, for the user", self.place()),
       Decision::Stop(_) => format!("stopped at {}, for the agent", self.place()),
@@ -99,7 +100,7 @@ impl Shown<'_> {
       Stop::Rejected { by_user: false } => Some(String::from("review rejected")),
       Stop::Stuck(why) => Some(format!("stuck: {}", self.stuck(why))),
       Stop::Asks => seen.question.as_ref().map(|question| format!("sign-off: {}", question.title)),
-      Stop::Paused | Stop::Complete => None,
+      Stop::Held | Stop::Paused | Stop::Complete => None,
     })
   }
 
@@ -121,6 +122,7 @@ impl Shown<'_> {
       Decision::InFlight => "saga wakes you only when it stops for you",
       Decision::Ready(_) => "saga go runs every gate it can until one does not pass",
       Decision::Stop(Stop::Complete) => COMPLETE_HINT,
+      Decision::Stop(Stop::Held) => "only the user lets it go on, in the window; saga go starts nothing until then",
       Decision::Stop(Stop::Paused) => return format!("saga go --saga {} takes it up again where it stopped", shell_quoted(self.name)),
       Decision::Stop(Stop::Asks) => ASKED_HINT,
       Decision::Stop(Stop::Stuck(_)) => "going tries again, with the count of failures started over",
@@ -140,6 +142,7 @@ impl Shown<'_> {
       Decision::InFlight => "stop",
       Decision::Ready(_) => "run saga go",
       Decision::Stop(Stop::Complete) => return None,
+      Decision::Stop(Stop::Held) => "stop, and wait for the user",
       Decision::Stop(Stop::Paused) => "tell the user the saga is paused, then stop",
       Decision::Stop(Stop::Asks) => "show the user the work, then stop",
       Decision::Stop(Stop::Stuck(_)) => "tell the user why it is stuck, then stop; run saga go once you have their answer",
@@ -164,7 +167,11 @@ impl Shown<'_> {
 
   pub(crate) fn block(&self, seen: &Seen) -> anyhow::Result<Block> {
     let running = self.state.running().as_ref().map(|attempt| {
-      let after = if self.state.paused { " (pauses after it)" } else { "" };
+      let after = match (self.state.held.is_some(), self.state.paused) {
+        (true, _) => " (stops after it, by the user)",
+        (false, true) => " (pauses after it)",
+        (false, false) => "",
+      };
       format!("{}{}", outcome::gate_word(attempt.gate), after)
     });
     let working = self.working();

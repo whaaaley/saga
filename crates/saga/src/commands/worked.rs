@@ -14,8 +14,11 @@ const TURN_LIMIT: Duration = Duration::from_secs(2 * 60 * 60);
 pub(crate) fn worked() -> Outcome {
   let mut stopped = Vec::new();
   for name in status::listed()? {
-    if store::load(&name).is_ok_and(|(saga, state)| status::word(&question::decision(&saga, &state)) == "agent") {
-      stopped.push(name);
+    let Ok((saga, state)) = store::load(&name) else { continue };
+    match (status::word(&question::decision(&saga, &state)), state.held) {
+      ("agent", _) => stopped.push(name),
+      ("held", Some(since)) => println!("{} worked {} until {}", name, since, since),
+      _ => {}
     }
   }
   if stopped.is_empty() {

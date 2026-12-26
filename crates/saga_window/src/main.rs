@@ -40,6 +40,7 @@ mod fixtures;
 mod focus;
 mod glance;
 mod go_to;
+mod hold;
 mod icons;
 mod issues;
 mod keybindings;
@@ -92,6 +93,7 @@ mod components {
   pub mod file_name;
   pub mod header;
   pub mod highlight;
+  pub mod hold_button;
   pub mod issues_sidebar;
   pub mod log_pane;
   pub mod log_view;
@@ -864,6 +866,48 @@ impl SagaWindow {
     cx.notify();
   }
 
+  fn hold_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    let tab = self.shown_tab()?.clone();
+    let hold = hold::offered(self.states.get(&tab)?.view.as_ref())?;
+    let window = cx.entity();
+    let (label, busy) = (hold.label(), self.busy.contains_key(&tab));
+    Some(components::hold_button::hold_button(label, busy, move |_, cx| window.update(cx, |this, cx| this.press_hold(tab.clone(), hold.clone(), cx))))
+  }
+
+  fn press_hold(&mut self, tab: SagaTab, hold: hold::Hold, cx: &mut Context<Self>) {
+    let run_id = self.runs.get(&tab).copied().unwrap_or_default();
+    if self.busy.contains_key(&tab) {
+      return;
+    }
+    self.busy.insert(tab.clone(), sign_off::Pressing { run: run_id, exited_at: None });
+    let (sagas, project, saga) = (self.sagas.clone(), tab.project.clone(), tab.saga.clone());
+    let carries_on = hold.carries_on();
+    let command = hold.command(&saga);
+    cx.spawn(async move |this, cx| {
+      let run = async move {
+        let result = parse::run_with_input(&sagas, &project, &command, None);
+        if carries_on && sign_off::button_failure(&result).is_none() {
+          parse::start(&sagas, &project, &sign_off::carry_on(&saga));
+        }
+        result
+      };
+      let result = cx.background_executor().spawn(run).await;
+      let _ = this.update(cx, |window: &mut SagaWindow, cx| {
+        let (busy, failure) = sign_off::completed(&window.busy, &tab, window.runs.get(&tab).copied(), window.polls_started, &result);
+        window.busy = busy;
+        if let Some(failure) = &failure {
+          window.failed(&hold.label(), "saga", &tab.project, failure);
+        }
+        if hold::nobody_listens(&result) {
+          window.toasts.push(toasts::resumed_toast(&tab, hold::NOBODY_LISTENS), std::time::Instant::now());
+        }
+        cx.notify();
+      });
+    })
+    .detach();
+    cx.notify();
+  }
+
   fn press_with(&mut self, tab: SagaTab, sign_off: SignOff, answer: Answer, cx: &mut Context<Self>) {
     let run_id = self.runs.get(&tab).copied().unwrap_or_default();
     let Some((busy, command)) = sign_off::press(&self.busy, &tab, run_id, &sign_off, &answer) else { return };
@@ -1321,7 +1365,7 @@ impl SagaWindow {
   }
 
   fn meet_agents(&mut self, cx: &mut Context<Self>) {
-    let agents: HashSet<SagaTab> = self.listing.iter().filter(|(_, lifecycle)| *lifecycle == Lifecycle::Agent).map(|(tab, _)| tab.clone()).collect();
+    let agents: HashSet<SagaTab> = self.listing.iter().filter(|(_, lifecycle)| matches!(lifecycle, Lifecycle::Agent | Lifecycle::Held)).map(|(tab, _)| tab.clone()).collect();
     let met = agents.difference(&self.at_agents).map(|tab| tab.project.clone()).collect();
     self.at_agents = agents;
     self.read_worked(met, cx);
@@ -1835,10 +1879,10 @@ impl SagaWindow {
       let kept = self.shown_tab().map(|tab| self.past_shown(tab, &status.chapters, parse::active_number(&status, complete))).unwrap_or_default();
       let past: Vec<std::sync::Arc<agent_output::AgentRun>> = kept.iter().map(|kept| kept.run.clone()).collect();
       let raw = raw_view::raw_view(said, &past, run, &mut self.raw_pane.borrow_mut());
-      let header = header::header(&status, state, going);
+      let header = header::header(&status, state, going, self.hold_button(cx));
       return saga_view::saga_view(header, strip.take(), raw, div(), toasts.take());
     }
-    saga_view::saga_view(header::header(&status, state, going), strip.take(), area, band, toasts.take())
+    saga_view::saga_view(header::header(&status, state, going, self.hold_button(cx)), strip.take(), area, band, toasts.take())
   }
 
   fn list_width(&self, window_width: f32) -> f32 {
@@ -2962,6 +3006,48 @@ if [ -f returned ]; then echo free >> said; else echo held >> said; fi
     let _ = fs::remove_dir_all(&folder);
 
     assert_eq!(said, "accept --id 91b7\ngo --saga plan --carry-on\nfree\n");
+  }
+
+  fn held_by_a_press(cx: &mut gpui::TestAppContext, name: &str, hold: hold::Hold, answer: &str, last: &str) -> (String, usize) {
+    let folder = fixtures::socket_folder(name);
+    let window = asking(cx, fixtures::program(&folder, &format!("#!/bin/sh\necho \"$*\" >> said\n{answer}\n")));
+    let tab = SagaTab {
+      project: folder.clone(),
+      ..fixtures::tab("/p", "plan")
+    };
+    window.update(cx, |window, cx| {
+      window.runs.insert(tab.clone(), 7);
+      window.press_hold(tab.clone(), hold.clone(), cx);
+      window.press_hold(tab, hold, cx);
+    });
+    cx.run_until_parked();
+    let said = said(&folder, last);
+    let _ = fs::remove_dir_all(&folder);
+    (said, window.read_with(cx, |window, _| window.toasts.showing.len()))
+  }
+
+  #[gpui::test]
+  fn a_stop_from_the_window_holds_the_saga_once(cx: &mut gpui::TestAppContext) {
+    let pressed = held_by_a_press(cx, "hold-stop", hold::Hold::Stop(None), "", "plan\n");
+
+    assert_eq!(pressed, (String::from("stop --hold --saga plan\n"), 0));
+  }
+
+  #[gpui::test]
+  fn a_resume_lets_the_saga_go_on_and_says_when_no_agent_hears_it(cx: &mut gpui::TestAppContext) {
+    let went_on = String::from("resume --saga plan\ngo --saga plan --carry-on\n");
+
+    let heard = held_by_a_press(cx, "resume", hold::Hold::Resume, "", "--carry-on\n");
+    let unheard = held_by_a_press(cx, "resume-unheard", hold::Hold::Resume, "echo 'no agent is waiting to go on: tell yours to run saga go'", "--carry-on\n");
+
+    assert_eq!([heard, unheard], [(went_on.clone(), 0), (went_on, 1)]);
+  }
+
+  #[gpui::test]
+  fn a_resume_that_fails_is_told_and_starts_nothing(cx: &mut gpui::TestAppContext) {
+    let pressed = held_by_a_press(cx, "resume-fails", hold::Hold::Resume, "echo 'plan is not stopped' >&2; exit 2", "plan\n");
+
+    assert_eq!(pressed, (String::from("resume --saga plan\n"), 1));
   }
 
   #[test]

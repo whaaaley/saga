@@ -398,7 +398,7 @@ impl<'a> Place<'a> {
       self.waiting.tell(&woken);
       return Ok(Turn::Woke);
     }
-    if !all.iter().any(|ran| ran.stop.asks()) {
+    if !all.iter().any(|ran| ran.stop.waits()) {
       return Ok(Turn::Done);
     }
     self.waiting.remember(&all);

@@ -43,6 +43,15 @@ pub(crate) fn failed_toast(label: &str, tool: &str, project: &Path, error: &str)
   }
 }
 
+pub(crate) fn resumed_toast(tab: &SagaTab, body: &str) -> Toast {
+  Toast {
+    kind: ToastKind::Waiting,
+    title: format!("Resumed: {}", crate::sign_off::source(&tab.project, &tab.saga)),
+    body: String::from(body),
+    about: None,
+  }
+}
+
 pub(crate) fn jump_target(toast: &Toast) -> Option<&SagaTab> {
   toast.about.as_ref().filter(|_| toast.kind == ToastKind::Waiting)
 }

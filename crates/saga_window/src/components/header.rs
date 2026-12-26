@@ -132,21 +132,23 @@ pub fn header_state(state: Lifecycle) -> (&'static str, u32) {
     Lifecycle::Running | Lifecycle::Agent => ("IN PROGRESS", MUTED),
     Lifecycle::User => ("WAITING ON YOU", AMBER),
     Lifecycle::Paused => ("PAUSED", MUTED),
+    Lifecycle::Held => ("STOPPED BY YOU", MUTED),
     Lifecycle::Complete => ("COMPLETE", GREEN),
   }
 }
 
-pub fn header(status: &Status, state: Lifecycle, going: TabState) -> impl IntoElement {
-  framed(status, parse::eyebrow(status), header_state(state), state.complete(), going)
+pub fn header(status: &Status, state: Lifecycle, going: TabState, hold: Option<AnyElement>) -> impl IntoElement {
+  framed(status, parse::eyebrow(status), header_state(state), going, hold)
 }
 
 pub fn preview_header(status: &Status, eyebrow: String) -> impl IntoElement {
-  framed(status, eyebrow, ("PREVIEW", MUTED), false, TabState::Unstarted)
+  framed(status, eyebrow, ("PREVIEW", MUTED), TabState::Unstarted, None)
 }
 
 const TITLE_LINE: f32 = 28.;
 
-fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), complete: bool, going: TabState) -> impl IntoElement {
+fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), going: TabState, hold: Option<AnyElement>) -> impl IntoElement {
+  let complete = word == header_state(Lifecycle::Complete).0;
   let state = div().text_color(rgb(color)).child(word);
   let name = chapter_row::clipped(status.name.clone(), rgb(BACKGROUND));
   let title = div()
@@ -163,7 +165,8 @@ fn framed(status: &Status, eyebrow: String, (word, color): (&'static str, u32), 
     .flex()
     .items_center()
     .gap_4()
-    .child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD));
+    .child(state.text_size(px(12.)).font_weight(FontWeight::SEMIBOLD))
+    .children(hold);
   div()
     .flex()
     .flex_col()
@@ -261,7 +264,7 @@ mod tests {
       let preview = div()
         .debug_selector(|| String::from("preview"))
         .child(preview_header(&shown, String::from("PREVIEW / 4 STEPS / 0 WEAK CHECKS / NOTHING STARTED")));
-      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, TabState::Waits));
+      let waiting = div().debug_selector(|| String::from("waiting")).child(header(&status, Lifecycle::User, TabState::Waits, None));
       div().w(px(720.)).child(preview).child(waiting).into_any_element()
     });
 

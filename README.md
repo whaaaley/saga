@@ -171,10 +171,11 @@ saga then runs every check it can, waits while a question needs your answer, and
 
 ### Keep the buttons yours
 
-Accept and Reject are also commands, `saga accept` and `saga reject`, so block your agent from running them, or the agent could answer in your place.
-In Claude Code, add these two rules to `permissions.deny` in the project's `.claude/settings.json`:
+Accept, Reject and Resume are also commands, `saga accept`, `saga reject` and `saga resume`, so block your agent from running them, or the agent could answer in your place.
+In Claude Code, add these three rules to `permissions.deny` in the project's `.claude/settings.json`:
 
 - `Bash(saga accept:*)`
+- `Bash(saga resume:*)`
 - `Bash(saga reject:*)`
 
 ### Add a reviewer
@@ -309,6 +310,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 | `saga issues` | prints the open issues from your issue tracker, which the window lists; you set the command that fetches them |
 | `saga window` | opens the window |
 | `saga accept`, `saga reject` | answer a sign-off, as the window's buttons do |
+| `saga resume` | let a saga go on that you stopped in the window |
 
 [docs/commands.md](docs/commands.md) holds every flag, printed line and exit code.
 

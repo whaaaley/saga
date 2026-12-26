@@ -96,14 +96,15 @@ mod state {
   pub(crate) mod store;
 }
 
-const FORMS: [&str; 22] = [
+const FORMS: [&str; 23] = [
   "--version",
   "init",
   "lint <saga>",
   "start [--force] [--session <id>] <saga>",
   "go [--saga <name>] [--session <id>]",
   "go --saga <name> --carry-on",
-  "stop [--saga <name>]",
+  "stop [--saga <name>] [--hold]",
+  "resume [--saga <name>]",
   "accept [--id <id>]",
   "reject [--id <id>] <reason>",
   "status [--saga <name>] [--session <id>]",
@@ -181,7 +182,7 @@ fn main() {
 }
 
 fn run(words: Vec<&str>) -> Outcome {
-  let takes_saga = matches!(words.as_slice(), ["status" | "go" | "stop", ..]);
+  let takes_saga = matches!(words.as_slice(), ["status" | "go" | "stop" | "resume", ..]);
   let flag = words.iter().position(|word| *word == "--saga").filter(|at| takes_saga && at + 1 < words.len());
   let (chosen, words) = match flag {
     Some(at) => (Some(String::from(words[at + 1])), [&words[..at], &words[at + 2..]].concat()),
@@ -211,7 +212,9 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
       Some(name) => go::take(&name, state::owners::checked(session)?),
       None => go::go_session(state::owners::checked(session)?),
     },
-    ["stop"] => stop::stop(chosen),
+    ["stop"] => stop::stop(chosen, false),
+    ["stop", "--hold"] => stop::stop(chosen, true),
+    ["resume"] => stop::resume(chosen),
     ["accept"] if bare => accept::accept(None),
     ["accept", "--id", id] if bare => accept::accept(Some(id)),
     ["reject"] if bare => accept::reject(None, ""),

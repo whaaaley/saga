@@ -75,9 +75,13 @@ pub(crate) fn glance(view: Option<&View>, asked: bool, worked: Option<Worked>, n
     _ if asked => said(Mood::Waits, String::from("Waits for you")),
     Lifecycle::User => said(Mood::Waits, String::from("Waits for you")),
     Lifecycle::Paused => said(Mood::Paused, String::from("Paused")),
+    Lifecycle::Held => match worked {
+      Some(since) => said(Mood::Paused, format!("Stopped by you, {}", parse::ago(now.saturating_sub(since.at) / 1000))),
+      None => said(Mood::Paused, String::from("Stopped by you")),
+    },
     Lifecycle::Running => {
       let gate = current.as_ref().and_then(|current| current.running.as_deref()).unwrap_or_default();
-      let doing = match gate {
+      let doing = match gate.split(' ').next().unwrap_or_default() {
         "check" => "Checking",
         "review" => "Reviewing",
         "build" => "Building",
@@ -141,6 +145,7 @@ mod tests {
     let running = |gate: &str| text(&format!("running step 2 of 3\nrunning: {gate}"), minutes(200, 15));
 
     assert_eq!(running("check"), Some((Mood::Gate, String::from("Checking step 2"))));
+    assert_eq!(running("check (stops after it, by the user)"), Some((Mood::Gate, String::from("Checking step 2"))));
     assert_eq!(running("review"), Some((Mood::Gate, String::from("Reviewing step 2"))));
     assert_eq!(running("build"), Some((Mood::Gate, String::from("Building step 2"))));
     assert_eq!(running("when"), Some((Mood::Gate, String::from("On step 2"))));
@@ -152,6 +157,7 @@ mod tests {
 
     assert_eq!(text("stopped at step 2 of 3, for the user", worked), Some((Mood::Waits, String::from("Waits for you"))));
     assert_eq!(text("paused at step 2 of 3", worked), Some((Mood::Paused, String::from("Paused"))));
+    assert_eq!(text("stopped by the user at step 2 of 3", minutes(5, 0)), Some((Mood::Paused, String::from("Stopped by you, 5m ago"))));
     let asked = glance(Some(&shown(FOR_THE_AGENT)), true, worked, NOW);
     assert_eq!(asked.map(|glance| glance.mood), Some(Mood::Waits));
   }

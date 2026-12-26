@@ -227,11 +227,60 @@ fn a_tab_says_where_its_saga_stands(cx: &mut TestAppContext) {
     ("stopped at step 2 of 3, for the agent\nstop: check failed: exit status: 1, expected 0", "tab-glance-0 On step 2"),
     ("stopped at step 2 of 3, for the user\nstop: sign-off: look at it", "tab-glance-0 Waits for you"),
     ("paused at step 2 of 3", "tab-glance-0 Paused"),
+    ("stopped by the user at step 2 of 3", "tab-glance-0 Stopped by you"),
   ];
   for (heading, said) in shown {
     let cx = opened(fixing(heading), 900., cx).1;
     drawn(cx, said);
   }
+}
+
+#[gpui::test]
+fn a_saga_s_page_holds_one_button_that_stops_it_or_lets_it_go_on(cx: &mut TestAppContext) {
+  let shown = [
+    ("running step 2 of 3\nrunning: check", "hold Stop after this check"),
+    ("running step 2 of 3\nrunning: check (stops after it, by the user)", "hold Stopping after this check"),
+    ("stopped at step 2 of 3, for the agent\nstop: check failed: exit status: 1, expected 0", "hold Stop"),
+    ("stopped by the user at step 2 of 3", "hold Resume"),
+  ];
+  for (heading, said) in shown {
+    for width in [420., 900.] {
+      let cx = opened(fixing(heading), width, cx).1;
+      let (button, title) = (drawn(cx, said), drawn(cx, "title"));
+      assert!(button.right() <= px(width) && title.right() <= button.left(), "{said} at {width}: {button:?} {title:?}");
+    }
+  }
+}
+
+#[gpui::test]
+fn a_page_with_nothing_to_stop_holds_no_such_button(cx: &mut TestAppContext) {
+  let View::Saga { status, .. } = fixing("running step 2 of 3") else { panic!("no saga") };
+  let preview = View::Saga {
+    status,
+    current: None,
+    state: Lifecycle::Running,
+  };
+  let views = [fixing("stopped at step 2 of 3, for the user\nstop: sign-off: look at it"), fixing("complete"), preview];
+  for view in views {
+    let cx = opened(view, 900., cx).1;
+    let held = ["hold Stop", "hold Stop after this check", "hold Resume"].map(|button| cx.debug_bounds(button).is_some());
+    assert_eq!((drawn(cx, "title").size.width > px(0.), held), (true, [false; 3]));
+  }
+}
+
+#[gpui::test]
+fn a_pressed_button_takes_no_second_press_until_saga_answers(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(fixing("stopped by the user at step 2 of 3"), 900., cx);
+  let pressing = crate::sign_off::Pressing { run: 7, exited_at: None };
+  opened.update(cx, |opened, cx| {
+    opened.busy.insert(fixtures::tab("/p", "plan"), pressing.clone());
+    cx.notify();
+  });
+  cx.run_until_parked();
+
+  click(cx, "hold Resume");
+
+  opened.read_with(cx, |opened, _| assert_eq!(opened.busy.values().collect::<Vec<_>>(), [&pressing]));
 }
 
 #[gpui::test]

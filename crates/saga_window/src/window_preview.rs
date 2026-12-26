@@ -55,6 +55,7 @@ mod components {
   pub mod file_name;
   pub mod header;
   pub mod highlight;
+  pub mod hold_button;
   pub mod issues_sidebar;
   pub mod log_pane;
   pub mod log_view;

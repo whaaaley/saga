@@ -24,8 +24,8 @@ use crate::components::toasts::ToastCard;
 use crate::components::viewer;
 use crate::components::viewer::Viewer;
 use crate::components::{
-  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, issues_sidebar, log_view, long_text, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine, shortcuts, sign_off,
-  status_bar, switcher, tabs, toasts,
+  agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, hold_button, issues_sidebar, log_view, long_text, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine,
+  shortcuts, sign_off, status_bar, switcher, tabs, toasts,
 };
 use crate::go_to;
 use crate::go_to::Toward;
@@ -73,7 +73,7 @@ pub(super) fn components() -> Vec<Component> {
     component("Window", "Saga view", &["components/saga_view"], saga_views()),
     component("Window", "Tab bar", &["components/tabs"], tab_bars()),
     component("Window", "Log", &["components/log_view"], log_views()),
-    component("Window", "Header", &["components/header"], headers()),
+    component("Window", "Header", &["components/header", "components/hold_button"], headers()),
     component("Window", "Requests", &["components/requests"], requests_strips()),
     component("Window", "Band", &["components/band"], bands()),
     component("Window", "Status bar", &["components/status_bar"], status_bars()),
@@ -142,7 +142,12 @@ fn accepting(accent: u32) -> SignOffButtons {
 }
 
 fn saga_header(saga: &Saga) -> AnyElement {
-  header::header(&saga.status, saga.state, TabState::Running).into_any_element()
+  held_header(saga, None)
+}
+
+fn held_header(saga: &Saga, label: Option<&str>) -> AnyElement {
+  let hold = label.map(|label| hold_button::hold_button(String::from(label), false, |_, _| {}));
+  header::header(&saga.status, saga.state, TabState::Running, hold).into_any_element()
 }
 
 fn columns_in(width: f32, saga: &Saga, cx: &App) -> Columns {
@@ -490,14 +495,18 @@ fn raw_saga_view() -> State {
 }
 
 fn headers() -> Vec<State> {
-  let plain = |name, code, status, current| {
+  let held = |name, code, status, current, label| {
     let saga = samples::saga(code, status, current);
-    state(name, COLUMN, None, move |_, _| saga_header(&saga))
+    state(name, COLUMN, None, move |_, _| held_header(&saga, label))
   };
+  let plain = |name, code, status, current| held(name, code, status, current, None);
   vec![
     plain("In progress", 1, samples::RUNNING, samples::RUNNING_CURRENT),
     plain("Waiting on you", 3, samples::ASKED, samples::ASKED_CURRENT),
-    plain("Paused", 1, samples::RUNNING, samples::PAUSED_CURRENT),
+    held("Paused", 1, samples::RUNNING, samples::PAUSED_CURRENT, Some("Resume")),
+    held("A stop", 1, samples::RUNNING, samples::RUNNING_CURRENT, Some("Stop after this review")),
+    held("Stopping", 1, samples::RUNNING, samples::RUNNING_CURRENT, Some("Stopping after this review")),
+    held("Stopped by the user", 1, samples::RUNNING, samples::HELD_CURRENT, Some("Resume")),
     plain("Complete", 0, samples::COMPLETE, "complete\n"),
   ]
 }

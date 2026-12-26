@@ -7,7 +7,7 @@ The other files in `docs/` state the rules. This document shows the words, with 
 
 | Code | Meaning |
 | --- | --- |
-| 0 | success, or complete; `saga go` when every saga it drove waits for the user, is paused or is complete |
+| 0 | success, or complete; `saga go` when every saga it drove waits for the user, was stopped by them, is paused or is complete |
 | 1 | `status` while a saga is running, paused or stopped for the agent; `lint` with warnings |
 | 2 | bad usage, a bad saga file, no saga started, or a refused command; also `saga go` stopping for the agent, which the harness's rewake hook relies on to resume the agent |
 | 3 | `status` once every saga left waits for the user |
@@ -35,6 +35,7 @@ When more than one saga is started, every `saga go` that a `hint:` or `next:` li
 | a sign-off | `the user answers this in the window` | `show the user the work, then stop` |
 | a stuck step | `going tries again, with the count of failures started over` | `tell the user why it is stuck, then stop; run saga go once you have their answer` |
 | paused | `saga go --saga <name> takes it up again where it stopped` | `tell the user the saga is paused, then stop` |
+| stopped by the user | `only the user lets it go on, in the window; saga go starts nothing until then` | `stop, and wait for the user` |
 
 ## Scenarios
 
@@ -191,6 +192,18 @@ rule: never loosen a check, and leave saga accept and saga reject to the user
 next: tell the user the saga is paused, then stop
 ```
 
+When the user stopped it from the window, `saga go` starts nothing and prints:
+
+```text
+Search: stopped by the user at step 7 of 12
+prompt: Implement saga search
+check: command `scripts/check test` must pass
+
+hint: only the user lets it go on, in the window; saga go starts nothing until then
+rule: never loosen a check, and leave saga accept and saga reject to the user
+next: stop, and wait for the user
+```
+
 ### 8. The saga changed
 
 `saga go` takes an edit before it runs a gate, and says so ahead of its own lines, with one line for each begun entry the edit removes or shortens:
@@ -344,7 +357,7 @@ It also drives the sagas the session owns in other projects. When one of those w
 waiting for the user
 ```
 
-### `saga stop [--saga <name>]`
+### `saga stop [--saga <name>] [--hold]`
 
 Pauses a saga and returns at once. Exit 0, or 2 on a complete saga, one waiting for the user, or several started with no `--saga`.
 
@@ -356,6 +369,21 @@ With a gate running:
 
 ```text
 Search: pauses once the review of step 8 finishes
+```
+
+With `--hold`, which the window alone runs, the stop is the user's:
+
+```text
+Search: stopped by the user at step 7 of 12
+```
+
+### `saga resume [--saga <name>]`
+
+Run by the window alone, never by an agent: it lets a saga go on that the user stopped or that is paused. Exit 0, or 2 on one that is not stopped.
+
+```text
+Search: goes on from step 7 of 12
+no agent is waiting to go on: tell yours to run saga go
 ```
 
 ### `saga accept [--id <id>]` and `saga reject [--id <id>] <reason>`
@@ -385,7 +413,7 @@ saga: several sagas wait for the user: name one with --id
 
 ### `saga status [--saga <name>] [--session <id>]`
 
-Prints each started saga's block, as the scenarios show. Exit 1 while a saga is running, paused or stopped for the agent, 3 when what is left waits for the user, 0 when complete, and 2 with no saga started. With a gate running:
+Prints each started saga's block, as the scenarios show. Exit 1 while a saga is running, paused or stopped for the agent, 3 when what is left waits for the user or was stopped by them, 0 when complete, and 2 with no saga started. With a gate running:
 
 ```text
 Search: running step 6 of 12, round 2
@@ -410,7 +438,7 @@ Each flag below replaces the blocks. A flag a form does not take exits 2 with th
 
 #### `saga status --list`
 
-One line per started saga: its name, `running`, `agent`, `user`, `paused` or `complete`, and `run <id>`. Exit 0.
+One line per started saga: its name, `running`, `agent`, `user`, `paused`, `held` or `complete`, and `run <id>`. Exit 0.
 
 ```text
 feature agent run 3

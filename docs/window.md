@@ -141,7 +141,7 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 ### When it reads a project
 
 - It reads a project when the project joins and whenever a file it watches for that project changes; with nothing changing it runs no command at all, apart from the one below.
-- While a saga stands at `agent`, the window runs `saga status --worked` in its project as the saga gets there and once each `WORKED_STEP`, in `crates/saga_window/src/glance.rs`, since an agent's edits change no file the window watches.
+- While a saga stands at `agent` or `held`, the window runs `saga status --worked` in its project as the saga gets there and once each `WORKED_STEP`, in `crates/saga_window/src/glance.rs`, since an agent's edits change no file the window watches.
 - A read runs `saga status --list` in the project, then `saga status --steps --saga <name>` and `saga status --saga <name>` for each saga listed. It runs off the window's own thread, and the window draws what they print.
 - Several projects are each read on a thread of their own at once. Each project's tabs are drawn as soon as its own read ends, so a slow project never holds back another's.
 
@@ -168,8 +168,8 @@ How a change becomes a read:
 The window draws only what the CLI reports. It reads no saga's state or file itself, beyond each started saga's declared version and its history log.
 It parses only these lines:
 
-- `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused` or `complete`, a space, and `run <id>`.
-- `saga status --worked`: a line for each saga at `agent`, as [`--worked`](commands.md#--worked) states.
+- `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused`, `held` or `complete`, a space, and `run <id>`.
+- `saga status --worked`: a line for each saga at `agent` or `held`, as [`--worked`](commands.md#--worked) states.
 - `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
   - Each step is two spaces, its label `passed`, `active`, `locked` or `skipped` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
@@ -229,7 +229,8 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 | `Milestone <k> passed: <label>` | the command that passes milestone `<k>`'s last entry, unless all its steps were skipped |
 | `Findings answered on step <n>` | the `saga go` that closes the open findings of step `<n>`'s live round |
 | `Paused at step <n>` | `saga stop`, once the pause takes hold |
-| `Resumed at step <n>` | the `saga go` that lifts the pause |
+| `Stopped by the user at step <n>` | `saga stop --hold`, once the stop takes hold |
+| `Resumed at step <n>` | the `saga go` that lifts the pause, or a `saga resume` |
 | `Saga complete` | any command that completes the saga |
 | `Saga restarted: <name>` | any `start` that replaces a started saga of that name: `--force` over one not complete, or a plain `start` over a complete one |
 
@@ -310,7 +311,8 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 | `Quiet for 3h`, muted | a robot, muted | that `<until>` has passed. The time is since its `<at>` |
 | `On step <n>`, muted | a robot, muted | the step is the agent's and no time for it has been read |
 | `Waits for you`, in amber | a clock in amber | the saga waits on you, whatever it asks |
-| `Paused`, muted | a clock, muted | `saga stop` paused it |
+| `Paused`, muted | two upright bars, muted | `saga stop` paused it |
+| `Stopped by you, 5m ago`, muted | two upright bars, muted | you stopped it. Nothing about it is amber or red, since it neither asks nor is stuck |
 
 - A log line that already begins with those words doesn't end in them too.
 - A complete saga, a preview and one the window can't read have no such words. A tab with a bell keeps its bell.
@@ -352,7 +354,25 @@ The header shows the saga's name, `<passed> OF <total> PASSED`, a bar, and the s
 | `IN PROGRESS` | `running` or `agent` |
 | `WAITING ON YOU`, in amber | `user` |
 | `PAUSED`, in the muted color | `paused` |
+| `STOPPED BY YOU`, in the muted color | `held` |
 | `COMPLETE`, in green | `complete` |
+
+Beside the state stands one button, which stops the saga or lets it go on:
+
+| Button | When | A press |
+| --- | --- | --- |
+| `Stop` | the saga goes and no gate runs | stops it at once |
+| `Stop after this check`, `review` or `build` | saga runs that gate | lets the gate finish, then stops |
+| `Stopping after this check`, `review` or `build` | you pressed that | takes the stop back |
+| `Resume` | you stopped it, or `saga stop` paused it | lets it go on, and wakes its agent |
+
+- A saga that waits for you, a complete one and a preview have no such button.
+- A press runs [`saga stop --hold`](commands.md#the-users-own-stop-saga-stop---hold) or [`saga resume`](commands.md#saga-resume). After a Resume the window carries on as after an Accept.
+- An agent's `saga go` never lifts your stop. An agent in the middle of a step finishes its turn first, since nothing reaches it before.
+- When no agent waits to be woken, a toast says so: `No agent is waiting to go on. Tell yours to run saga go.`
+- A press that fails is told as a failed Accept is.
+
+The bar itself:
 
 - The bar has one segment for each chapter, as `.saga/design/progress-segments.png` draws. The steps before the first labeled chapter form one segment of their own. A chapter skipped as a whole has none.
 - Each segment is a gray track that fills blue from the left by the share of its steps passed, skipped ones left out, then amber for a step waiting on the user. The fill of the chapter holding the active step pulses while saga runs that step's gate, and is still blue at any other time. Every track is full green once the saga is complete.
@@ -465,7 +485,7 @@ The band under the list shows the active step's gate and check, a rejected revie
 
 | When | The band shows |
 | --- | --- |
-| the saga waits on the user or is paused | its `stop:` line in place of the `next:` line |
+| the saga waits on the user, is paused or was stopped by them | its `stop:` line in place of the `next:` line |
 | the saga is complete | `complete: all <total> steps passed`, or `complete: <n> steps passed, <k> skipped` |
 | the step is stuck | a `stuck` row with the reason, and a `next` row saying the agent is to tell you and then try again |
 

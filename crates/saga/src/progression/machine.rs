@@ -195,8 +195,9 @@ pub(crate) fn closing_event(saga: &Saga, state: &State) -> Option<String> {
 }
 
 pub(crate) fn pause_event(saga: &Saga, state: &State) -> Option<String> {
-  let pauses = state.paused && state.running().is_none() && !state.complete();
-  pauses.then(|| format!("Paused at step {}", state.at(saga) + 1))
+  let words = if state.held.is_some() { "Stopped by the user" } else { "Paused" };
+  let pauses = (state.paused || state.held.is_some()) && state.running().is_none() && !state.complete();
+  pauses.then(|| format!("{} at step {}", words, state.at(saga) + 1))
 }
 
 fn stopped(state: State, failures: usize, stop: Stopped) -> State {
@@ -298,6 +299,16 @@ pub(crate) fn started(state: State, attempt: Attempt) -> State {
 
 pub(crate) fn paused(state: State, paused: bool) -> State {
   State { paused, ..state }
+}
+
+/// The user lets a stopped or paused saga go on. It counts as an answer, so a driver wakes the agent even for a stop it reported before.
+pub(crate) fn resumed(state: State) -> State {
+  State {
+    paused: false,
+    held: None,
+    answers: state.answers + 1,
+    ..state
+  }
 }
 
 pub(crate) fn review_begun(state: State) -> State {

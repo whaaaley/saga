@@ -25,6 +25,7 @@ pub(crate) fn word(decision: &Decision) -> &'static str {
   match decision {
     Decision::Ready(_) | Decision::InFlight => "running",
     Decision::Stop(Stop::Asks) => "user",
+    Decision::Stop(Stop::Held) => "held",
     Decision::Stop(Stop::Paused) => "paused",
     Decision::Stop(Stop::Complete) => "complete",
     Decision::Stop(_) => "agent",
@@ -35,7 +36,7 @@ fn code(words: &[&str]) -> i32 {
   if words.iter().any(|word| matches!(*word, "running" | "agent" | "paused")) {
     return 1;
   }
-  if words.contains(&"user") { 3 } else { 0 }
+  if words.iter().any(|word| matches!(*word, "user" | "held")) { 3 } else { 0 }
 }
 
 pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {

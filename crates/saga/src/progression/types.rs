@@ -41,6 +41,9 @@ pub(crate) struct State {
   pub(crate) signed: Vec<Signed>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) paused: bool,
+  /// When the user stopped the saga, in milliseconds since 1970. Only the user lifts it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) held: Option<u64>,
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) unshown: bool,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]

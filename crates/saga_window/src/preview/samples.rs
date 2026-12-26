@@ -128,6 +128,14 @@ check: agent review
 next: tell the user the saga is paused, then stop
 ";
 
+pub(super) const HELD_CURRENT: &str = "\
+CSV export: stopped by the user at step 6 of 10, round 3
+prompt: Review the tests with the reviewer agent, fixing each finding it returns until it comes back clean
+check: agent review
+hint: only the user lets it go on, in the window; saga go starts nothing until then
+next: stop, and wait for the user
+";
+
 pub(super) const STUCK_CURRENT: &str = "\
 CSV export: stopped at step 6 of 10, for the agent, round 3
 stop: stuck: the contract names two column orders, and only the user can choose

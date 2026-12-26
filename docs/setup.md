@@ -102,6 +102,7 @@ We also add these to `permissions.deny` in its settings, so it cannot answer a r
   "permissions": {
     "deny": [
       "Bash(saga accept:*)",
+      "Bash(saga resume:*)",
       "Bash(saga reject:*)"
     ]
   }

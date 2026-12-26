@@ -62,6 +62,11 @@ impl TabScroll {
   }
 }
 
+fn paused(size: f32) -> AnyElement {
+  let bar = || div().w(px(size * 0.2)).h(px(size * 0.7)).rounded(px(1.)).bg(rgb(MUTED));
+  div().size(px(size)).flex().items_center().justify_center().gap(px(size * 0.2)).child(bar()).child(bar()).into_any_element()
+}
+
 pub fn state_icon(state: &TabState, size: f32) -> AnyElement {
   let glyph = |path: &'static str, color: u32| svg().path(path).size(px(size)).text_color(rgb(color));
   match state {
@@ -69,7 +74,7 @@ pub fn state_icon(state: &TabState, size: f32) -> AnyElement {
     TabState::Working => glyph(ROBOT_PATH, BLUE).into_any_element(),
     TabState::Quiet => glyph(ROBOT_PATH, MUTED).into_any_element(),
     TabState::Waits => glyph(CLOCK_PATH, AMBER).into_any_element(),
-    TabState::Paused => glyph(CLOCK_PATH, MUTED).into_any_element(),
+    TabState::Paused => paused(size),
     TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),

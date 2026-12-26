@@ -23,8 +23,13 @@ pub(crate) fn band(current: Option<&Current>, chapters: &[ChapterLine], mark: Op
   if let Some(why) = current.stop.as_deref().and_then(|stop| stop.strip_prefix("stuck: ")) {
     return vec![row("stuck", String::from(why)), row("next", current.next.clone())];
   }
-  if matches!(current.state, Lifecycle::User | Lifecycle::Paused) {
-    let stop = current.stop.clone().unwrap_or_else(|| String::from("paused until saga go takes it up again"));
+  if matches!(current.state, Lifecycle::User | Lifecycle::Paused | Lifecycle::Held) {
+    let quiet = if current.state == Lifecycle::Held {
+      "stopped by you until you press Resume"
+    } else {
+      "paused until saga go takes it up again"
+    };
+    let stop = current.stop.clone().unwrap_or_else(|| String::from(quiet));
     return vec![row("stop", stop)];
   }
   let mut rows = vec![row(mark.map_or("gate", parse::mark_word), gate_text(current, mark))];
@@ -205,7 +210,11 @@ pub(crate) fn press(busy: &Busy, tab: &SagaTab, run: u64, sign_off: &SignOff, an
 
 pub(crate) fn carrying_on(saga: &str, command: &[String], result: &Run) -> Option<Vec<String>> {
   let accepted = matches!(crate::socket::pressed(command), Some((_, "accept"))) && button_failure(result).is_none();
-  accepted.then(|| ["go", "--saga", saga, "--carry-on"].map(String::from).to_vec())
+  accepted.then(|| carry_on(saga))
+}
+
+pub(crate) fn carry_on(saga: &str) -> Vec<String> {
+  ["go", "--saga", saga, "--carry-on"].map(String::from).to_vec()
 }
 
 pub(crate) fn finished(busy: &Busy, tab: &SagaTab, polls_started: u64) -> Busy {
@@ -798,6 +807,10 @@ mod tests {
 
     assert_eq!(rows(&asks("sign-off: Show it", &[])), vec![(String::from("stop"), String::from("sign-off: Show it"))]);
     assert_eq!(rows("Saga: paused at step 2 of 3\nprompt: Show it\n"), vec![(String::from("stop"), String::from("paused until saga go takes it up again"))]);
+    assert_eq!(
+      rows("Saga: stopped by the user at step 2 of 3\nprompt: Show it\n"),
+      vec![(String::from("stop"), String::from("stopped by you until you press Resume"))]
+    );
   }
 
   #[test]

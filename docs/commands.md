@@ -55,7 +55,7 @@ The rest of the page takes the ideas first, [stops](#stops), [reviews](#reviews)
 - `go`, `stop` and `status` take `--saga <name>`, naming any started saga, and exit 2 with `no saga named <name> is started` when there is none.
 - A saga is started once `start` writes its state, `.saga/state/<name>.toml`, and stays started until ended. A complete one therefore stays in `status` and the window's tabs, so finished work stays visible.
 
-A started saga is always in exactly one of five states:
+A started saga is always in exactly one of six states:
 
 | State | Means |
 | --- | --- |
@@ -63,6 +63,7 @@ A started saga is always in exactly one of five states:
 | `agent` | stopped for the agent |
 | `user` | stopped for the user |
 | `paused` | stopped by `saga stop` |
+| `held` | stopped by the user, from the window |
 | `complete` | every step has passed |
 
 ### The format version
@@ -84,6 +85,7 @@ Every step or stop a command prints ends with one `next:` line telling the agent
 | stopped for the user on a sign-off | `next: show the user the work, then stop` |
 | a stuck step | `next: tell the user why it is stuck, then stop; run saga go once you have their answer` |
 | paused | `next: tell the user the saga is paused, then stop` |
+| stopped by the user | `next: stop, and wait for the user` |
 
 A saga file can word the line itself:
 
@@ -114,6 +116,7 @@ The hint follows the state the output leaves, refusals and failures included:
 | stopped on the user's reason, on any other step | the hint of the gate it runs |
 | stopped for the user | `hint: the user answers this in the window` |
 | paused | `hint: saga go --saga <name> takes it up again where it stopped` |
+| stopped by the user | `hint: only the user lets it go on, in the window; saga go starts nothing until then` |
 | a command left it complete | `hint: the saga is complete; add the next chapter at its end, then run saga go` |
 | a refusal, exit 2, after the reason | `hint: run saga status to see every started saga` |
 | `init` | `hint: copy the chapters in saga's library/ folder into ~/.config/saga/ or the project, then saga start <name>` |
@@ -424,6 +427,7 @@ Which sagas it drives:
 | drives | that saga | every started saga, in name order, each to its stop |
 | a stop for the agent | answers it | answers it only when one saga is started, so one session never reruns what another session's agent has not fixed |
 | a paused saga | takes it up again | skips it |
+| a saga the user stopped | prints its block, starts nothing and exits 0 | the same |
 | a saga waiting for the user | exits 2 with `<name> waits for the user: sign-off` | prints its block |
 | a complete saga | prints `<Name>: complete` and exits 0 | the same |
 
@@ -446,12 +450,12 @@ How it runs a gate:
 
 #### After an Accept: `saga go --saga <name> --carry-on`
 
-The window runs it once an Accept has passed a step. It drives that saga as `saga go` does, but answers nothing. It never reruns a gate whose stop the agent has not answered, and never lifts a pause. Nobody reads what it prints, so findings it meets are shown by the next `saga go`, which starts no review of its own. When the stop hook's run got there first, it waits on that run's gate.
+The window runs it once an Accept has passed a step, and after a [Resume](#saga-resume). It drives that saga as `saga go` does, but answers nothing. It never reruns a gate whose stop the agent has not answered, and never lifts a pause. Nobody reads what it prints, so findings it meets are shown by the next `saga go`, which starts no review of its own. When the stop hook's run got there first, it waits on that run's gate.
 
 #### From a stop hook: `saga go --session <id>`
 
 - `saga go --session <id>`, which the harness's Stop hook runs in the background, drives the same way but answers nothing. It never reruns a gate whose stop the agent has not answered with `saga go`, and never lifts a pause.
-- It waits while every saga it drives waits for the user, is paused or has a stop it has already reported, and at least one waits for the user. An answer that changes the state makes it drive again.
+- It waits while every saga it drives waits for the user, is paused or has a stop it has already reported, and at least one waits for the user or was stopped by them. An answer that changes the state makes it drive again.
 - Each time it begins to sleep it prints `waiting for the user` on standard output, its watch already in place, then sleeps on `.saga/state/` and the press stream with inotify.
 
 It exits 2, waking the agent, with:
@@ -481,6 +485,24 @@ One driver for each session:
 - A pause sits over whatever stop the gate led to, a sign-off included. `saga go --saga <name>` lifts it and goes on from that stop: a stop for the agent or the user that came up under the pause is shown rather than answered.
 - Pausing a paused saga prints the same line and changes nothing. A complete one exits 2 with `<name> is complete`, and one waiting for the user with `<name> already waits for the user`.
 
+#### The user's own stop: `saga stop --hold`
+
+The window's Stop button runs `saga stop --hold --saga <name>`. It finishes a running gate first, as a pause does, but only the user lifts it.
+
+- With no gate running it prints `<Name>: stopped by the user at step <n> of <total>`, and with one running `<Name>: stops once the <check|build|review> of step <n> finishes`.
+- `saga go` on such a saga answers nothing, starts nothing, prints its block and exits 0. An agent in the middle of a step is told by the next saga command it runs, `saga status` included, and is not sent back to work when its turn ends.
+- A saga both paused and stopped by the user reads as stopped by the user.
+
+### `saga resume`
+
+`saga resume [--saga <name>]` lets a saga go on that the user stopped, or that `saga stop` paused. The window's Resume button runs it. It is for the user: like `saga accept`, block your agent from running it, as [setup.md](setup.md) shows.
+
+- It prints `<Name>: goes on from step <n> of <total>` and exits 0. It runs no gate itself: the window [carries on](#after-an-accept-saga-go---saga-name---carry-on) after it.
+- It wakes an agent whose stop hook waits, with the block of its step, even when that stop was told before.
+- With no stop hook waiting it also prints `no agent is waiting to go on: tell yours to run saga go`.
+- While the gate of a stop still runs, it takes that stop back, and the saga goes on as if nobody had asked.
+- One that is neither stopped by the user nor paused exits 2 with `<name> is not stopped`.
+
 ### `saga status`
 
 ```text
@@ -498,7 +520,7 @@ next: run saga go
 | 0 | every saga it covers is complete |
 | 1 | any is running, paused or stopped for the agent |
 | 2 | no saga is started |
-| 3 | what is left waits for the user |
+| 3 | what is left waits for the user, or was stopped by them |
 
 A block holds these lines, each only when it applies:
 
@@ -507,8 +529,9 @@ A block holds these lines, each only when it applies:
 | `<Name>: running step <n> of <total>` | the first line of a running saga |
 | `<Name>: stopped at step <n> of <total>, for the agent` or `, for the user` | of a stopped one |
 | `<Name>: paused at step <n> of <total>` | of a paused one |
+| `<Name>: stopped by the user at step <n> of <total>` | of one the user stopped |
 | `<Name>: complete` | of a complete one |
-| `running: check`, `running: build`, `running: review` or `running: when` | a gate, or a step's [`when`](sagas.md#when), runs, followed by ` (pauses after it)` once `saga stop` was given |
+| `running: check`, `running: build`, `running: review` or `running: when` | a gate, or a step's [`when`](sagas.md#when), runs, followed by ` (pauses after it)` once `saga stop` was given, or ` (stops after it, by the user)` once the user stopped it |
 | `stop: <what>` | why it stopped, as below |
 | `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces: `left to the user: <reason>` on a step the reviewer left to them, and none on any other |
 | `prompt:` and `check:` | those of the active step or fix |
@@ -565,7 +588,7 @@ The numbers come from the system as the command ends, so measuring slows nothing
 
 #### `--worked`
 
-`saga status --worked` tells an agent that works on its step from one nobody has touched for hours. It prints one line for each saga `--list` calls `agent`, sorted by name, `<name> worked <at> until <until>`, both in epoch milliseconds.
+`saga status --worked` tells an agent that works on its step from one nobody has touched for hours. It prints one line for each saga `--list` calls `agent`, sorted by name, `<name> worked <at> until <until>`, both in epoch milliseconds. A saga the user stopped has a line too, with the time they stopped it as both.
 
 `<at>` is the newest sign of work, whichever of these is latest:
 

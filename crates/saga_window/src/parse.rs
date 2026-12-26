@@ -496,6 +496,7 @@ fn heading_state(place: &str) -> Lifecycle {
     _ if place.contains(", for the user") => Lifecycle::User,
     _ if place.contains(", for the agent") => Lifecycle::Agent,
     _ if place.starts_with("paused at ") => Lifecycle::Paused,
+    _ if place.starts_with("stopped by the user at ") => Lifecycle::Held,
     _ => Lifecycle::Running,
   }
 }
@@ -1212,11 +1213,11 @@ mod tests {
   }
 
   #[test]
-  fn list_lines_read_as_each_of_the_five_states() {
-    let found = tabs::listed("a running run 1\nb agent run 2\nc user run 3\nd paused run 4\ne complete run 5\n");
+  fn list_lines_read_as_each_state() {
+    let found = tabs::listed("a running run 1\nb agent run 2\nc user run 3\nd paused run 4\ne held run 5\nf complete run 6\n");
 
     let states: Vec<Lifecycle> = found.iter().map(|saga| saga.lifecycle).collect();
-    assert_eq!(states, [Lifecycle::Running, Lifecycle::Agent, Lifecycle::User, Lifecycle::Paused, Lifecycle::Complete]);
+    assert_eq!(states, [Lifecycle::Running, Lifecycle::Agent, Lifecycle::User, Lifecycle::Paused, Lifecycle::Held, Lifecycle::Complete]);
   }
 
   #[test]

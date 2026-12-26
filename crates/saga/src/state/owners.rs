@@ -35,6 +35,12 @@ pub(crate) fn owner(name: &str) -> Option<String> {
   Some(String::from(text.trim())).filter(|owner| !owner.is_empty())
 }
 
+/// Whether a driver of the saga's session runs, which would wake its agent.
+pub(crate) fn listens(name: &str) -> bool {
+  let lock = |session: String| fs::File::open(request::project_state_folder()?.join("waits").join(format!("{}.lock", session))).ok();
+  owner(name).and_then(lock).is_some_and(|lock| lock.try_lock().is_err())
+}
+
 pub(crate) fn drives(name: &str, session: &str) -> bool {
   owner(name).is_none_or(|owner| owner == session)
 }

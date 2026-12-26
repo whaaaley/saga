@@ -1508,6 +1508,115 @@ mod pausing {
   }
 }
 
+mod stopped_by_the_user {
+  use super::*;
+
+  const FAILS: &str = r#"{ gate = "command_succeed", run = "echo run >> runs.txt; test -f ok" }"#;
+
+  fn held(steps: &[(&str, &str)]) -> Project {
+    let project = shipping(steps);
+    let stop = project.saga(&["stop", "--hold"]);
+    assert_eq!((stop.code, stop.text.lines().next()), (0, Some("Ship: stopped by the user at step 1 of 1")), "{}", stop.text);
+    project
+  }
+
+  #[test]
+  fn an_agent_s_go_starts_nothing_and_lifts_nothing() {
+    let project = held(&[("First", FAILS)]);
+
+    for go in [&["go", "--saga", "ship"][..], &["go"], &["go", "--saga", "ship", "--carry-on"]] {
+      let go = project.saga(go);
+      assert_eq!(go.code, 0, "{}", go.text);
+      has(&go.text, "Ship: stopped by the user at step 1 of 1\n");
+      has(&go.text, "hint: only the user lets it go on, in the window; saga go starts nothing until then\n");
+      assert!(go.text.ends_with("next: stop, and wait for the user\n"), "{}", go.text);
+    }
+    let status = project.saga(&["status"]);
+
+    assert_eq!((status.code, project.state("ship").as_str(), project.lines("runs.txt")), (3, "held", 0));
+  }
+
+  #[test]
+  fn a_running_review_finishes_before_the_saga_stops() {
+    let project = shipping(&[("Review it", REVIEW), ("After", r#"{ gate = "command_succeed", run = "touch ran" }"#)]);
+    project.write("slow", "");
+    let child = project.spawn(&["go"]);
+    assert!(eventually(|| project.root.join("reviewing").exists()));
+
+    let stop = project.saga(&["stop", "--hold"]);
+    let during = project.status("ship");
+    project.remove("slow");
+    let go = finished(child);
+
+    has(&stop.text, "Ship: stops once the review of step 1 finishes\n");
+    has(&during, "running: review (stops after it, by the user)\n");
+    has(&go.text, "passed step 1");
+    has(&go.text, "Ship: stopped by the user at step 2 of 2\n");
+    assert!(!project.root.join("ran").exists());
+  }
+
+  #[test]
+  fn resuming_wakes_the_agent_with_the_stop_it_was_told_of_before() {
+    let project = shipping(&[("First", FAILS)]);
+    let told = finished(project.spawn(&["go", "--session", "s1"]));
+    project.saga(&["stop", "--hold"]);
+    let driver = project.spawn(&["go", "--session", "s1"]);
+    assert!(eventually(|| driver.stdout.text().contains("waiting for the user\n")), "{}", driver.stdout.text());
+
+    let resume = project.saga(&["resume"]);
+    let woken = finished(driver);
+
+    assert_eq!((told.code, resume.text.as_str()), (2, "Ship: goes on from step 1 of 1\n"));
+    assert_eq!(woken.code, 2, "{}", woken.text);
+    has(&woken.text, "Ship: stopped at step 1 of 1, for the agent\nstop: check failed: ");
+    assert_eq!(project.lines("runs.txt"), 1);
+  }
+
+  #[test]
+  fn resuming_with_nobody_waiting_says_so_and_lifts_a_pause_too() {
+    let project = held(&[("First", PASS)]);
+    let resume = project.saga(&["resume"]);
+    let again = project.saga(&["resume"]);
+    project.saga(&["stop"]);
+    let paused = project.saga(&["resume", "--saga", "ship"]);
+
+    let said = "Ship: goes on from step 1 of 1\nno agent is waiting to go on: tell yours to run saga go\n";
+    assert_eq!((resume.code, resume.text.as_str(), paused.text.as_str()), (0, said, said));
+    assert_eq!(again.code, 2);
+    has(&again.text, "ship is not stopped\n");
+    assert_eq!(project.saga(&["go"]).code, 0);
+  }
+
+  #[test]
+  fn resuming_during_a_gate_takes_the_stop_back() {
+    let project = shipping(&[("Review it", REVIEW), ("After", r#"{ gate = "command_succeed", run = "touch ran" }"#)]);
+    project.write("slow", "");
+    let child = project.spawn(&["go"]);
+    assert!(eventually(|| project.root.join("reviewing").exists()));
+    project.saga(&["stop", "--hold"]);
+
+    let resume = project.saga(&["resume"]);
+    let during = project.status("ship");
+    project.remove("slow");
+    let go = finished(child);
+
+    assert_eq!((resume.code, resume.text.lines().next()), (0, Some("Ship: goes on from step 1 of 2")), "{}", resume.text);
+    has(&during, "running: review\n");
+    has(&go.text, "Ship: complete\n");
+    assert!(project.root.join("ran").exists());
+  }
+
+  #[test]
+  fn the_time_of_the_stop_is_told_as_the_last_work_and_as_its_end() {
+    let project = held(&[("First", PASS)]);
+
+    let worked = project.saga(&["status", "--worked"]);
+
+    let (at, until) = worked.text.strip_prefix("ship worked ").and_then(|times| times.trim_end().split_once(" until ")).unwrap_or_default();
+    assert!(worked.code == 0 && at == until && at.parse::<u64>().is_ok_and(|at| at > 0), "{}", worked.text);
+  }
+}
+
 mod updating {
   use super::*;
 

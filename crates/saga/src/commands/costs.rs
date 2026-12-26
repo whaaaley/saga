@@ -126,7 +126,7 @@ fn chapter_title(text: &str) -> Option<String> {
 }
 
 fn waits(text: &str) -> bool {
-  text.starts_with("Paused at step ")
+  ["Paused at step ", "Stopped by the user at step "].iter().any(|words| text.starts_with(words))
     || text
       .strip_prefix("Step ")
       .and_then(|rest| rest.split_once(' '))

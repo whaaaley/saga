@@ -16,6 +16,7 @@ pub(crate) enum Stop {
   Rejected { by_user: bool },
   Stuck(String),
   Asks,
+  Held,
   Paused,
   Complete,
 }
@@ -28,6 +29,11 @@ impl Stop {
   pub(crate) fn asks(&self) -> bool {
     *self == Stop::Asks
   }
+
+  /// Whether only the user can move the saga on, by an answer or by letting it go on.
+  pub(crate) fn waits(&self) -> bool {
+    matches!(self, Stop::Asks | Stop::Held)
+  }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -39,6 +45,7 @@ pub(crate) enum Decision {
 
 pub(crate) struct Facts<'a> {
   pub(crate) running: bool,
+  pub(crate) held: bool,
   pub(crate) paused: bool,
   pub(crate) complete: bool,
   pub(crate) unmet: Option<String>,
@@ -63,6 +70,7 @@ pub(crate) fn facts<'a>(saga: &Saga, state: &'a State) -> Facts<'a> {
   };
   Facts {
     running: state.running().is_some(),
+    held: state.held.is_some(),
     paused: state.paused,
     complete: state.complete(),
     unmet: progress::unmet(saga, state),
@@ -77,6 +85,9 @@ pub(crate) fn decide(facts: Facts) -> Decision {
   }
   if facts.complete {
     return Decision::Stop(Stop::Complete);
+  }
+  if facts.held {
+    return Decision::Stop(Stop::Held);
   }
   if facts.paused {
     return Decision::Stop(Stop::Paused);
@@ -182,6 +193,7 @@ mod tests {
   fn idle() -> Facts<'static> {
     Facts {
       running: false,
+      held: false,
       paused: false,
       complete: false,
       unmet: None,
@@ -202,17 +214,19 @@ mod tests {
     let all = |from: usize| Facts {
       running: from < 3,
       complete: from < 4,
-      paused: from < 5,
-      unmet: (from < 6).then(|| String::from("entry b needs a")),
+      held: from < 5,
+      paused: from < 6,
+      unmet: (from < 7).then(|| String::from("entry b needs a")),
       stopped: Some(&failed),
       ready: Ready::Review,
     };
 
     assert_eq!(decide(all(2)), Decision::InFlight);
     assert_eq!(decide(all(3)), Decision::Stop(Stop::Complete));
-    assert_eq!(decide(all(4)), Decision::Stop(Stop::Paused));
-    assert_eq!(decide(all(5)), Decision::Stop(Stop::Unmet(String::from("entry b needs a"))));
-    assert_eq!(decide(all(6)), Decision::Stop(Stop::Failed(String::from("exit 1"))));
+    assert_eq!(decide(all(4)), Decision::Stop(Stop::Held));
+    assert_eq!(decide(all(5)), Decision::Stop(Stop::Paused));
+    assert_eq!(decide(all(6)), Decision::Stop(Stop::Unmet(String::from("entry b needs a"))));
+    assert_eq!(decide(all(7)), Decision::Stop(Stop::Failed(String::from("exit 1"))));
   }
 
   #[test]
