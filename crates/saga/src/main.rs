@@ -1,4 +1,4 @@
-use crate::commands::{accept, costs, go, init, issues, registry, start, status, stop, watch, window, worked};
+use crate::commands::{accept, costs, go, init, issues, registry, scores, start, status, stop, watch, window, worked};
 use crate::format::lint;
 use crate::gates::{end, restore};
 use crate::output::texts::{IN_CHECK, REFUSED_HINT};
@@ -31,6 +31,7 @@ mod commands {
   pub(crate) mod init;
   pub(crate) mod issues;
   pub(crate) mod registry;
+  pub(crate) mod scores;
   pub(crate) mod start;
   pub(crate) mod status;
   pub(crate) mod stop;
@@ -96,7 +97,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const FORMS: [&str; 23] = [
+const FORMS: [&str; 24] = [
   "--version",
   "init",
   "lint <saga>",
@@ -115,6 +116,7 @@ const FORMS: [&str; 23] = [
   "status --saga <name> --screens <n>",
   "status --saga <name> --tokens",
   "status [--saga <name>] --costs",
+  "status --scores",
   "status --preview [--marks | --inputs] <saga>",
   "end [--run <id>] --reason <text> <name>",
   "restore [--run <id>] <name>",
@@ -228,6 +230,7 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["status", "--steps"] => status::status(chosen, status::View::Steps),
     ["status", "--marks"] => status::status(chosen, status::View::Marks),
     ["status", "--costs"] => chosen.map_or_else(costs::everything, |name| costs::saga(&name)),
+    ["status", "--scores"] if bare => scores::scores(),
     ["status", "--tokens"] if !bare => status::status(chosen, status::View::Tokens),
     ["status", "--events-after", cursor] => status::events(chosen, cursor),
     ["status", "--inputs"] => status::inputs(chosen),

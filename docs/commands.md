@@ -575,11 +575,37 @@ The other forms of `saga status` print something else in place of these blocks. 
 - `runs` counts them, and `first` is the share of steps that passed on that agent's first run. A low number means rework.
 - The most new tokens come first, then the longest time, then the title in alphabetical order.
 - `cpu` adds up the processor time of the runs, and `memory` is the largest any of them used. Both are `-` when none of the runs was measured, as for a reviewer.
+- A run whose agent reported no tokens counts too, as does one from before saga logged them.
+  The five token columns are `-` when that is so for every run on the line, and a `+` after `new` says that it is so for some.
 - A `+` after `cpu` says the same as above. The tokens, time and rounds of such a run count as any other's.
 - A project whose folder or history can't be read is skipped.
 
 Times read as `39s`, `9m` or `1h 4m`, memory as `48 MB` or `2.1 GB`, and counts as in [Token counts](gates.md#token-counts).
 The command exits 0, `--saga` with no such saga started exits 2, and any other flag beside `--costs` exits 2 with the usage.
+
+##### Whether it gets better
+
+`saga status --scores` compares the last 7 days with the 7 before, for each shared chapter in `~/.config/saga/chapters/`, over every project saga knows.
+It reads the same history log and stores nothing.
+
+```text
+done  was  rounds  was  first  was  new  was  time  was  chapter
+   2    1     1.5  3.0    50%   0%   4k  10k    2m   4m  fix
+```
+
+- Each figure stands beside what it `was` in the 7 days before.
+  A `-` says there was nothing to measure.
+- `done` counts how often the chapter passed.
+  `rounds` is how many reviews a reviewed step took on average, so 1.0 is the best.
+- `first` is the share of reviewed steps approved in the first round.
+  A round whose findings were all [dismissed](gates.md#asking-the-reviewer-again) counts as approved.
+- `new` is the new tokens one chapter took on average, over the chapters whose tokens were counted.
+  One with a run whose agent reported none, or from before saga logged them, still counts for the other figures.
+- `time` is how long one chapter took on average, without the time it waited for the user.
+- The chapter that passed most often comes first, then the names in alphabetical order.
+- The history names steps and not files, so a chapter counts for the shared one that holds more than half of its steps by title.
+  A step renamed since no longer matches, and work of a saga's own is left out.
+- With no such chapter in those 14 days it prints `no shared chapter passed in the last 14 days` in place of the table, and exits 0 all the same.
 
 ##### What a check used
 

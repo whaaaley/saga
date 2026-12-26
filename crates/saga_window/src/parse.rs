@@ -652,7 +652,7 @@ mod tests {
 
   #[test]
   fn token_counts_read_as_thousands_and_millions() {
-    let written = [compact(999), compact(84_000), compact(1_200_000), compact(3_100_000_000)];
+    let written = [999_u64, 84_000, 1_200_000, 3_100_000_000].map(compact);
     assert_eq!(written, [String::from("999"), String::from("84k"), String::from("1.2M"), String::from("3.1B")]);
   }
 

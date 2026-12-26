@@ -13355,15 +13355,6 @@ new  cached  output  calls  per call  time  cpu  memory  runs  first  what
   }
 
   #[test]
-  fn a_run_line_without_tokens_is_left_out() {
-    let project = started();
-    let events = "110 Run ended on step 1: check check passed 2000 3\n110 Step 1 passed: Lint it\n120 Run ended on step 2: check check passed 2000 3 0 0 0 0 0 0\n120 Step 2 passed: Test it";
-    project.write(".saga/history/plan.log", &log("7", events));
-
-    assert_eq!(listed(&project), ["check: Test it"]);
-  }
-
-  #[test]
   fn a_line_still_being_written_is_not_read() {
     let project = started();
     let whole = log("7", "110 Run ended on step 1: check check passed 2000 3 0 0 0 0 0 0\n110 Step 1 passed: Lint it");
@@ -13424,6 +13415,357 @@ new  cached  output  calls  per call  time  cpu  memory  runs  first  what
       let run = project.saga(&["status", "--costs", beside]);
       assert_eq!((run.code, run.text.contains("usage")), (2, true), "{}", run.text);
     }
+  }
+
+  const DAY: u64 = 24 * 60 * 60;
+
+  const APPROVED: &str = "reviewer approved 60000 9 2000 0 0 0 0 0";
+  const REJECTED: &str = "reviewer rejected 60000 9 4000 0 0 0 0 0";
+
+  fn begun(days_ago: u64) -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - days_ago * DAY
+  }
+
+  const DISMISSED: &str = "second-opinion 0 of 1 stand 60000 9 1000 0 0 0 0 0";
+  /// The event a rejection leaves once it is settled, after any finding was judged again.
+  const SETTLED: &str = "Review rejected";
+
+  /// A run that passed one chapter. Each step takes a minute and the last one is reviewed, a minute for each launch.
+  fn passes(run: &str, days_ago: u64, steps: &[&str], reviews: &[&str]) -> String {
+    passes_from(run, begun(days_ago), steps, reviews)
+  }
+
+  fn passes_from(run: &str, begun: u64, steps: &[&str], reviews: &[&str]) -> String {
+    let (last, checked) = steps.split_last().unwrap();
+    let mut at = begun;
+    let mut events = String::new();
+    for (index, title) in checked.iter().enumerate() {
+      at += 60;
+      events += &format!("{} Run ended on step {}: check check passed 60000 3 0 0 0 0 0 0\n", at, index + 1);
+      events += &format!("{} Step {} passed: {}\n", at, index + 1, title);
+    }
+    for review in reviews {
+      if *review == SETTLED {
+        events += &format!("{} {} on step {}: 1. a.rs:1: it is wrong\n", at, review, steps.len());
+        continue;
+      }
+      at += 60;
+      events += &format!("{} Run ended on step {}: {}\n", at, steps.len(), review);
+    }
+    events += &format!("{} Step {} passed: {}\n{} Chapter 1 passed: Some work\n", at, steps.len(), last, at);
+    log(run, &events)
+  }
+
+  const FIX: [&str; 2] = ["Fix it", "Review the fix"];
+  const ASK: [&str; 2] = ["Ask it", "Review the answer"];
+  const TIDY: [&str; 2] = ["Tidy it", "Review what is tidy"];
+
+  fn with_shared() -> Project {
+    let project = started();
+    let step = |label: &str| format!("\n[[step]]\nlabel = \"{label}\"\nprompt = \"Do it\"\ncheck = {{ gate = \"command_succeed\", run = \"true\" }}\n");
+    for (name, [first, second]) in [("fix", FIX), ("ask", ASK), ("tidy", TIDY)] {
+      let text = format!("version = 1\nname = \"{name}\"\n{}{}", step(first), step(second));
+      project.write(&format!("config-home/saga/chapters/{name}.toml"), &text);
+    }
+    project
+  }
+
+  fn scored(project: &Project) -> String {
+    let run = project.saga(&["status", "--scores"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    run.text
+  }
+
+  fn rows(history: &[String]) -> Vec<String> {
+    let project = with_shared();
+    project.write(".saga/history/plan.log", &history.concat());
+    scored(&project).lines().skip(1).map(|line| line.split_whitespace().collect::<Vec<&str>>().join(" ")).collect()
+  }
+
+  #[test]
+  fn scores_compare_the_last_seven_days_with_the_seven_before_over_every_project_and_ended_saga() {
+    let first = with_shared();
+    let lately = [passes("7", 1, &ASK, &[APPROVED]), passes("8", 3, &FIX, &[APPROVED]), passes("9", 1, &["Something else", "Of its own"], &[APPROVED])];
+    first.write(".saga/history/plan.log", &lately.concat());
+    first.write(".saga/completed/old-6/history.log", &passes("6", 2, &FIX, &[REJECTED, SETTLED, APPROVED]));
+    let second = started_beside(&first);
+    let before = [passes("4", 20, &FIX, &[APPROVED]), passes("5", 9, &FIX, &[REJECTED, SETTLED, REJECTED, SETTLED, APPROVED])];
+    second.write(".saga/history/plan.log", &before.concat());
+
+    let expected = "\
+done  was  rounds  was  first  was  new  was  time  was  chapter
+   2    1     1.5  3.0    50%   0%   4k  10k    2m   4m  fix
+   1    0     1.0    -   100%    -   2k    -    2m    -  ask
+";
+    assert_eq!(scored(&first), expected);
+  }
+
+  #[test]
+  fn scores_leave_out_the_time_a_step_waited_for_the_user() {
+    let at = begun(1);
+    let events = format!(
+      "{} Run ended on step 1: check check passed 60000 3 0 0 0 0 0 0\n{} Step 1 passed: Ask it\n{} Run ended on step 2: reviewer escalated 60000 9 2000 0 0 0 0 0\n{} Step 2 waits for the user: Review the answer\n{} Step 2 passed: Review the answer\n{} Chapter 1 passed: Some work\n",
+      at + 60,
+      at + 60,
+      at + 120,
+      at + 120,
+      at + 3720,
+      at + 3720
+    );
+
+    assert_eq!(rows(&[log("7", &events)]), ["1 0 1.0 - 0% - 2k - 2m - ask"]);
+  }
+
+  #[test]
+  fn scores_count_a_reviewer_asked_twice_in_one_round_as_one_round() {
+    let no_verdict = "reviewer no verdict 60000 9 1000 0 0 0 0 0";
+    let sent_back = "reviewer sent back 60000 9 1000 0 0 0 0 0";
+    let history = [
+      passes("7", 1, &FIX, &[no_verdict, APPROVED]),
+      passes("8", 1, &FIX, &[sent_back, APPROVED]),
+      passes("9", 1, &ASK, &[no_verdict, REJECTED, SETTLED, APPROVED]),
+    ];
+
+    assert_eq!(rows(&history), ["2 0 1.0 - 100% - 3k - 3m - fix", "1 0 2.0 - 0% - 7k - 4m - ask"]);
+  }
+
+  #[test]
+  fn scores_add_a_second_opinion_to_the_tokens_and_not_to_the_rounds() {
+    let second_opinion = "second-opinion 2 of 2 stand 60000 9 5000 0 0 0 0 0";
+    let history = [passes("7", 1, &FIX, &[REJECTED, second_opinion, SETTLED, APPROVED])];
+
+    assert_eq!(rows(&history), ["1 0 2.0 - 0% - 11k - 4m - fix"]);
+  }
+
+  #[test]
+  fn scores_keep_a_run_from_before_tokens_were_logged_and_leave_it_out_of_their_average() {
+    let older = "reviewer approved 60000 9";
+    let history = [
+      passes("6", 1, &ASK, &[older]),
+      passes("7", 1, &FIX, &[older]),
+      passes("8", 1, &FIX, &[APPROVED]),
+      passes("9", 1, &FIX, &["reviewer rejected 60000 9", SETTLED, "reviewer approved 60000 9 6000 0 0 0 0 0"]),
+    ];
+
+    assert_eq!(rows(&history), ["3 0 1.3 - 66% - 2k - 2m - fix", "1 0 1.0 - 100% - - - 2m - ask"]);
+  }
+
+  #[test]
+  fn scores_count_a_review_whose_findings_were_all_dismissed_as_approved_in_that_round() {
+    let history = [passes("7", 1, &FIX, &[REJECTED, DISMISSED])];
+
+    assert_eq!(rows(&history), ["1 0 1.0 - 100% - 5k - 3m - fix"]);
+  }
+
+  #[test]
+  fn scores_count_a_rejection_the_user_accepted_as_no_approval_though_its_likely_finding_was_dismissed() {
+    let history = [passes("7", 1, &FIX, &[REJECTED, DISMISSED, SETTLED])];
+
+    assert_eq!(rows(&history), ["1 0 1.0 - 0% - 5k - 3m - fix"]);
+  }
+
+  #[test]
+  fn scores_show_a_dash_for_a_chapter_with_no_run_logged_and_leave_it_out_of_the_averages() {
+    let at = begun(1);
+    let unlogged = |run: &str, [first, last]: [&str; 2]| log(run, &format!("{at} Step 1 passed: {first}\n{at} Step 2 passed: {last}\n{at} Chapter 1 passed: Some work\n"));
+    let history = [unlogged("7", FIX), passes("8", 1, &FIX, &[APPROVED]), unlogged("9", TIDY)];
+
+    assert_eq!(rows(&history), ["2 0 1.0 - 100% - 2k - 1m - fix", "1 0 - - - - - - 0s - tidy"]);
+  }
+
+  #[test]
+  fn scores_find_the_shared_chapters_and_projects_through_a_config_and_state_folder_given_from_here() {
+    let project = with_shared();
+    project.write(".saga/history/plan.log", &passes("7", 1, &FIX, &[APPROVED]));
+    let state = project.state_home();
+    let here = project.root.join("from-here");
+    std::os::unix::fs::symlink(&state, &here).unwrap();
+
+    let run = project.command(&["status", "--scores"]).env("XDG_CONFIG_HOME", "config-home").env("XDG_STATE_HOME", "from-here").output().unwrap();
+
+    let told = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert!(told.lines().nth(1).is_some_and(|row| row.ends_with("  fix")), "{told}{}", String::from_utf8_lossy(&run.stderr));
+  }
+
+  #[test]
+  fn scores_average_a_chapter_of_checks_as_no_tokens_and_leave_out_one_whose_reviewer_reported_none() {
+    let checked = "check check passed 60000 3 0 0 0 0 0 0";
+    let silent = "reviewer approved 60000 9 0 0 0 0 0 0";
+    let history = [
+      passes("6", 1, &FIX, &[checked]),
+      passes("7", 1, &FIX, &[APPROVED]),
+      passes("8", 1, &FIX, &[silent]),
+      passes("9", 1, &ASK, &[silent]),
+      passes("5", 1, &TIDY, &[checked]),
+    ];
+
+    let expected = ["3 0 1.0 - 100% - 1k - 2m - fix", "1 0 1.0 - 100% - - - 2m - ask", "1 0 - - - - 0 - 2m - tidy"];
+    assert_eq!(rows(&history), expected);
+  }
+
+  #[test]
+  fn scores_leave_out_a_skipped_chapter_and_one_dated_ahead_of_the_clock() {
+    let at = begun(1);
+    let skipped = log(
+      "6",
+      &format!("{at} Step 1 skipped: Fix it: nothing from: echo\n{at} Step 2 skipped: Review the fix: nothing from: echo\n{at} Chapter 1 skipped: Some work\n"),
+    );
+    let ahead = passes_from("7", begun(0) + DAY, &FIX, &[APPROVED]);
+
+    assert_eq!(rows(&[skipped, ahead, passes("8", 1, &ASK, &[APPROVED])]), ["1 0 1.0 - 100% - 2k - 2m - ask"]);
+  }
+
+  #[test]
+  fn scores_read_the_shared_chapters_alike_from_a_project_with_a_chapter_of_the_same_name() {
+    let project = with_shared();
+    let last = "\n[[step]]\nlabel = \"Tell them\"\nprompt = \"Do it\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n";
+    project.write("config-home/saga/chapters/whole.toml", &format!("version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"fix\"\n{last}"));
+    project.write("chapters/fix.toml", &format!("version = 1\nname = \"Its own\"\n{last}"));
+    project.write(".saga/history/plan.log", &passes("7", 1, &["Fix it", "Review the fix", "Tell them"], &[APPROVED]));
+
+    let row = scored(&project).lines().nth(1).map(String::from).unwrap_or_default();
+
+    assert!(row.ends_with("  whole"), "{row}");
+  }
+
+  /// The second step of chapter 1 waits for the user while chapter 2 is worked through, and is accepted an hour later.
+  const WENT_ON: &str = "
+    60 Run ended on step 1: check check passed 60000 3 0 0 0 0 0 0
+    60 Step 1 passed: Ask it
+    120 Run ended on step 2: reviewer rejected 60000 9 4000 0 0 0 0 0
+    120 Review rejected on step 2: 1. a.rs:1: it is wrong
+    120 Step 2 waits for the user: sign-off: Review the answer
+    120 Went on to step 3 while step 2 waits for the user
+    180 Run ended on step 3: check check passed 60000 3 0 0 0 0 0 0
+    180 Step 3 passed: Fix it
+    240 Run ended on step 4: reviewer approved 60000 9 2000 0 0 0 0 0
+    240 Step 4 passed: Review the fix
+    240 Chapter 2 passed: Mend it
+    3720 Answered by the user: accepted step 2
+    3720 Step 2 passed: Review the answer
+    3720 Chapter 1 passed: Search
+  ";
+
+  #[test]
+  fn costs_keep_a_chapter_that_waits_for_the_user_apart_from_the_one_worked_on_meanwhile() {
+    let told = costs_of(&started(), WENT_ON);
+
+    let expected = "\
+chapter 2: Mend it: 2m, 2k new
+  step 3: Fix it: 1m
+    check check passed: 1m
+  step 4: Review the fix: 1m, 2k new
+    reviewer approved: 1m, 2k new
+chapter 1: Search: 2m, waited 1h 0m, 4k new
+  step 1: Ask it: 1m
+    check check passed: 1m
+  step 2: Review the answer: 1m, waited 1h 0m, 4k new
+    reviewer rejected: 1m, 4k new
+";
+    assert_eq!(told, expected);
+  }
+
+  #[test]
+  fn costs_show_a_chapter_that_still_waits_and_the_one_worked_on_meanwhile_under_way() {
+    let (still, _) = WENT_ON.split_once("    240 Run ended").unwrap();
+    let told = costs_of(&started(), still);
+
+    let expected = "\
+under way: 3m, 4k new
+  step 1: Ask it: 1m
+    check check passed: 1m
+  step 2: 1m, 4k new
+    reviewer rejected: 1m, 4k new
+  step 3: Fix it: 1m
+    check check passed: 1m
+";
+    assert_eq!(told, expected);
+  }
+
+  #[test]
+  fn scores_keep_a_rejection_with_its_own_chapter_when_saga_went_on_past_the_question() {
+    let at = begun(1);
+    let dated = |line: &str| line.trim().split_once(' ').map(|(second, event)| format!("{} {}\n", at + second.parse::<u64>().unwrap(), event));
+    let events: String = WENT_ON.lines().filter_map(dated).collect();
+
+    assert_eq!(rows(&[log("7", &events)]), ["1 0 1.0 - 0% - 4k - 2m - ask", "1 0 1.0 - 100% - 2k - 2m - fix"]);
+  }
+
+  #[test]
+  fn scores_and_costs_stay_exact_when_token_counts_together_pass_the_largest_number_a_run_can_log() {
+    let project = with_shared();
+    let approved = "reviewer approved 60000 9 9223372036854775808 9223372036854775808 0 1 0 0";
+    let rejected = "reviewer rejected 60000 9 18446744073709551615 18446744073709551615 0 1 0 0";
+    let history = [
+      passes("6", 1, &ASK, &[rejected, SETTLED, rejected, SETTLED, "reviewer approved 60000 9 18446744073709551615 18446744073709551615 0 1 0 0"]),
+      passes("7", 1, &FIX, &[approved]),
+      passes("8", 1, &FIX, &[approved]),
+    ];
+    project.write(".saga/history/plan.log", &history.concat());
+    let plain = |text: String| text.lines().skip(1).map(|line| line.split_whitespace().collect::<Vec<&str>>().join(" ")).collect::<Vec<String>>();
+
+    let costs = plain(project.saga(&["status", "--costs"]).text);
+
+    assert_eq!(rows(&history), ["2 0 1.0 - 100% - 9223372036.9B - 2m - fix", "1 0 3.0 - 0% - 55340232221.1B - 4m - ask"]);
+    let expected = [
+      "55340232221.1B 55340232221.1B 0 3 36893488147.4B 3m - - 3 0% reviewer: Review the answer",
+      "18446744073.7B 18446744073.7B 0 2 18446744073.7B 2m - - 2 100% reviewer: Review the fix",
+      "0 0 0 0 0 2m - - 2 100% check: Fix it",
+      "0 0 0 0 0 1m - - 1 100% check: Ask it",
+    ];
+    assert_eq!(costs, expected);
+  }
+
+  #[test]
+  fn scores_know_a_shared_chapter_by_more_than_half_of_its_steps() {
+    let half = passes("7", 1, &["Ask it", "Of its own"], &[APPROVED]);
+    let most = passes("8", 1, &["Fix it", "A new name", "Review the fix"], &[APPROVED]);
+
+    assert_eq!(rows(&[half, most]), ["1 0 1.0 - 100% - 2k - 3m - fix"]);
+  }
+
+  #[test]
+  fn scores_rank_by_the_last_seven_days_then_by_name_and_keep_a_chapter_only_the_week_before_had() {
+    let history = [
+      passes("4", 9, &TIDY, &[APPROVED]),
+      passes("5", 10, &TIDY, &[APPROVED]),
+      passes("6", 9, &FIX, &[APPROVED]),
+      passes("7", 1, &FIX, &[APPROVED]),
+      passes("8", 1, &ASK, &[APPROVED]),
+    ];
+
+    let expected = ["1 0 1.0 - 100% - 2k - 2m - ask", "1 1 1.0 1.0 100% 100% 2k 2k 2m 2m fix", "0 2 - 1.0 - 100% - 2k - 2m tidy"];
+    assert_eq!(rows(&history), expected);
+  }
+
+  #[test]
+  fn scores_say_so_when_no_shared_chapter_passed_lately() {
+    let project = with_shared();
+    project.write(".saga/history/plan.log", &passes("7", 20, &FIX, &[APPROVED]));
+
+    assert_eq!(scored(&project), "no shared chapter passed in the last 14 days\n");
+  }
+
+  #[test]
+  fn costs_keep_a_run_from_before_tokens_were_logged() {
+    let project = started();
+    let events = "
+      110 Run ended on step 1: reviewer approved 60000 9
+      110 Step 1 passed: Read it
+      210 Run ended on step 2: reviewer rejected 60000 9
+      270 Run ended on step 2: reviewer approved 60000 9 2000 8000 90 2 0 0
+      270 Step 2 passed: Review it
+    ";
+    project.write(".saga/history/plan.log", &log("7", events));
+
+    let run = project.saga(&["status", "--costs"]);
+
+    let expected = "\
+new  cached  output  calls  per call  time  cpu  memory  runs  first  what
+2k+      8k      90      2        5k    2m    -       -     2     0%  reviewer: Review it
+  -       -       -      -         -    1m    -       -     1   100%  reviewer: Read it
+";
+    assert_eq!((run.code, run.text.as_str()), (0, expected));
   }
 }
 
