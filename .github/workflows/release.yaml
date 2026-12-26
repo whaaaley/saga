@@ -56,7 +56,9 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       # The new release holds no program yet, so the one before stays the latest until the last job.
+      # The archives are built even when this fails, since they end the gap too.
       - name: Keep the latest release
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ steps.before.outputs.tag }}

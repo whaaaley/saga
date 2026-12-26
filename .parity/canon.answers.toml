@@ -32,7 +32,7 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
-[[files.".github/workflows/release.yaml".1a67eb3b6890]]
+[[files.".github/workflows/release.yaml".f9bb8d7850db]]
 why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
 behavior = "aligning would point the install command at a release with no program yet"

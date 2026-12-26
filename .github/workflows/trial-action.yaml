@@ -107,7 +107,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           job=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq ".jobs[] | select(.name == \"$NAME\") | .id")
-          gh api "repos/$REPO/actions/jobs/$job/logs" > log.txt
+          gh api "repos/$REPO/actions/jobs/$job/logs" --allow-escape-sequences > log.txt
           grep -oE 'stop: check failed|Waits: stopped at step 1 of 1, for the user|no saga missing|completed with exit code [0-9]+' log.txt | uniq > ends.txt
           printf '%s\n' 'stop: check failed' 'completed with exit code 2' 'Waits: stopped at step 1 of 1, for the user' 'completed with exit code 3' 'no saga missing' 'completed with exit code 2' > expected.txt
           diff expected.txt ends.txt
