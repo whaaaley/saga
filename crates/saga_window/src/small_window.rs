@@ -462,6 +462,27 @@ fn top_of(opened: &Entity<SagaWindow>, wanted: impl Fn(&ListRow) -> bool, cx: &m
   })
 }
 
+fn three_steps(findings: usize) -> View {
+  let lines: String = (1..=findings).map(|number| format!("      open     {number}. finding {number}\n")).collect();
+  let steps = format!("Saga\n  passed  1. Write it\n  active  2. Review it\n    round 1\n{lines}  locked  3. Ship it\n");
+  fixtures::polled(&steps, fixtures::ON_2)
+}
+
+#[gpui::test]
+fn a_saga_shorter_than_the_window_stays_at_the_top_as_steps_pass_and_lines_come_in(cx: &mut TestAppContext) {
+  let first = |row: &ListRow| matches!(row, ListRow::Step(step) if step.number == 1);
+  let (opened, cx) = opened(fixtures::polled(fixtures::AT_2, fixtures::ON_2), 1280., cx);
+  frames(cx);
+
+  let mut tops = vec![top_of(&opened, first, cx)];
+  for view in [three_steps(3), three_steps(6), fixtures::polled(fixtures::AT_3, fixtures::ON_3)] {
+    read_again(&opened, view, cx);
+    tops.push(top_of(&opened, first, cx));
+  }
+
+  assert_eq!(tops, [Some(0.); 4]);
+}
+
 #[gpui::test]
 fn a_long_active_step_opens_at_its_newest_line_and_follows_the_next_one(cx: &mut TestAppContext) {
   let (opened, cx) = opened(reviewed(60), 1280., cx);

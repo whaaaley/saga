@@ -748,11 +748,6 @@ impl SagaWindow {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else { return };
     let status = status.clone();
     let lazy = self.lazy.borrow();
-    let resting = lazy.state.logical_scroll_top().item_ix >= lazy.rows.len();
-    if resting && lazy.state.max_offset_for_scrollbar().y > px(0.) {
-      lazy.state.scroll_by(-lazy.state.viewport_bounds().size.height);
-      cx.notify();
-    }
     let toward = go_to::list_pill(&lazy, &status.chapters);
     let turned = lazy.scroll.take_ended_turn();
     let work = self.shown_tab().cloned().zip(lazy.work);

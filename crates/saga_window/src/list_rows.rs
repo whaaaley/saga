@@ -165,8 +165,7 @@ struct Made {
 
 impl LazyList {
   pub(crate) fn new(from_top: bool) -> LazyList {
-    let alignment = if from_top { ListAlignment::Top } else { ListAlignment::Bottom };
-    let state = ListState::new(0, alignment, px(OVERDRAW));
+    let state = ListState::new(0, ListAlignment::Top, px(OVERDRAW));
     let scroll = Scroll::over_list(state.clone(), rgb(LINE));
     LazyList {
       from_top,

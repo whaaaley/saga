@@ -442,7 +442,7 @@ A chapter that needs others shows them in its heading line, after the rule and b
 
 - The list keeps the row where the active step's work is centered in its view, not the step's title above it.
   That is the step's Accept and Reject buttons when it asks the user, else the fix under way, else its last row, such as the newest finding.
-- The scroll is clamped between the list's top and its end, so near either end the row sits as near the center as the list allows.
+- The scroll is clamped between the list's top and its end, so near either end the row sits as near the center as the list allows. A saga that fits in the view starts right under the header, with nothing above its first row.
 - A complete saga centers its last step's last row.
 - When a refresh makes another step active, the list glides there from where it was.
 - When rows come in under the active step, or steps are added, the list glides along, unless someone scrolled that row out of view.
