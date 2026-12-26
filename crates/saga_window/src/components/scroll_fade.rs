@@ -1,7 +1,7 @@
 use crate::components::moving;
 use gpui::Rgba;
 
-use gpui::{Div, ParentElement, Styled, div, linear_color_stop, linear_gradient, px};
+use gpui::{Bounds, Canvas, Div, ParentElement, Pixels, ScrollHandle, Styled, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, size};
 
 pub const FADE_SHARE: f32 = 0.25;
 
@@ -25,6 +25,24 @@ pub fn scroll_fade(area: Div, scrolled: f32, background: Rgba, height: f32) -> D
   let gradient = linear_gradient(180., linear_color_stop(shown, 0.), linear_color_stop(clear, 1.));
   let cover = moving::fading_cover(shown.a);
   wrapper.child(div().absolute().top_0().left_0().right_0().h(px(height)).bg(gradient).child(cover))
+}
+
+fn side_fade(area: Bounds<Pixels>, from: moving::From, hidden: Pixels, background: Rgba, window: &mut Window) {
+  let Some((width, shown)) = fade_box(f32::from(hidden), background, FADE_DISTANCE) else { return };
+  let clear = Rgba { a: 0., ..background };
+  let (left, angle) = if from == moving::From::Left { (area.left(), 90.) } else { (area.right() - px(width), 270.) };
+  let strip = Bounds::new(point(left, area.top()), size(px(width), area.size.height));
+  window.paint_quad(fill(strip, linear_gradient(angle, linear_color_stop(shown, 0.), linear_color_stop(clear, 1.))));
+  moving::fade_over(strip, from, shown.a);
+}
+
+pub fn side_fades(scroll: ScrollHandle, background: Rgba) -> Canvas<()> {
+  let paint = move |area, (), window: &mut Window, _: &mut gpui::App| {
+    let before = -scroll.offset().x;
+    side_fade(area, moving::From::Left, before, background, window);
+    side_fade(area, moving::From::Right, scroll.max_offset().x - before, background, window);
+  };
+  canvas(|_, _, _| (), paint).absolute().top_0().left_0().size_full()
 }
 
 #[cfg(test)]

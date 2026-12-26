@@ -12,7 +12,7 @@ const BUTTON_HEIGHT: f32 = 24.;
 const SIDE: f32 = 6.;
 
 pub struct StatusBarInput<'a> {
-  pub glance: Option<(String, u32)>,
+  pub glance: Option<String>,
   pub event: Option<&'a (u64, String)>,
   pub note: Option<&'a str>,
   pub raw: bool,
@@ -61,9 +61,9 @@ pub fn status_bar(input: StatusBarInput, on_raw: impl Fn(&ClickEvent, &mut Windo
     .border_t_1()
     .border_color(rgb(LINE))
     .children(issues);
-  let glance = glance.filter(|_| note.is_none()).map(|(text, color)| {
+  let glance = glance.filter(|_| note.is_none()).map(|text| {
     let drawn = format!("status-glance {text}");
-    div().debug_selector(move || drawn).flex_none().pr_2().text_color(rgb(color)).child(text)
+    div().debug_selector(move || drawn).flex_none().pr_2().text_color(rgb(MUTED)).child(text)
   });
   let said = div().flex_1().min_w_0().flex().items_center().gap_2().children(glance);
   let said = if let Some(note) = note {
@@ -103,7 +103,7 @@ mod tests {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       let event = (0, String::from("Step 3 passed"));
       let input = StatusBarInput {
-        glance: Some((String::from("Quiet for 3h"), MUTED)),
+        glance: Some(String::from("Quiet for 3h")),
         event: Some(&event),
         note: self.0,
         raw: false,

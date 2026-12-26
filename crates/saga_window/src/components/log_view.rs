@@ -19,7 +19,7 @@ pub(crate) type PickLine = Rc<dyn Fn(&Entry, &mut Window, &mut App)>;
 
 pub(crate) type Live = Rc<dyn Fn(&Entry) -> bool>;
 
-pub(crate) type Glanced = Rc<dyn Fn(&Entry) -> Option<(String, u32)>>;
+pub(crate) type Glanced = Rc<dyn Fn(&Entry) -> Option<String>>;
 
 pub(crate) struct LogInput {
   pub(crate) narrow: bool,
@@ -89,10 +89,10 @@ fn entry_row(index: usize, entry: &Rc<Entry>, input: &LogInput) -> AnyElement {
   let mark = svg().path(path).flex_none().size(px(MARK_SIZE)).text_color(rgb(color));
   let name = faded(&entry.name);
   let text = faded(&entry.said.text).debug_selector(move || format!("log-text-{index}"));
-  let glance = (input.glanced)(entry).filter(|(text, _)| !entry.said.text.starts_with(text.as_str()));
-  let glance = glance.map(|(text, color)| {
+  let glance = (input.glanced)(entry).filter(|text| !entry.said.text.starts_with(text.as_str()));
+  let glance = glance.map(|text| {
     let drawn = format!("log-glance-{index} {text}");
-    div().debug_selector(move || drawn).flex_none().text_size(px(TIME_SIZE)).font_weight(FontWeight::NORMAL).text_color(rgb(color)).child(text)
+    div().debug_selector(move || drawn).flex_none().text_size(px(TIME_SIZE)).font_weight(FontWeight::NORMAL).text_color(rgb(MUTED)).child(text)
   });
   let head = div().flex().items_center().gap(px(GAP)).h(px(ROW_HEIGHT)).child(time).child(mark);
   let line = if input.narrow {

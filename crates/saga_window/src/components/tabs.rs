@@ -3,6 +3,7 @@ use crate::components::close_button;
 use crate::components::fade;
 use crate::components::fade::{Fill, Shade};
 use crate::components::moving;
+use crate::components::scroll_fade;
 use crate::icons::{BELL_PATH, CHECKED_PATH, CLOCK_PATH, LOG_PATH, ROBOT_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{AMBER, ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
@@ -41,7 +42,7 @@ const TAB_MAX: f32 = 240.;
 const TAB_NAME_MIN: f32 = 72.;
 const NAME_SIZE: f32 = 13.;
 const NAME_LINE: f32 = 16.;
-const GLANCE_SIZE: f32 = 11.;
+const GLANCE_SIZE: f32 = 10.;
 const GLANCE_LINE: f32 = 14.;
 const TAB_MIN: f32 = TAB_ICON + TAB_NAME_MIN + close_button::CLOSE_SIZE + TAB_GAPS;
 
@@ -79,14 +80,6 @@ pub fn state_icon(state: &TabState, size: f32) -> AnyElement {
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
     TabState::Unstarted => div().size(px(size)).into_any_element(),
-  }
-}
-
-pub fn glance_color(state: &TabState) -> u32 {
-  match state {
-    TabState::Running | TabState::Working => TEXT,
-    TabState::Waits => AMBER,
-    _ => MUTED,
   }
 }
 
@@ -138,7 +131,6 @@ pub struct TabBarInput {
   pub scroll: ScrollHandle,
   pub on_show: Picked,
   pub on_close: Picked,
-  pub reading: Option<String>,
 }
 
 pub type Toggled = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -148,34 +140,38 @@ pub struct SidebarToggle {
   pub on_toggle: Toggled,
 }
 
+fn log_fill(shown: bool) -> Option<Rgba> {
+  tab_fill(&TabFillInput {
+    shown,
+    bell: false,
+    waiting: false,
+    step: 0.,
+    since_ding: None,
+  })
+}
+
 fn log_button(toggle: SidebarToggle, tabs: usize) -> AnyElement {
-  let color = if toggle.open { TEXT } else { MUTED };
   let on_toggle = toggle.on_toggle;
-  let icon = svg().path(LOG_PATH).size(px(TAB_ICON)).text_color(rgb(color));
-  let button = tab_frame("log-button").flex_none().px(px(10.)).cursor_pointer().text_color(rgb(color)).debug_selector(|| String::from("log-button"));
-  let button = if toggle.open { button.bg(rgb(DING)) } else { button.hover(|style| style.bg(rgb(HOVERED))) };
+  let icon = svg().path(LOG_PATH).size(px(TAB_ICON)).text_color(rgb(TEXT));
+  let button = tab_frame("log-button").flex_none().px(px(10.)).cursor_pointer().text_color(rgb(TEXT)).debug_selector(|| String::from("log-button"));
+  let button = match log_fill(toggle.open) {
+    Some(fill) => button.bg(fill),
+    None => button.hover(|style| style.bg(rgb(HOVERED))),
+  };
   let button = button.child(icon).child("Log").on_click(move |_, window, cx| on_toggle(window, cx));
   let line = bar_shown(tabs).then(|| div().w(px(1.)).h(px(20.)).mx_1().bg(rgb(LINE)));
   div().flex_none().flex().items_center().gap_2().child(button).children(line).into_any_element()
 }
 
 pub fn tab_bar(input: TabBarInput) -> AnyElement {
-  let TabBarInput {
-    log,
-    tabs,
-    shown,
-    scroll,
-    on_show,
-    on_close,
-    reading,
-  } = input;
-  let log = log_button(log, tabs.len());
+  let TabBarInput { log, tabs, shown, scroll, on_show, on_close } = input;
+  let count = tabs.len();
+  let log = log_button(log, count);
   let mut bar = div()
     .id("tab-bar")
     .debug_selector(|| String::from("tab-bar"))
     .flex()
-    .flex_1()
-    .min_w(px(0.))
+    .size_full()
     .overflow_x_scroll()
     .track_scroll(&scroll)
     .items_center()
@@ -209,22 +205,19 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       Some(shade) => fade::trailing_pulse(text, shade, hovered.clone()),
       None => fade::trailing(text, Fill { background, hovered: hovered.clone() }),
     };
-    let name = faded(text.into_any_element()).text_color(rgb(if Some(index) == shown { TEXT } else { MUTED }));
+    let name = faded(text.into_any_element()).text_color(rgb(TEXT));
     let words = div().flex().flex_col().min_w(px(0.));
     let words = match tab.glance {
       Some(glance) => {
-        let color = glance_color(&tab.state);
         let drawn = format!("tab-glance-{index} {glance}");
-        let glance = faded(glance.into_any_element()).debug_selector(move || drawn).text_color(rgb(color));
+        let glance = faded(glance.into_any_element()).debug_selector(move || drawn).text_color(rgb(MUTED));
         let name = name.text_size(px(NAME_SIZE)).line_height(px(NAME_LINE));
         words.child(name).child(glance.text_size(px(GLANCE_SIZE)).line_height(px(GLANCE_LINE)))
       }
       None => words.child(name),
     };
     let close_picked = on_close.clone();
-    let close = close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx))
-      .invisible()
-      .group_hover("tab", |style| style.visible());
+    let close = (count > 1).then(|| close_button::close_button(("close", index), move |window, cx| close_picked(index, window, cx)).debug_selector(move || format!("close-{index}")));
     let show_picked = on_show.clone();
     let mut button = tab_frame(("tab", index))
       .group("tab")
@@ -238,7 +231,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .pr_1()
       .child(div().flex_none().child(state_icon(&tab.state, TAB_ICON)))
       .child(words)
-      .child(close)
+      .children(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));
     if let Some(fill) = still {
       button = button.bg(fill);
@@ -248,13 +241,9 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     }
     bar = bar.child(button);
   }
+  let area = div().relative().flex_1().min_w(px(0.)).h_full().child(bar).child(scroll_fade::side_fades(scroll, rgb(style::BACKGROUND)));
   let row = div().flex().flex_none().w_full().items_center().gap_2().px_2().h(px(TOP_BAR_HEIGHT)).border_b_1().border_color(rgb(LINE));
-  let reading = reading.map(|text| {
-    let spinner = div().debug_selector(|| String::from("tab-bar-reading-spinner")).child(moving::spinner(12., MUTED));
-    let label = div().debug_selector(|| String::from("tab-bar-reading")).flex_none().flex().items_center().gap_1();
-    label.text_xs().text_color(rgb(MUTED)).child(spinner).child(text)
-  });
-  row.child(log).child(bar).children(reading).into_any_element()
+  row.child(log).child(area).into_any_element()
 }
 
 #[cfg(test)]
@@ -359,36 +348,6 @@ mod tests {
     SidebarToggle { open: false, on_toggle: Rc::new(|_, _| {}) }
   }
 
-  struct Bar(Option<String>);
-
-  impl gpui::Render for Bar {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-      let picked: Picked = Rc::new(|_, _, _| {});
-      let input = TabBarInput {
-        log: log_closed(),
-        tabs: Vec::new(),
-        shown: None,
-        scroll: ScrollHandle::new(),
-        on_show: picked.clone(),
-        on_close: picked,
-        reading: self.0.clone(),
-      };
-      tab_bar(input)
-    }
-  }
-
-  #[gpui::test]
-  fn the_bar_draws_its_reading_text_only_while_projects_are_left(cx: &mut gpui::TestAppContext) {
-    let (_, reading) = cx.add_window_view(|_, _| Bar(Some(String::from("reading 2 more projects"))));
-    reading.run_until_parked();
-    let shown = reading.debug_bounds("tab-bar-reading");
-    let (_, done) = cx.add_window_view(|_, _| Bar(None));
-    done.run_until_parked();
-
-    assert!(shown.is_some());
-    assert!(done.debug_bounds("tab-bar-reading").is_none());
-  }
-
   struct LongAndShort;
 
   impl gpui::Render for LongAndShort {
@@ -408,7 +367,6 @@ mod tests {
         scroll: ScrollHandle::new(),
         on_show: Rc::new(|_, _, _| {}),
         on_close: Rc::new(|_, _, _| {}),
-        reading: None,
       });
       div().w(px(700.)).child(tabs)
     }
@@ -462,7 +420,6 @@ mod tests {
         scroll: ScrollHandle::new(),
         on_show: Rc::new(|_, _, _| {}),
         on_close: Rc::new(|_, _, _| {}),
-        reading: None,
       });
       div().w(px(700.)).child(moving::opened(self.marks.clone())).child(bar).child(moving::closed())
     }
@@ -513,11 +470,58 @@ mod tests {
     assert_eq!(frames_of_a_waiting_tab("Export every report to CSV ".repeat(8), cx), ([2; 3], 0));
   }
 
-  #[gpui::test]
-  fn the_bar_draws_a_spinner_beside_its_reading_text(cx: &mut gpui::TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_, _| Bar(Some(String::from("reading 2 more projects"))));
-    cx.run_until_parked();
+  struct Edges {
+    scroll: ScrollHandle,
+    marks: moving::Marks,
+    count: usize,
+  }
 
-    assert!(cx.debug_bounds("tab-bar-reading-spinner").is_some());
+  impl gpui::Render for Edges {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+      let tab = |_| Tab {
+        name: String::from("Export"),
+        detail: String::new(),
+        glance: Some(String::from("Checking step 2")),
+        state: TabState::Paused,
+        since_ding: None,
+        waiting: false,
+      };
+      let bar = tab_bar(TabBarInput {
+        log: log_closed(),
+        tabs: (0..self.count).map(tab).collect(),
+        shown: None,
+        scroll: self.scroll.clone(),
+        on_show: Rc::new(|_, _, _| {}),
+        on_close: Rc::new(|_, _, _| {}),
+      });
+      div().w(px(700.)).child(moving::opened(self.marks.clone())).child(bar).child(moving::closed())
+    }
+  }
+
+  fn faded_edges(count: usize, scrolled: f32, cx: &mut gpui::TestAppContext) -> Vec<(moving::From, f32)> {
+    let (scroll, marks) = (ScrollHandle::new(), moving::Marks::default());
+    let (held, kept) = (scroll.clone(), marks.clone());
+    let (root, cx) = cx.add_window_view(move |_, _| Edges { scroll: held, marks: kept, count });
+    cx.run_until_parked();
+    let reach = scroll.max_offset().x;
+    scroll.set_offset(gpui::point(-reach * scrolled, px(0.)));
+    root.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    moving::fades(&marks)
+  }
+
+  #[gpui::test]
+  fn the_bar_fades_only_where_tabs_run_past_it(cx: &mut gpui::TestAppContext) {
+    let (left, right) = ((moving::From::Left, 1.), (moving::From::Right, 1.));
+
+    assert_eq!(faded_edges(2, 0., cx), []);
+    assert_eq!(faded_edges(12, 0., cx), [right]);
+    assert_eq!(faded_edges(12, 0.5, cx), [left, right]);
+    assert_eq!(faded_edges(12, 1., cx), [left]);
+  }
+
+  #[test]
+  fn the_log_button_is_filled_as_a_tab_is_and_never_blue() {
+    assert_eq!((log_fill(true), log_fill(false)), (tab_fill(&TabFillInput { shown: true, ..unseen(false, 0., None) }), tab_fill(&unseen(false, 0., None))));
   }
 }

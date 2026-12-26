@@ -10,7 +10,7 @@ use crate::components::requests::RequestRow;
 use crate::components::scroll::Scroll;
 use crate::components::sign_off::{Fact, Open, Pressed, SignOffButtons, SignOffDialog};
 use crate::components::switcher::SwitcherRow;
-use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState, glance_color};
+use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::viewer::Viewer;
 use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, log_view, message, moving, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
@@ -1336,10 +1336,8 @@ impl SagaWindow {
     self.glance(tab).map_or(TabState::Quiet, |glance| glance.tab_state())
   }
 
-  fn glance_line(&self, tab: &SagaTab) -> Option<(String, u32)> {
-    let glance = self.glance(tab)?;
-    let color = glance_color(&glance.tab_state());
-    Some((glance.text, color))
+  fn glance_line(&self, tab: &SagaTab) -> Option<String> {
+    self.glance(tab).map(|glance| glance.text)
   }
 
   fn read_worked(&mut self, projects: HashSet<PathBuf>, cx: &mut Context<Self>) {
@@ -1422,7 +1420,6 @@ impl SagaWindow {
       scroll: self.tab_scroll.following(shown),
       on_show,
       on_close,
-      reading: self.first_read.tab_bar(!self.tabs.tabs.is_empty()),
     })
   }
 
@@ -1751,7 +1748,7 @@ impl SagaWindow {
     }
     self.log_list.borrow_mut().sync(&mut self.log, lib::local_time::Moment::now().day);
     let started: HashSet<notices::RunKey> = self.listing.iter().filter_map(|(tab, _)| Some(notices::RunKey { tab: tab.clone(), run: *self.runs.get(tab)? })).collect();
-    let glances: HashMap<(notices::RunKey, u64), (String, u32)> = started.iter().filter_map(|key| Some(((key.clone(), self.log.newest(key)?), self.glance_line(&key.tab)?))).collect();
+    let glances: HashMap<(notices::RunKey, u64), String> = started.iter().filter_map(|key| Some(((key.clone(), self.log.newest(key)?), self.glance_line(&key.tab)?))).collect();
     let window = cx.entity();
     let input = log_view::LogInput {
       narrow,

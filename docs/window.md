@@ -250,8 +250,7 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 - While any of these reads still runs and there is nothing to draw, on the log no line and on a tab no tab, the window's body shows a centered bar. It is 240 pixels wide and 4 high on the palette's `LINE` track, filled in `BLUE` to the share of reads done, with `reading <k> of <n>` in the muted color under it. `<k>` is the reads done and `<n>` those started so far. `.saga/design/loading-progress.png` draws it on its left.
 - The first line replaces the bar on the log. On a tab, the first tab of any kind does, as soon as its project's reads land: a usable saga, or a problem tab showing a refusal or a missing saga.
 - Once every read is done and the log still has no line, it says why, as [When something is missing](#when-something-is-missing) states, or `nothing has happened yet` when nothing went wrong.
-- Once a tab is drawn and any of these reads still runs, the tab bar's right end shows a small spinner and `reading <m> more`, `<m>` the reads left, as the same file draws in its middle. It goes once the last read ends.
-- A later read of a changed project shows neither the bar nor the spinner.
+- Once a tab is drawn, nothing says that other projects are still being read: each tab simply appears. A later read of a changed project shows nothing either.
 
 ### The log
 
@@ -259,7 +258,7 @@ The window opens on the log, one list of what happened in every saga it reads, a
 
 Getting there and back:
 
-- `Log` comes first in the tab bar, with a thin line between it and the tabs. It is lit while the log shows.
+- `Log` comes first in the tab bar, with a thin line between it and the tabs. It is drawn as a tab is: filled while the log shows, with no fill while it doesn't, and with a color of its own at no time.
 - A click on `Log` shows the log. A click on it while the log shows goes back to the tab shown last, or to the first tab when none was. With no tab it stays on the log.
 - A click on a tab, a key that shows a tab and the switcher each leave the log for that tab. Ctrl+H and Ctrl+L go to the left and right of the tab shown last.
 - While the log shows, no tab is lit and none counts as shown. The header, step list, band, status bar with its two sidebar buttons, and both sidebars are hidden.
@@ -308,12 +307,13 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 | --- | --- | --- |
 | `Checking step <n>`, `Reviewing step <n>` or `Building step <n>` | a spinner | saga runs that gate. With no `running:` line, or `running: when`, it reads `On step <n>` |
 | `Working on step <n>, 2m ago` | a robot in blue, still | the step is the agent's and its `<until>` in `saga status --worked` is still ahead. The time is since its `<at>`, and reads `just now` under a minute |
-| `Quiet for 3h`, muted | a robot, muted | that `<until>` has passed. The time is since its `<at>` |
-| `On step <n>`, muted | a robot, muted | the step is the agent's and no time for it has been read |
-| `Waits for you`, in amber | a clock in amber | the saga waits on you, whatever it asks |
-| `Paused`, muted | two upright bars, muted | `saga stop` paused it |
-| `Stopped by you, 5m ago`, muted | two upright bars, muted | you stopped it. Nothing about it is amber or red, since it neither asks nor is stuck |
+| `Quiet for 3h` | a robot, muted | that `<until>` has passed. The time is since its `<at>` |
+| `On step <n>` | a robot, muted | the step is the agent's and no time for it has been read |
+| `Waits for you` | a clock in amber | the saga waits on you, whatever it asks |
+| `Paused` | two upright bars, muted | `saga stop` paused it |
+| `Stopped by you, 5m ago` | two upright bars, muted | you stopped it. Nothing about it is amber or red, since it neither asks nor is stuck |
 
+- The words are muted at all three places and in every state. The icon and the tab's fill carry the color.
 - A log line that already begins with those words doesn't end in them too.
 - A complete saga, a preview and one the window can't read have no such words. A tab with a bell keeps its bell.
 - The words are looked at once a second. The tab bar is drawn again for them only when a tab's own words changed, so most seconds draw no tab.
@@ -323,12 +323,12 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 
 - The tab bar always shows, across the whole window and above both sidebars, as `.saga/design/tab-bar-2.png` draws. So opening or closing a sidebar never moves a tab.
 - It holds [`Log`](#the-log), then the tabs. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
-- The shown tab is filled `#1C1F23` with its name in the text color. Every other tab's name is muted, and a hovered tab is filled `#16191C`. All names have one weight, so no tab changes width.
+- The shown tab is filled `#1C1F23` and every other tab has no fill. A hovered tab is filled `#16191C`. Every tab's name is in the text color, and the line under it is smaller and muted, whatever the saga does. Only the icon and the fill tell one state from another. All names have one weight, so no tab changes width.
 - A saga started while the window is open gains a tab on the next poll. Clicking a tab shows that saga.
-- The X a hovered tab shows closes it for that window. The last tab never closes.
+- The X on a tab closes it for that window. It shows at all times: no button in the window hides until it is hovered. The last tab never closes, so it has none.
 - No tab grows wider than 240px, so a long name fades out and leaves the others their room.
 - Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name and folder name fade out at the tab's edge, while its icon and X keep their size.
-- A tab keeps `TAB_NAME_MIN` for its name, in `crates/saga_window/src/components/tabs.rs`, so its start can be read. Once every tab is down to that, the tab bar scrolls sideways, so tabs never overlap and are never clipped.
+- A tab keeps `TAB_NAME_MIN` for its name, in `crates/saga_window/src/components/tabs.rs`, so its start can be read. Once every tab is down to that, the tab bar scrolls sideways, so tabs never overlap. They fade out at an edge of the bar they run past: at the right until the last tab is in view, and at the left once the bar is scrolled.
 - The bar scrolls to bring the shown tab whole into view when that tab becomes shown, moves or changes its width, or the bar does. Scrolling the bar by hand otherwise leaves it where you put it.
 - The bar keeps 8px on every side of its 32px tabs.
 

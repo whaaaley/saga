@@ -13,9 +13,16 @@ struct Mark {
   draw: Draw,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum From {
+  Top,
+  Left,
+  Right,
+}
+
 struct Cover {
   bounds: Bounds<Pixels>,
-  fading: Option<f32>,
+  fading: Option<(From, f32)>,
   under: usize,
 }
 
@@ -101,14 +108,25 @@ pub fn kept(marks: &Marks) -> usize {
   marks.borrow().marks.len()
 }
 
-fn covering(fading: Option<f32>) -> Canvas<()> {
-  let paint = move |bounds, (), _: &mut Window, _: &mut App| {
-    if let Some(marks) = keeping() {
-      let mut kept = marks.borrow_mut();
-      let under = kept.marks.len();
-      kept.covers.push(Cover { bounds, fading, under });
-    }
-  };
+fn cover_over(bounds: Bounds<Pixels>, fading: Option<(From, f32)>) {
+  if let Some(marks) = keeping() {
+    let mut kept = marks.borrow_mut();
+    let under = kept.marks.len();
+    kept.covers.push(Cover { bounds, fading, under });
+  }
+}
+
+pub fn fade_over(bounds: Bounds<Pixels>, from: From, strength: f32) {
+  cover_over(bounds, Some((from, strength)));
+}
+
+#[cfg(test)]
+pub fn fades(marks: &Marks) -> Vec<(From, f32)> {
+  marks.borrow().covers.iter().filter_map(|cover| cover.fading).collect()
+}
+
+fn covering(fading: Option<(From, f32)>) -> Canvas<()> {
+  let paint = move |bounds, (), _: &mut Window, _: &mut App| cover_over(bounds, fading);
   canvas(|_, _, _| (), paint).absolute().top_0().left_0().size_full()
 }
 
@@ -117,7 +135,7 @@ pub fn cover() -> impl IntoElement {
 }
 
 pub fn fading_cover(strength: f32) -> impl IntoElement {
-  covering(Some(strength))
+  covering(Some((From::Top, strength)))
 }
 
 fn around(bounds: Bounds<Pixels>, cover: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
@@ -134,12 +152,17 @@ fn around(bounds: Bounds<Pixels>, cover: Bounds<Pixels>) -> Vec<Bounds<Pixels>> 
   pieces.into_iter().filter(|piece| !piece.is_empty()).collect()
 }
 
-fn seen(mark: Bounds<Pixels>, cover: Bounds<Pixels>, strength: f32) -> f32 {
+fn seen(mark: Bounds<Pixels>, cover: Bounds<Pixels>, from: From, strength: f32) -> f32 {
   let center = mark.center();
   if !cover.contains(&center) {
     return 1.;
   }
-  1. - strength * (1. - (center.y - cover.top()) / cover.size.height)
+  let away = match from {
+    From::Top => (center.y - cover.top()) / cover.size.height,
+    From::Left => (center.x - cover.left()) / cover.size.width,
+    From::Right => (cover.right() - center.x) / cover.size.width,
+  };
+  1. - strength * (1. - away)
 }
 
 fn placed(index: usize, mark: &Mark, covers: &[Cover]) -> (Vec<Bounds<Pixels>>, f32) {
@@ -147,7 +170,7 @@ fn placed(index: usize, mark: &Mark, covers: &[Cover]) -> (Vec<Bounds<Pixels>>, 
   let mut opacity = 1.;
   for cover in covers.iter().filter(|cover| index < cover.under) {
     match cover.fading {
-      Some(strength) => opacity *= seen(mark.bounds, cover.bounds, strength),
+      Some((from, strength)) => opacity *= seen(mark.bounds, cover.bounds, from, strength),
       None => pieces = pieces.into_iter().flat_map(|piece| around(piece, cover.bounds)).collect(),
     }
   }
@@ -245,7 +268,7 @@ mod tests {
     }
   }
 
-  fn over(bounds: Bounds<Pixels>, fading: Option<f32>, under: usize) -> Cover {
+  fn over(bounds: Bounds<Pixels>, fading: Option<(From, f32)>, under: usize) -> Cover {
     Cover { bounds, fading, under }
   }
 
@@ -254,6 +277,14 @@ mod tests {
     let mark = still(boxed(10., 10., 20., 20.));
 
     assert_eq!(placed(0, &mark, &[over(boxed(50., 50., 10., 10.), None, 1)]), (vec![mark.bounds], 1.));
+  }
+
+  #[test]
+  fn a_mark_under_a_side_s_fade_is_fainter_the_nearer_it_is_to_that_side() {
+    let mark = still(boxed(15., 0., 10., 10.));
+    let seen = [From::Left, From::Right].map(|from| placed(0, &mark, &[over(boxed(0., 0., 80., 10.), Some((from, 1.)), 1)]).1);
+
+    assert_eq!(seen, [0.25, 0.75]);
   }
 
   #[test]
@@ -287,7 +318,7 @@ mod tests {
 
   #[test]
   fn a_mark_under_a_scroll_fade_dims_by_how_deep_it_lies() {
-    let fade = [over(boxed(0., 0., 100., 80.), Some(1.), 1)];
+    let fade = [over(boxed(0., 0., 100., 80.), Some((From::Top, 1.)), 1)];
     let opacity = |y: f32| placed(0, &still(boxed(10., y, 20., 20.)), &fade).1;
 
     assert_eq!((opacity(10.), opacity(50.), opacity(80.)), (0.25, 0.75, 1.));

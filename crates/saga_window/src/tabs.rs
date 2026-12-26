@@ -326,10 +326,6 @@ impl FirstRead {
     (!self.settled).then(|| format!("reading {} of {}", self.read, self.total))
   }
 
-  pub(crate) fn tab_bar(self, tabs_drawn: bool) -> Option<String> {
-    tab_bar_reading(self.read, self.total, tabs_drawn && !self.settled)
-  }
-
   pub(crate) fn holds_sign_offs(self) -> bool {
     !self.settled
   }
@@ -354,19 +350,11 @@ impl FirstRead {
   }
 }
 
-pub(crate) fn tab_bar_reading(read: usize, total: usize, tabs_drawn: bool) -> Option<String> {
-  reading_more(read, total).filter(|_| tabs_drawn)
-}
-
 pub(crate) fn bar_share(read: usize, total: usize) -> f32 {
   match total {
     0 => 0.,
     _ => read.min(total) as f32 / total as f32,
   }
-}
-
-pub(crate) fn reading_more(read: usize, total: usize) -> Option<String> {
-  (read < total).then(|| format!("reading {} more", total - read))
 }
 
 pub(crate) fn failed_views(tabs: &SagaTabs, project: &Path, problem: &View) -> Vec<(SagaTab, View)> {
@@ -699,28 +687,8 @@ mod tests {
   }
 
   #[test]
-  fn the_tab_bar_counts_reads_left_only_once_a_tab_is_drawn() {
-    assert_eq!((tab_bar_reading(5, 14, false), tab_bar_reading(5, 14, true)), (None, Some(String::from("reading 9 more"))));
-  }
-
-  #[test]
   fn a_first_read_with_projects_left_names_how_many_are_read() {
     assert_eq!(FirstRead { read: 3, total: 14, settled: false }.loading(), Some(String::from("reading 3 of 14")));
-  }
-
-  #[test]
-  fn the_tab_bar_names_the_projects_left_to_read() {
-    assert_eq!(reading_more(5, 14), Some(String::from("reading 9 more")));
-  }
-
-  #[test]
-  fn the_tab_bar_shows_nothing_once_every_project_is_read() {
-    assert_eq!(reading_more(14, 14), None);
-  }
-
-  #[test]
-  fn no_projects_to_read_shows_no_reading_text() {
-    assert_eq!(reading_more(0, 0), None);
   }
 
   #[test]
@@ -747,7 +715,7 @@ mod tests {
   fn a_read_after_the_first_one_ended_shows_no_reading_text() {
     let done = FirstRead { read: 1, total: 2, settled: false }.progressed(ReadLanded::Status).progressed(ReadLanded::Status);
 
-    assert_eq!((done.settle().loading(), reading_more(done.read, done.total)), (None, None));
+    assert_eq!(done.settle().loading(), None);
   }
 
   #[test]
@@ -857,7 +825,7 @@ mod tests {
   fn a_settled_first_read_shows_no_progress_whatever_events_land_after_it() {
     let settled = FirstRead { read: 2, total: 5, settled: false }.settle().progressed(ReadLanded::List(3));
 
-    assert_eq!((settled.loading(), settled.tab_bar(true), settled.reading()), (None, None, false));
+    assert_eq!((settled.loading(), settled.reading()), (None, false));
   }
 
   #[test]

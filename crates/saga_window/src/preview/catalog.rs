@@ -264,7 +264,7 @@ fn status_line(event: Option<(&str, u64)>, raw: bool) -> AnyElement {
 fn status_line_of(event: Option<&(u64, String)>, raw: bool, (issues, run_log): (bool, Option<bool>)) -> AnyElement {
   let toggle = |open| SidebarToggle { open, on_toggle: Rc::new(|_, _| {}) };
   let input = StatusBarInput {
-    glance: event.map(|_| (String::from("Working on step 12, 2m ago"), TEXT)),
+    glance: event.map(|_| String::from("Working on step 12, 2m ago")),
     event,
     note: None,
     raw,
@@ -387,12 +387,12 @@ fn log_views() -> Vec<State> {
         live: Rc::new(|entry| entry.name != "CSV export"),
         glanced: Rc::new(|entry| {
           let glance = match entry.key.run {
-            8_100 => ("Waits for you", AMBER),
-            7_600 => ("Working on step 4, 2m ago", TEXT),
-            7_000 => ("Quiet for 3h", MUTED),
+            8_100 => "Waits for you",
+            7_600 => "Working on step 4, 2m ago",
+            7_000 => "Quiet for 3h",
             _ => return None,
           };
-          Some((String::from(glance.0), glance.1))
+          Some(String::from(glance))
         }),
         on_pick: Rc::new(|_, _, _| {}),
       };
@@ -404,7 +404,7 @@ fn log_views() -> Vec<State> {
 
 const CLOSED: (bool, Option<bool>) = (false, Some(false));
 
-fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, reading: Option<&str>) -> AnyElement {
+fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>) -> AnyElement {
   let toggle = |open| SidebarToggle { open, on_toggle: Rc::new(|_, _| {}) };
   let shown = shown.into();
   tabs::tab_bar(TabBarInput {
@@ -414,7 +414,6 @@ fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>, reading: Option<&str>) -
     scroll: gpui::ScrollHandle::new(),
     on_show: Rc::new(|_, _, _| {}),
     on_close: Rc::new(|_, _, _| {}),
-    reading: reading.map(String::from),
   })
 }
 
@@ -433,20 +432,19 @@ fn tab_bars() -> Vec<State> {
   };
   let many = || (1..=9).map(|number| tab(&format!("saga-window-chapter-{}", number), "4/9", TabState::Running)).collect();
   vec![
-    state("Running shown, complete, bell and problem", COLUMN, None, move |_, _| bar(states(), 0, None)),
-    state("The log shown", COLUMN, None, move |_, _| bar(states(), None, None)),
+    state("Running shown, complete, bell and problem", COLUMN, None, move |_, _| bar(states(), 0)),
+    state("The log shown", COLUMN, None, move |_, _| bar(states(), None)),
     state("A tab waiting on you, pulsing", COLUMN, None, move |_, _| {
       let mut tabs = states();
       tabs[3].waiting = true;
-      bar(tabs, 0, None)
+      bar(tabs, 0)
     }),
     state("A tab that just dinged", COLUMN, None, move |_, _| {
       let mut tabs = states();
       tabs[1].since_ding = Some(Duration::ZERO);
-      bar(tabs, 0, None)
+      bar(tabs, 0)
     }),
-    state("Reading projects", COLUMN, None, move |_, _| bar(states(), 0, Some("reading 3 of 12 projects"))),
-    state("More tabs than fit", COLUMN, None, move |_, _| bar(many(), 2, None)),
+    state("More tabs than fit", COLUMN, None, move |_, _| bar(many(), 2)),
   ]
 }
 

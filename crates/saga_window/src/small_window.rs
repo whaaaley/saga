@@ -236,6 +236,23 @@ fn a_tab_says_where_its_saga_stands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn each_tab_shows_its_x_unhovered_but_the_only_one(cx: &mut TestAppContext) {
+  let (window, cx) = opened(rejected(), 900., cx);
+  assert_eq!(cx.debug_bounds("close-0"), None);
+
+  window.update(cx, |window, cx| {
+    window.tabs.tabs.push(fixtures::tab("/q", "other"));
+    cx.notify();
+  });
+  cx.run_until_parked();
+
+  let (tab, close) = (drawn(cx, "tab-1"), drawn(cx, "close-1"));
+  assert!(close.left() >= tab.left() && close.right() <= tab.right(), "{tab:?} {close:?}");
+  click(cx, "close-0");
+  assert_eq!(window.read_with(cx, |window, _| window.tabs.tabs.clone()), [fixtures::tab("/q", "other")]);
+}
+
+#[gpui::test]
 fn a_saga_s_page_holds_one_button_that_stops_it_or_lets_it_go_on(cx: &mut TestAppContext) {
   let shown = [
     ("running step 2 of 3\nrunning: check", "hold Stop after this check"),
