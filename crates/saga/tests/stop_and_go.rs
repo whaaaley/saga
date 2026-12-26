@@ -100,7 +100,11 @@ impl Project {
   }
 
   fn command(&self, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_saga"));
+    self.command_of(Path::new(env!("CARGO_BIN_EXE_saga")), args)
+  }
+
+  fn command_of(&self, program: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(program);
     command.env_remove("SAGA_CHECK").env_remove("SAGA_STATE").args(args).current_dir(&self.root);
     command.env("XDG_STATE_HOME", self.root.join("state-home")).env("XDG_CONFIG_HOME", self.root.join("config-home"));
     command
@@ -1501,6 +1505,23 @@ mod pausing {
     has(&waiting.text, "ship already waits for the user\n");
     has(&complete.text, "ship is complete\n");
     has(&several.text, "several sagas are started: name one with --saga\n");
+  }
+}
+
+mod updating {
+  use super::*;
+
+  #[test]
+  fn a_run_whose_program_was_replaced_still_starts_its_review() {
+    let project = shipping(&[("Update it", r#"{ gate = "command_succeed", run = "rm bin/saga" }"#), ("Review it", REVIEW)]);
+    let program = project.root.join("bin/saga");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_saga"), &program).unwrap();
+
+    let go = Run::from(project.command_of(&program, &["go"]).output().unwrap());
+
+    assert_eq!(go.code, 0, "{}", go.text);
+    has(&go.text, "passed step 1\npassed step 2\n");
   }
 }
 

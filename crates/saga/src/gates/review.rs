@@ -517,10 +517,11 @@ fn timeout_record(output: &Path) -> PathBuf {
   output.with_extension("timeout")
 }
 
+/// Starts saga itself by the path of the running program, which holds even once an update has replaced its file.
 fn start_timer(output: &Path, group: u32) -> anyhow::Result<()> {
   let deadline = lib::process::now_millis() + REVIEW_TIMEOUT.as_millis() as u64;
   let _ = fs::remove_file(timeout_record(output));
-  let mut command = std::process::Command::new(std::env::current_exe().context("cannot find saga's own executable")?);
+  let mut command = std::process::Command::new("/proc/self/exe");
   let start = lib::process::start_time(group).context("cannot read the reviewer's start time")?;
   command.arg("review-timer").arg(output).arg(deadline.to_string()).arg(group.to_string()).arg(start.to_string());
   use std::os::unix::process::CommandExt;
