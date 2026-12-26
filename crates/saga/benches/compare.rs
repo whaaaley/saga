@@ -573,7 +573,9 @@ fn table(folder: &Path) {
   let (quoted_yes, quoted_no) = (json!(yes), json!(no));
   project.write(
     "sagas/pick.toml",
-    "version = 1\nname = \"pick\"\n\n[[step]]\nprompt = \"yes\"\nwhen = \"s1 passed\"\ncheck = { gate = \"command_succeed\", run = \"true\" }\n",
+    &format!(
+      "version = 1\nname = \"pick\"\n\n[[step]]\nprompt = \"s1\"\ncheck = {{ gate = \"command_succeed\", run = \"echo x > picked\" }}\n\n[[step]]\nprompt = \"yes\"\nwhen = \"grep y picked || true\"\ncheck = {{ gate = \"command_succeed\", run = {quoted_yes} }}\n\n[[step]]\nprompt = \"no\"\nwhen = \"grep x picked || true\"\ncheck = {{ gate = \"command_succeed\", run = {quoted_no} }}\n"
+    ),
   );
   project.write(
     ".archon/workflows/pick.yaml",
@@ -643,7 +645,6 @@ impl Trial {
     fs::write(&self.project.log, "").unwrap();
     let done = said(&self.project.sh(&self.fresh(tool, name)));
     let refusal = match (tool, name) {
-      ("saga", "pick") => Some("when"),
       ("conductor", "side") => Some("cannot execute in a parallel group"),
       _ => None,
     };

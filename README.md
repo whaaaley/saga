@@ -381,7 +381,7 @@ Conductor, the closest of the three, runs a team of agents. Saga keeps your own 
 | Takes up again at the step that failed | yes | yes | yes | not in its local sandbox |
 | Waits for your approval with nothing left running | yes | no | yes | no |
 | Runs command steps side by side | no | no | yes | yes |
-| Picks the next step by the last one's result | no | yes | yes | yes |
+| Picks the next step by the last one's result | yes, a step's `when` command can skip it | yes | yes | yes |
 
 Saga needs nothing running to keep a question open. With [the stop hook](#let-saga-wake-your-agent), `saga go` waits beside your agent so that it can wake it when you answer.
 Conductor runs agent steps side by side, but refuses command steps there.
