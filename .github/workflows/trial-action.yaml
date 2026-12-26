@@ -52,7 +52,7 @@ jobs:
         with:
           saga: broken
       - name: End it
-        run: saga end broken
+        run: saga end --reason tried broken
       - name: Run the saga that waits
         id: waits
         continue-on-error: true
@@ -60,7 +60,7 @@ jobs:
         with:
           saga: waits
       - name: End it too
-        run: saga end waits
+        run: saga end --reason tried waits
       - name: Run a saga that is not there
         id: missing
         continue-on-error: true
