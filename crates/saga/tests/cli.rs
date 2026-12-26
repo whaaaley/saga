@@ -16476,6 +16476,8 @@ mod worked {
 
   fn git(folder: &Path, args: &[&str]) {
     let mut command = Command::new("git");
+    // A commit starts git's housekeeping in the background, which would add and remove files while a test walks the folder.
+    command.args(["-c", "maintenance.auto=false"]);
     command.args(["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=none"]);
     command.args(args).current_dir(folder).env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE").env_remove("GIT_WORK_TREE");
     assert!(command.output().unwrap().status.success(), "git {:?}", args);
