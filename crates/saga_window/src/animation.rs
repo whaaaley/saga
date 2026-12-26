@@ -22,6 +22,31 @@ pub(crate) fn keep_moving(view: gpui::EntityId, window: &gpui::Window) {
   window.on_next_frame(move |_, cx| cx.notify(view));
 }
 
+/// A mark's turn costs a drawing of the whole window, so marks turn at 60 frames a second at most, however fast the display is.
+pub(crate) const MARK_EVERY: std::time::Duration = std::time::Duration::from_micros(16_667);
+
+const EARLY: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Whether a view already waits for its marks' next turn. A frame drawn for something else in between must not start a second wait.
+pub(crate) type Waiting = std::rc::Rc<std::cell::Cell<bool>>;
+
+pub(crate) fn keep_turning(view: gpui::EntityId, waiting: &Waiting, window: &gpui::Window, cx: &gpui::App) {
+  if !waiting.replace(true) {
+    turn_after(cx.background_executor().now(), view, waiting.clone(), window);
+  }
+}
+
+fn turn_after(drawn: std::time::Instant, view: gpui::EntityId, waiting: Waiting, window: &gpui::Window) {
+  window.on_next_frame(move |window, cx| {
+    if cx.background_executor().now() + EARLY < drawn + MARK_EVERY {
+      turn_after(drawn, view, waiting, window);
+    } else {
+      waiting.set(false);
+      cx.notify(view);
+    }
+  });
+}
+
 pub(crate) const DING_FADE: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(crate) fn pass_pulse(since: std::time::Duration) -> Option<gpui::Rgba> {

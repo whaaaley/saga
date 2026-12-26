@@ -187,15 +187,20 @@ pub enum Layer {
 pub struct Moving {
   layer: Layer,
   parts: Vec<Marks>,
+  waiting: animation::Waiting,
 }
 
 impl Moving {
   pub fn new(layer: Layer, parts: Vec<Marks>) -> Moving {
-    Moving { layer, parts }
+    Moving {
+      layer,
+      parts,
+      waiting: animation::Waiting::default(),
+    }
   }
 }
 
-fn repaint(layer: Layer, parts: &[Marks], view: EntityId, window: &mut Window, cx: &mut App) {
+fn repaint(layer: Layer, parts: &[Marks], (view, waiting): (EntityId, &animation::Waiting), window: &mut Window, cx: &mut App) {
   let mut moves = false;
   for part in parts {
     let kept = part.borrow();
@@ -212,15 +217,15 @@ fn repaint(layer: Layer, parts: &[Marks], view: EntityId, window: &mut Window, c
     }
   }
   if moves {
-    animation::keep_moving(view, window);
+    animation::keep_turning(view, waiting, window, cx);
   }
 }
 
 impl Render for Moving {
   fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
     let parts = self.parts.clone();
-    let (layer, view) = (self.layer, cx.entity_id());
-    let paint = canvas(|_, _, _| (), move |_, (), window, cx| repaint(layer, &parts, view, window, cx)).size_full();
+    let (layer, view, waiting) = (self.layer, cx.entity_id(), self.waiting.clone());
+    let paint = canvas(|_, _, _| (), move |_, (), window, cx| repaint(layer, &parts, (view, &waiting), window, cx)).size_full();
     div().absolute().top_0().left_0().size_full().child(paint)
   }
 }
@@ -387,6 +392,11 @@ mod tests {
     assert_eq!((drawn.get() - first.0, seen.get() - first.1), (0, 2));
   }
 
+  fn shown_at_sixty(cx: &mut VisualTestContext) -> usize {
+    cx.executor().advance_clock(std::time::Duration::from_micros(16_667));
+    next_frame(cx)
+  }
+
   fn next_frame(cx: &mut VisualTestContext) -> usize {
     let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
@@ -394,19 +404,46 @@ mod tests {
   }
 
   #[gpui::test]
-  fn a_mark_moves_on_every_frame_with_or_without_the_focus(cx: &mut TestAppContext) {
+  fn a_mark_turns_sixty_times_a_second_on_a_faster_display(cx: &mut TestAppContext) {
+    let (_, (_, seen), cx) = window(cx, true);
+
+    assert_eq!(fast_frames(cx, &seen, 165), 55);
+  }
+
+  fn fast_frames(cx: &mut VisualTestContext, seen: &Cell<usize>, frames: usize) -> usize {
+    let first = seen.get();
+    for _ in 0..frames {
+      cx.executor().advance_clock(std::time::Duration::from_micros(6_061));
+      next_frame(cx);
+    }
+    seen.get() - first
+  }
+
+  #[gpui::test]
+  fn frames_drawn_for_something_else_leave_a_mark_at_its_own_rate(cx: &mut TestAppContext) {
+    let (root, (_, seen), cx) = window(cx, true);
+    for _ in 0..12 {
+      fast_frames(cx, &seen, 1);
+      frame(&root, cx);
+    }
+
+    assert_eq!(fast_frames(cx, &seen, 165), 55);
+  }
+
+  #[gpui::test]
+  fn a_mark_moves_on_every_frame_of_a_sixty_hertz_display_with_or_without_the_focus(cx: &mut TestAppContext) {
     let (_, (_, seen), cx) = window(cx, true);
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    next_frame(cx);
+    shown_at_sixty(cx);
     let first = seen.get();
-    let focused = [(); 4].map(|()| next_frame(cx));
+    let focused = [(); 4].map(|()| shown_at_sixty(cx));
     assert_eq!((focused, seen.get() - first), ([1; 4], 4));
 
     cx.deactivate_window();
-    next_frame(cx);
+    shown_at_sixty(cx);
     let left = seen.get();
-    let unfocused = [(); 4].map(|()| next_frame(cx));
+    let unfocused = [(); 4].map(|()| shown_at_sixty(cx));
     assert_eq!((unfocused, seen.get() - left), ([1; 4], 4));
   }
 

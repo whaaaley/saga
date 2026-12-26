@@ -451,7 +451,8 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - Each step's own row is one item. Its fixes, findings and a chapter's sign-off block are items after it.
 - Each row keeps the height it was last measured at. Rows not yet measured take an estimate, which the scrollbar settles from as they come into view.
 - A poll's changes keep the measured heights of the rows it did not change, though drawing the body again builds and lays out the rows in view.
-- The spinners, on the tabs and the active step, and the active chapter's pulsing segment move on one shared clock that advances with every frame the display draws. A spinner makes a whole turn a second.
+- The spinners, on the tabs and the active step, and the active chapter's pulsing segment move on one shared clock, 60 frames a second at most. A display that is not a multiple of that shows them on the frames nearest to it, so 55 a second at 165 Hz. A spinner makes a whole turn a second.
+- They are held to that because the drawing library draws the whole window again for each frame, however little moved. Scrolling, a dialog's fade and a ding still run at the display's own rate.
 - They move so whenever the window can be seen, with or without the focus. A window the desktop hides gets no frames, so nothing in it moves until it shows again.
 - The window asks for the next frame only while something moves. A window with nothing moving in view, or one the desktop hides, draws none.
 - A sidebar or status bar that goes takes its moving marks with it.
