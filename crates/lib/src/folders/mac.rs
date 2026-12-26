@@ -47,6 +47,7 @@ unsafe extern "C" {
 
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
+  fn FSEventsGetCurrentEventId() -> u64;
   fn FSEventStreamCreate(allocator: Ref, callback: Callback, context: *const Context, paths: Ref, since: u64, latency: f64, flags: u32) -> Ref;
   fn FSEventStreamSetDispatchQueue(stream: Ref, queue: Ref);
   fn FSEventStreamStart(stream: Ref) -> u8;
@@ -66,6 +67,8 @@ struct Told {
   folder: PathBuf,
   heard: Arc<Mutex<Vec<Event>>>,
   wake: RawFd,
+  /// The newest change when the watch was placed. A stream still tells some from before it.
+  since: u64,
 }
 
 struct Stream {
@@ -129,6 +132,7 @@ impl Folders {
       folder,
       heard: self.heard.clone(),
       wake: self.wake.as_raw_fd(),
+      since: unsafe { FSEventsGetCurrentEventId() },
     }));
     let context = Context {
       version: 0,
@@ -189,9 +193,10 @@ impl Drop for Folders {
 /// Runs last on the queue, so a stream's own call has ended before what it reads is freed.
 extern "C" fn settled(_: Ref) {}
 
-extern "C" fn tell(_: Ref, told: Ref, count: usize, paths: *const *const c_char, flags: *const u32, _: *const u64) {
+extern "C" fn tell(_: Ref, told: Ref, count: usize, paths: *const *const c_char, flags: *const u32, ids: *const u64) {
   let told = unsafe { &*told.cast::<Told>() };
   let events: Vec<Event> = (0..count)
+    .filter(|at| unsafe { *ids.add(*at) } > told.since)
     .filter_map(|at| {
       let (path, flags) = unsafe { (CStr::from_ptr(*paths.add(at)), *flags.add(at)) };
       event(told, Path::new(OsStr::from_bytes(path.to_bytes())), flags)

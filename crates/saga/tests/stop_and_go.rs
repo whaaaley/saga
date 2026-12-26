@@ -1617,6 +1617,8 @@ mod stopped_by_the_user {
   }
 }
 
+// A Mac starts the program at the path it ran from, so there an update has to leave one.
+#[cfg(not(target_os = "macos"))]
 mod updating {
   use super::*;
 

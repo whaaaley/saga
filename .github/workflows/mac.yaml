@@ -45,6 +45,14 @@ jobs:
       - name: Build
         run: cargo build --locked --keep-going --workspace
 
+      - name: Set up the GNU tools the tests call
+        run: |
+          brew install coreutils util-linux
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix util-linux)/bin" >> "$GITHUB_PATH"
+
       - name: Test
         if: ${{ !cancelled() }}
+        env:
+          TMPDIR: /private/tmp
         run: cargo test --locked --no-fail-fast --workspace
