@@ -60,7 +60,7 @@ impl Watch {
   pub fn stop_if_timed_out(&self, child: &std::process::Child) -> bool {
     let timed_out = past_deadline(self.started, crate::process::now_millis(), self.limit);
     if timed_out {
-      crate::process::stop_group(child.id());
+      crate::process::stop_tree(child.id());
     }
     timed_out
   }
@@ -85,7 +85,7 @@ pub fn wait_for(child: &mut std::process::Child, readers: &[std::thread::JoinHan
       return Ok(Waited { exit: Some(status), used });
     }
     if past_deadline(started, process::now_millis(), limit) {
-      process::stop_group(child.id());
+      process::stop_tree(child.id());
       let used = process::reap(child.id()).map_or_else(|_| process::Used::default(), |(_, used)| used);
       return Ok(Waited { exit: None, used });
     }
@@ -166,6 +166,23 @@ mod tests {
 
     assert!(waited.exit.is_none(), "{:?}", waited);
     assert!(took < std::time::Duration::from_secs(2), "{:?}", took);
+  }
+
+  #[test]
+  fn a_command_past_its_limit_leaves_nothing_behind_in_a_group_of_its_own() {
+    let left = std::env::temp_dir().join(format!("spawn-timeout-{}", std::process::id()));
+    let run = format!("timeout 600 sh -c 'echo $$ > \"{0}\"; exec sleep 600' & until [ -s '{0}' ]; do sleep 0.01; done; timeout 600 sleep 600", left.display());
+
+    let (waited, _) = waited(&run, 1_000);
+    let asleep: u32 = std::fs::read_to_string(&left).unwrap().trim().parse().unwrap();
+    let _ = std::fs::remove_file(&left);
+    let gone = (0..200).any(|_| {
+      std::thread::sleep(std::time::Duration::from_millis(10));
+      crate::process::start_time(asleep).is_none()
+    });
+
+    assert!(waited.exit.is_none(), "{:?}", waited);
+    assert!(gone, "{} still runs", asleep);
   }
 
   const BUSY: &str = "perl -e '$held = q(x) x 80_000_000; 1 while times < 0.3'";

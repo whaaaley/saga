@@ -59,6 +59,7 @@ A command gate is a `command_succeed`, `file_exists`, `file_updated` or `file_se
 
 - A run, as [`saga go`](commands.md#saga-go) states, runs the check itself, under the gate's lock for the whole run.
 - The check runs as its own process group, bounded by `CHECK_TIMEOUT`, set in `crates/saga/src/gates/check.rs`. A timed-out check rejects with `check timed out` rather than counting as a failing exit.
+- A check that times out leaves nothing running: saga stops its group and every process it started, also one that made a group of its own, as `timeout` does. The same holds for a reviewer or a builder past its limit.
 - Every result, pass or fail, goes through the unlock.
 - A check ends when its command exits. saga stops any process the command left running in its group, so a background process never holds the check open.
 - A check can read saga but never change it: every command that writes a saga exits 2 with `a check cannot change a saga` from inside a check.

@@ -560,7 +560,7 @@ pub(crate) fn timer(output: &str, deadline: &str, group: &str, start: &str) -> a
 }
 
 fn stop(group: u32) -> i32 {
-  lib::process::stop_group(group);
+  lib::process::stop_tree(group);
   0
 }
 

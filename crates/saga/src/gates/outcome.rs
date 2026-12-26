@@ -182,7 +182,7 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
         return Ok(());
       }
       for runner in attempt.runner.iter().filter(|runner| process::alive(runner)) {
-        process::stop_group(runner.pid);
+        process::stop_tree(runner.pid);
       }
       (Answer::Reject(format!("{} interrupted", gate_word(attempt.gate))), false)
     }
