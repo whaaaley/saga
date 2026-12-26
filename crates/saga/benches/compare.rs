@@ -45,7 +45,10 @@ fn main() {
   if task == "get" {
     return get(&folder);
   }
-  unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
+  #[cfg(target_os = "linux")]
+  unsafe {
+    libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1)
+  };
   if task == "run" {
     run(&folder)
   } else {

@@ -6411,7 +6411,7 @@ mod fingerprints {
 
     assert_eq!(ended.code, 2, "{}", ended.text);
     assert_eq!(project.read(".saga/state/slow.toml"), "broken");
-    assert!(Path::new(&format!("/proc/{}", pid)).exists());
+    assert!(lib::process::start_time(pid.parse().unwrap()).is_some());
     let _ = Command::new("kill").arg(&pid).status();
     advance.wait().unwrap();
   }
@@ -7438,8 +7438,7 @@ mod gates {
       let listed = Command::new("ps").args(["-eo", "args="]).output().unwrap();
       let started = String::from_utf8_lossy(&listed.stdout).lines().any(|args| args.contains("review-timer") && args.contains(output.to_str().unwrap()));
 
-      let stat = fs::read_to_string(format!("/proc/{}/stat", group.trim())).unwrap();
-      let start = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap().to_string();
+      let start = lib::process::start_time(group.trim().parse().unwrap()).unwrap().to_string();
       let wrong = project.saga(&["review-timer", output.to_str().unwrap(), "0", group.trim(), "1"]);
       let unrecorded = !output.with_extension("timeout").exists();
       let survived = !String::from_utf8_lossy(&Command::new("ps").args(["-eo", "pgid=,stat="]).output().unwrap().stdout)

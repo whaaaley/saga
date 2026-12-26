@@ -1383,7 +1383,7 @@ Decided on 2026-12-02.
 
 [[rule]]
 title = "One window per session"
-paths = ["crates/saga_window/src/linux.rs"]
+paths = ["crates/saga_window/src/desktop/linux.rs"]
 claims = [
   { op = "contains", value = "XDG_RUNTIME_DIR" },
 ]

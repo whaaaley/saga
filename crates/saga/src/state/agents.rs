@@ -434,7 +434,7 @@ fn state_line(record_path: &Path, log: &Path) -> String {
     let outcome = field(&record, "outcome").unwrap_or_default();
     return format!("ended {} {} {}", started, ended, outcome).trim_end().to_string();
   }
-  let alive = field(&record, "pid").is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && PathBuf::from("/proc").join(pid).exists());
+  let alive = field(&record, "pid").and_then(|pid| pid.parse().ok()).is_some_and(|pid| lib::process::start_time(pid).is_some());
   if alive {
     return format!("running {}", started);
   }

@@ -44,7 +44,7 @@ mod hold;
 mod icons;
 mod issues;
 mod keybindings;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod keymap;
 mod layout;
 mod list_rows;

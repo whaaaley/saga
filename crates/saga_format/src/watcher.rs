@@ -1,4 +1,5 @@
 use crate::heard::{Heard, Wanted, changed_agent_logs, changed_projects};
+use lib::folders::{self, Event, Folders};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +11,7 @@ pub fn armed_at(folder: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
 }
 
 pub struct Watcher {
-  descriptor: std::os::fd::OwnedFd,
+  folders: Folders,
   wanted: Vec<(PathBuf, Wanted)>,
   watches: HashMap<i32, PathBuf>,
   pending: Vec<PathBuf>,
@@ -23,28 +24,22 @@ pub struct Watcher {
 
 pub const UNWATCHED_REREAD: std::time::Duration = std::time::Duration::from_secs(2);
 
-type Place = fn(i32, &std::ffi::CStr, u32) -> i32;
+type Place = fn(&mut Folders, &Path) -> std::io::Result<i32>;
 
-fn add_watch(fd: i32, path: &std::ffi::CStr, mask: u32) -> i32 {
-  unsafe { libc::inotify_add_watch(fd, path.as_ptr(), mask) }
+fn add_watch(folders: &mut Folders, folder: &Path) -> std::io::Result<i32> {
+  folders.add(folder, folders::ANY)
 }
-
-const WATCH_MASK: u32 = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MODIFY | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ONLYDIR;
 
 impl std::os::fd::AsRawFd for Watcher {
   fn as_raw_fd(&self) -> i32 {
-    self.descriptor.as_raw_fd()
+    self.folders.as_raw_fd()
   }
 }
 
 impl Watcher {
   pub fn new() -> std::io::Result<Watcher> {
-    use std::os::fd::FromRawFd;
-    let made = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    let raw = Some(made).filter(|made| *made >= 0).ok_or_else(std::io::Error::last_os_error)?;
-    let descriptor = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
     Ok(Watcher {
-      descriptor,
+      folders: Folders::new()?,
       wanted: Vec::new(),
       watches: HashMap::new(),
       pending: Vec::new(),
@@ -86,12 +81,10 @@ impl Watcher {
   }
 
   fn rearm(&mut self) -> Vec<PathBuf> {
-    use std::os::fd::AsRawFd;
     let placements = self.placements();
-    let fd = self.descriptor.as_raw_fd();
     let stale: Vec<i32> = self.watches.iter().filter(|(_, folder)| !placements.contains(folder)).map(|(watch, _)| *watch).collect();
     for watch in stale {
-      unsafe { libc::inotify_rm_watch(fd, watch) };
+      self.folders.remove(watch);
       self.watches.remove(&watch);
     }
     let mut moved = Vec::new();
@@ -101,14 +94,14 @@ impl Watcher {
       if self.watches.values().any(|found| found == folder) || unwatched.contains(folder) {
         continue;
       }
-      let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()) else { continue };
-      let watch = (self.place)(fd, &path, WATCH_MASK);
-      if watch >= 0 {
-        self.watches.insert(watch, folder.clone());
-        continue;
-      }
+      let reason = match (self.place)(&mut self.folders, folder) {
+        Ok(watch) => {
+          self.watches.insert(watch, folder.clone());
+          continue;
+        }
+        Err(reason) => reason,
+      };
       if !self.unwatched.contains(folder) {
-        let reason = std::io::Error::last_os_error();
         eprintln!("warning: cannot watch {}: {}; reading it every {}s instead", folder.display(), reason, UNWATCHED_REREAD.as_secs());
       }
       unwatched.push(folder.clone());
@@ -128,46 +121,14 @@ impl Watcher {
     moved
   }
 
-  fn ready(&self, timeout: std::time::Duration) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut poll = libc::pollfd {
-      fd: self.descriptor.as_raw_fd(),
-      events: libc::POLLIN,
-      revents: 0,
-    };
-    let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
-    unsafe { libc::poll(&mut poll, 1, millis) > 0 }
-  }
-
   fn drain(&mut self) -> Vec<Heard> {
-    use std::os::fd::AsRawFd;
-    let mut heard = Vec::new();
-    let mut buffer = [0u8; 16 * 1024];
-    loop {
-      let read = unsafe { libc::read(self.descriptor.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
-      let Some(length) = usize::try_from(read).ok().filter(|length| *length > 0) else { break };
-      let mut at = 0;
-      let header = std::mem::size_of::<libc::inotify_event>();
-      while at + header <= length {
-        let event: libc::inotify_event = unsafe { std::ptr::read_unaligned(buffer[at..].as_ptr().cast()) };
-        let name_length = event.len as usize;
-        let name_bytes = &buffer[at + header..at + header + name_length];
-        let name = std::str::from_utf8(name_bytes.split(|byte| *byte == 0).next().unwrap_or_default()).unwrap_or_default().to_string();
-        at += header + name_length;
-        if event.mask & libc::IN_Q_OVERFLOW != 0 {
-          heard.push(Heard::Overflow);
-          continue;
-        }
-        let Some(folder) = self.watches.get(&event.wd).cloned() else { continue };
-        if event.mask & (libc::IN_IGNORED | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF) != 0 {
-          self.watches.remove(&event.wd);
-          heard.push(Heard::Lost(folder));
-        } else {
-          heard.push(Heard::Changed { folder, name });
-        }
-      }
-    }
-    heard
+    let watches = &mut self.watches;
+    let told = |event| match event {
+      Event::Overflow => Some(Heard::Overflow),
+      Event::Lost(watch) => watches.remove(&watch).map(Heard::Lost),
+      Event::Changed { watch, name } => watches.get(&watch).map(|folder| Heard::Changed { folder: folder.clone(), name }),
+    };
+    self.folders.drain().into_iter().filter_map(told).collect()
   }
 
   pub fn wait(&mut self, timeout: std::time::Duration) -> Vec<PathBuf> {
@@ -177,7 +138,7 @@ impl Watcher {
     }
     let now = std::time::Instant::now();
     let until_reread = self.reread_at.map_or(timeout, |at| at.saturating_duration_since(now).min(timeout));
-    if !self.ready(until_reread) {
+    if !self.folders.ready(until_reread) {
       if let Some(at) = self.reread_at.filter(|at| *at <= now + timeout) {
         std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
       }
@@ -185,7 +146,7 @@ impl Watcher {
     }
     let mut heard = self.drain();
     let limit = std::time::Instant::now() + WATCH_SETTLE_LIMIT;
-    while std::time::Instant::now() < limit && self.ready(WATCH_SETTLE.min(limit.saturating_duration_since(std::time::Instant::now()))) {
+    while std::time::Instant::now() < limit && self.folders.ready(WATCH_SETTLE.min(limit.saturating_duration_since(std::time::Instant::now()))) {
       heard.extend(self.drain());
     }
     let placements = self.placements();
@@ -284,7 +245,7 @@ mod tests {
     let state = project.join(".saga/state");
     fs::create_dir_all(&state).unwrap();
     let mut watcher = Watcher::new().unwrap();
-    watcher.place = |_, _, _| -1;
+    watcher.place = |_, _| Err(std::io::ErrorKind::StorageFull.into());
     watcher.set([(project.clone(), vec![wanted(&state, None), wanted(&state, Some("plan.toml"))])]);
     let _ = watcher.wait(PATIENCE);
 
@@ -300,7 +261,7 @@ mod tests {
     let state = project.join(".saga/state");
     fs::create_dir_all(&state).unwrap();
     let mut watcher = Watcher::new().unwrap();
-    watcher.place = |_, _, _| -1;
+    watcher.place = |_, _| Err(std::io::ErrorKind::StorageFull.into());
     watcher.set([(project.clone(), vec![wanted(&state, None)])]);
     let _ = watcher.wait(PATIENCE);
 
@@ -420,6 +381,7 @@ mod tests {
     assert_eq!(armed_at(Path::new("/a/b/c"), &|path| path == Path::new("/a")), PathBuf::from("/a"));
   }
 
+  #[cfg(target_os = "linux")]
   #[test]
   fn more_changes_than_the_queue_holds_read_every_project() {
     let scratch = Scratch::new("overflow");
