@@ -8471,6 +8471,45 @@ mod lint {
   }
 
   #[test]
+  fn a_chapter_that_goes_on_past_a_question_before_the_commit_is_named() {
+    let step = |id: &str, more: &str, check: &str| format!("\n[[step]]\nid = \"{id}\"\n{more}prompt = \"Work {id}\"\ncheck = {{ {check} }}\n");
+    let commit = r#"gate = "command_succeed", run = 'test -z "$(git status --porcelain)"'"#;
+    let (work, ask) = ("gate = \"command_succeed\", run = \"true\"", "gate = \"user_review\"");
+    let linted = |steps: &[String]| {
+      let project = Project::new();
+      project.write("sagas/plan.toml", &format!("version = 1\nname = \"Plan\"\n{}", steps.concat()));
+      lint(&project, &["plan"])
+    };
+    let before = linted(&[step("a", "", work), step("ask", "", ask), step("land", "", commit), step("docs", "needs = []\n", work)]);
+    let after = linted(&[step("a", "", work), step("early", "", commit), step("ask", "", ask), step("land", "", commit), step("docs", "needs = []\n", work)]);
+    let behind = linted(&[step("a", "", work), step("ask", "", ask), step("land", "", commit), step("docs", "needs = [\"land\"]\n", work)]);
+
+    let warning = "warning: step 4: it goes on while step 2 waits for the user, before the commit at step 3; commit the work before step 2\n";
+    assert_eq!(before.stdout, format!("{}{}", warning, HINT));
+    assert_eq!([after.stdout, behind.stdout], [HINT, HINT]);
+  }
+
+  #[test]
+  fn the_first_question_still_open_with_its_work_uncommitted_is_the_one_named() {
+    let step = |more: &str, check: &str| format!("\n[[step]]\n{more}prompt = \"Work\"\ncheck = {{ {check} }}\n");
+    let commit = r#"gate = "command_succeed", run = 'test -z "$(git status --porcelain)"'"#;
+    let (work, ask) = ("gate = \"command_succeed\", run = \"true\"", "gate = \"user_review\"");
+    let of = |steps: &[String]| format!("version = 1\nname = \"Plan\"\n{}", steps.concat());
+    let (safe, answered) = (Project::new(), Project::new());
+
+    safe.write("sagas/plan.toml", &of(&[step("", commit), step("", ask), step("", work), step("", ask), step("", commit), step("needs = []\n", work)]));
+    let safe = lint(&safe, &["plan"]);
+    answered.write("sagas/plan.toml", &of(&[step("", ask), step("", commit)]));
+    let ran = [&["start", "plan"][..], &["go"], &["accept"]].map(|args| answered.saga(args).code);
+    let longer = answered.read("sagas/plan.toml") + &step("needs = []\n", work);
+    answered.write("sagas/plan.toml", &longer);
+    let answered = lint(&answered, &["plan"]);
+
+    let warning = "warning: step 6: it goes on while step 4 waits for the user, before the commit at step 5; commit the work before step 4\n";
+    assert_eq!([safe.stdout, answered.stdout], [format!("{warning}{HINT}"), String::from(HINT)], "{ran:?}");
+  }
+
+  #[test]
   fn a_held_step_is_still_linted() {
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_exists", path = "PLAN.md" }"#));

@@ -385,14 +385,37 @@ saga = "screens"
 
 - `needs = ["<id>", ...]` names earlier top-level entries by their written ids, and `needs = []` needs nothing.
 - An entry without `needs` needs the entry before it in file order. That is derived from the file on every read, so inserting an entry between two makes it the later one's need.
-- Neither form changes the order the run takes.
+- A written `needs` lets an entry go on while an earlier one waits for the user, as below. Otherwise neither form changes the order the run takes.
 - `needs` is part of the saga's hash, as [Noticing an edit](#noticing-an-edit) states.
 
 The order of the work:
 
-- A run always takes the first entry in file order that has not passed, and never skips one to reach a later entry, but for one whose [`when`](#when) says there is nothing to do. An entry has passed once every step of it has passed or was skipped, and a saga is complete only when every entry has passed.
-- Everything before the active entry has passed, so an entry's needs, which name only earlier ones, have passed by the time the run reaches it.
+- A run takes the first entry in file order that has not passed. It skips one only when its [`when`](#when) says there is nothing to do, and goes on past one only while it waits for the user. An entry has passed once every step of it has passed or was skipped, and a saga is complete only when every entry has passed.
+- Apart from a question the run went on past, everything before the active entry has passed. An entry's needs name only earlier ones, so they have passed by the time the run reaches it.
 - The run still checks an entry's needs as the entry starts. Should one not have passed, it stops there for the agent with `stop: entry <id> needs <name>, which has not passed`. It starts no gate, counts no failure and never moves past the entry, and `saga go` checks the needs again.
+
+### Going on past a question
+
+A step for the user can wait for hours. Work that has nothing to do with it needn't:
+
+```toml
+[[step]]
+id = "pictures"
+label = "Show the pictures"
+saga = "demo"
+
+[[step]]
+label = "Faster start"
+saga = "performance"
+needs = []
+```
+
+- While a `user_review` step waits, the run goes on with the first later entry that writes a `needs` of its own whose entries have all passed. One that writes none waits, so a saga without `needs` runs as it always did.
+- The question stays open for the user the whole time, and the agent still has one step at a time. Its block names the question in a `meanwhile:` line.
+- An `accept` or `reject` given meanwhile is kept, and taken up once the entry that went on has ended. With no answer by then, the run goes on with the next free entry, or else stops at the question again.
+- Only one question is passed at a time. A second one, a failed check, a rejected review, `saga stop` and the user's own stop all stop the run as ever.
+- Files may change while the user looks at them, so commit the work before the step that asks. `saga lint` warns when an entry would go on past a question before the commit that follows it.
+- `SAGA_STATE` goes by the entries' order in the file and by their needs, whichever ran first.
 
 What is refused, with exit 2:
 

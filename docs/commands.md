@@ -537,6 +537,7 @@ A block holds these lines, each only when it applies:
 | `running: check`, `running: build`, `running: review` or `running: when` | a gate, or a step's [`when`](sagas.md#when), runs, followed by ` (pauses after it)` once `saga stop` was given, or ` (stops after it, by the user)` once the user stopped it |
 | `stop: <what>` | why it stopped, as below |
 | `id: <id>` | the sign-off's id, on a stop for the user, then each line of its `detail` indented two spaces: `left to the user: <reason>` on a step the reviewer left to them, and none on any other |
+| `meanwhile: step <k> waits for the user: <title> (<id>)` | a question the run [went on past](sagas.md#going-on-past-a-question), or how it was answered |
 | `prompt:` and `check:` | those of the active step or fix |
 | `finding: <k>. <text>` | one for each open finding, then the `skipped: ` and `second opinion failed: ` lines [Skipped findings](#skipped-findings) states |
 
@@ -632,6 +633,7 @@ The numbers come from the system as the command ends, so measuring slows nothing
 | `    done     <title>` | a fix, under the active step while on one, its label `done`, `active` or `locked` padded to eight characters |
 | `    stop     <what>` | under a stopped step, as the short block words it |
 | `    asks     <kind> <id>` | under a step that waits for the user |
+| `  waiting <n>. <title>` | a step whose question the run [went on past](sagas.md#going-on-past-a-question), until the user answers it |
 | `chapter <k>: <label>` | heads each labeled chapter, `<k>` its chapter number |
 | `    began <epoch ms>` | right after the `chapter` line, when the chapter's first step became active, kept by the chapter's entry id so an edit elsewhere never moves it |
 | `    needs <m>, <j>` | after a `chapter` line, when its entry writes a nonempty `needs` |
@@ -789,6 +791,7 @@ What comes back:
 - Without `--id` they answer the one question waiting in the project. With several they exit 2 with `several sagas wait for the user: name one with --id`, then one line for each, `<id> <name>: sign-off: <title>`.
 - Each takes saga's lock, does what [Stops](#stops) states in one state write, removes the request file and exits 0. It never runs a gate itself, so a press returns at once. After an Accept the window [carries on](#after-an-accept-saga-go---saga-name---carry-on).
 - The reason is one line. A missing or blank one exits 2 with `a reject needs its reason`, and one holding a newline or other control character with `a reject reason must be one line with no control characters`.
+- An answer to a question the run [went on past](sagas.md#going-on-past-a-question) is kept: it prints `accepted step <n>, taken up once this chapter ends`, or `rejected step <n>: <reason>, taken up once this chapter ends`, and the next answer to it is refused.
 - With nothing waiting both exit 2 with `nothing waits for the user`, and with an id whose question has gone, with `request <id> is stale: the window shows the current one`.
 
 Each prints one of these lines, then the saga's block:
@@ -809,7 +812,7 @@ warning: step 1: an empty file at greet.sh passes; check what it must hold, such
 | Exit | When |
 | --- | --- |
 | 0 | no check is weak, and no edit breaks the run |
-| 1 | a check is weak |
+| 1 | a check is weak, or an entry goes on past a question too early |
 | 2 | an `error:` line printed, the saga file is missing or invalid, or it was given no argument or more than one |
 
 - It needs no started saga, never runs a check, and writes nothing. Its argument is resolved as `saga start` resolves one, and includes are spliced in.
@@ -827,6 +830,7 @@ Weak checks:
 - Each warning is one line on standard output, `warning: step <n>: <reason>; <suggestion>`, numbered as `saga status` numbers steps. A fix is written `step <n> fix <k>`. They come in step order with a step's fixes right after it, any newline in a path written as a space.
 - When a saga of that name was started from the same file, lint leaves out each step its run has passed, since a passed step can no longer be edited.
 - The `run` of a `command_succeed` or `agent_build` check is read as text split on whitespace into words, each word's surrounding single or double quotes removed and a trailing `;` dropped from the last.
+- An entry that would [go on past a question](sagas.md#going-on-past-a-question) before the commit that follows the question gets `it goes on while step <k> waits for the user, before the commit at step <m>; commit the work before step <k>`. A step whose `run` holds `git status --porcelain` counts as a commit.
 - A `run` that starts with `!` is never weak, since a negated check inverts what an empty file gives.
 - `wc -l` counts when it is followed by the end, whitespace or a character that is not a letter, digit or `-`. It is matched on the text before any word split, so a pipeline, a redirect and a command substitution such as `$(ls out | wc -l)` match alike. Any other `output` than `"0"` refuses what an empty file prints.
 - Other forms that count files or test freshness, such as `test "$(ls out | wc -l)" -gt 0` beside other words, are warned on only when they hold `wc -l`. Any other is left to review.

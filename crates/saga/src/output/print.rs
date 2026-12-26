@@ -4,7 +4,7 @@ use crate::gates::{outcome, router};
 use crate::output::message::{self, Block, Guide, Message};
 use crate::output::texts::{ASKED_HINT, COMPLETE_HINT};
 use crate::progression::machine::{self, Decision, Stop};
-use crate::progression::types::{Judged, Refused, State, Stopped};
+use crate::progression::types::{Judged, Refused, Reply, State, Stopped};
 use crate::requests::question::{self, Question};
 use crate::state::store;
 use std::fmt::Arguments;
@@ -186,6 +186,7 @@ impl Shown<'_> {
       stop: self.stop_words(seen)?,
       id: seen.question.as_ref().map(|question| question.id.clone()),
       detail: seen.question.iter().flat_map(|question| question.detail.lines()).map(String::from).collect(),
+      meanwhile: self.meanwhile(),
       prompt: working.map(|chapter| chapter.prompt.clone()),
       check: working.map(|chapter| router::describe(&chapter.check, chapter.by_user)),
       findings: findings.map(|(index, finding)| (index + 1, finding.text.clone())).collect(),
@@ -193,6 +194,19 @@ impl Shown<'_> {
       no_opinion: judged.and_then(|judged| judged.failed.clone()),
       guide,
       ..Block::default()
+    })
+  }
+
+  fn meanwhile(&self) -> Option<String> {
+    let aside = self.state.aside.as_ref()?;
+    let step = machine::aside_step(self.saga, &aside.active);
+    Some(match &aside.reply {
+      Some(Reply::Accepted) => format!("step {} was accepted, taken up once this chapter ends", step),
+      Some(Reply::Rejected { .. }) => format!("step {} was rejected, taken up once this chapter ends", step),
+      None => {
+        let question = question::aside(self.name, self.saga, self.state)?;
+        format!("step {} waits for the user: {} ({})", step, question.title, question.id)
+      }
     })
   }
 

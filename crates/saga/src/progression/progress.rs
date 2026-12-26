@@ -1,6 +1,6 @@
 use crate::format::saga::{Chapter, Entry, Saga, When};
 use crate::progression::editing;
-use crate::progression::types::{Active, Attempt, Began, Finding, Gate, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
+use crate::progression::types::{Active, Aside, Attempt, Began, Finding, Gate, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
 use crate::requests::pin;
 use lib::process::Identity;
 
@@ -137,7 +137,7 @@ pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> 
     return Ok(reopen(saga, stored, position, entry));
   }
   let deciding_on = |active: &&Active| deciding.is_none_or(|id| id == active.entry);
-  if let Some(problem) = stored.active.iter().filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
+  if let Some(problem) = stored.active.iter().chain(aside(&stored)).filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
     return Err(anyhow::Error::msg(problem));
   }
 
@@ -153,7 +153,7 @@ pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
   let lengthened = stored.passed.iter().filter_map(|passed| lengthened(saga, passed));
   let mut found: Vec<String> = lengthened.filter_map(|entry| append_break(saga, stored, entry)).collect();
   found.extend(order_break(saga, stored));
-  found.extend(stored.active.iter().filter_map(|active| active_break(saga, stored, active)));
+  found.extend(stored.active.iter().chain(aside(stored)).filter_map(|active| active_break(saga, stored, active)));
   found.extend(editing::disturbed(saga, stored));
   found
 }
@@ -164,7 +164,8 @@ fn lengthened(saga: &Saga, passed: &Passed) -> Option<usize> {
 }
 
 fn has_begun(stored: &State, id: &str) -> bool {
-  is_worked_past(stored, id) || is_active(stored, id)
+  let ahead = stored.ahead.iter().any(|ahead| ahead == id);
+  !ahead && (is_worked_past(stored, id) || is_active(stored, id))
 }
 
 fn order_break(saga: &Saga, stored: &State) -> Option<String> {
@@ -211,6 +212,7 @@ pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> St
   }
   State {
     began,
+    reply: None,
     active: Some(fresh_active(saga, entry, inner)),
     checkpoint: None,
     ..state
@@ -313,7 +315,48 @@ pub(crate) fn unmet(saga: &Saga, state: &State) -> Option<String> {
   Some(format!("entry {} needs {}, which has not passed", entry.id, need))
 }
 
+pub(crate) fn aside(state: &State) -> Option<&Active> {
+  state.aside.as_ref().map(|aside| &aside.active)
+}
+
+/// The first chapter after `past` that says itself what it needs, all of it passed. One that says nothing waits for the chapter above it.
+fn free(saga: &Saga, state: &State, past: &str) -> Option<usize> {
+  let at = saga.entries.iter().position(|entry| entry.id == past)?;
+  let opens = |entry: &Entry| entry.written && !is_worked_past(state, &entry.id) && entry.needs.iter().all(|need| is_worked_past(state, need));
+  saga.entries[at + 1..].iter().position(opens).map(|after| at + 1 + after)
+}
+
+fn open_ahead(saga: &Saga, state: State, entry: usize) -> State {
+  let mut state = place(saga, state, entry, 0);
+  state.ahead.push(saga.entries[entry].id.clone());
+  state
+}
+
+/// Goes on with a free chapter while the question it stopped at stays open for the user.
+pub(crate) fn go_past(saga: &Saga, state: State) -> Option<State> {
+  let asking = state.active.clone().filter(|_| state.aside.is_none())?;
+  let entry = free(saga, &state, &asking.entry)?;
+  let aside = Aside {
+    active: asking,
+    answers: state.answers,
+    reply: None,
+  };
+  Some(open_ahead(saga, State { aside: Some(aside), ..state }, entry))
+}
+
 pub(crate) fn open_next(saga: &Saga, state: State) -> State {
+  let mut state = state;
+  if let Some(aside) = state.aside.take() {
+    if let Some(entry) = free(saga, &state, &aside.active.entry).filter(|_| aside.reply.is_none()) {
+      return open_ahead(saga, State { aside: Some(aside), ..state }, entry);
+    }
+    return State {
+      active: Some(aside.active),
+      reply: aside.reply,
+      checkpoint: None,
+      ..state
+    };
+  }
   match saga.entries.iter().position(|entry| !is_worked_past(&state, &entry.id)) {
     Some(entry) => place(saga, state, entry, 0),
     None => finish(state),
@@ -341,6 +384,18 @@ pub(crate) fn on_fix(saga: &Saga, active: &mut Active, fixing: Option<usize>) {
 pub(crate) fn asks_user(saga: &Saga, state: &State) -> bool {
   let chapter = saga.chapter.get(state.at(saga)).filter(|_| !state.complete());
   chapter.is_some_and(|chapter| chapter.by_user) && !stands_in(saga, state) && pending(saga, state).is_none()
+}
+
+/// The state as it stood at the question the saga went on past, while the user has not answered it.
+pub(crate) fn left_waiting(saga: &Saga, state: &State) -> Option<State> {
+  let aside = state.aside.as_ref().filter(|aside| aside.reply.is_none())?;
+  let standing = State {
+    active: Some(aside.active.clone()),
+    answers: aside.answers,
+    run: state.run,
+    ..State::default()
+  };
+  asks_user(saga, &standing).then_some(standing)
 }
 
 pub(crate) fn stands_in(saga: &Saga, state: &State) -> bool {

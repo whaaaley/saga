@@ -4,6 +4,7 @@ use crate::progression::machine::{self, Decision, Ready, Stop};
 use crate::progression::run::{Acted, Driver};
 use crate::progression::types::{State, Stopped};
 use crate::requests::question;
+use crate::state::signed;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Manner {
@@ -89,6 +90,15 @@ impl<G: Gates> Driver for Live<'_, G> {
     if decision == Decision::Stop(Stop::Asks) && state.stopped().is_none() {
       let (state, events) = machine::asked(&saga, state);
       self.gates.write(guard, self.name, state, events)?;
+      return self.decide();
+    }
+    if decision == Decision::Stop(Stop::Asks)
+      && let Some(applied) = machine::past_question(&saga, &state)?
+    {
+      if let Some(index) = machine::passed_by(&saga, &state, &applied.state).filter(|_| state.reply.is_some()) {
+        signed::keep(self.name, &saga, &applied.state, index);
+      }
+      self.gates.write(guard, self.name, applied.state, applied.events)?;
       return self.decide();
     }
     self.decided = Some((guard, saga, state));

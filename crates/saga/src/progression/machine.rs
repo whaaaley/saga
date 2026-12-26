@@ -9,8 +9,8 @@ use crate::progression::next::{self, Count, Settled, Verdict};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
 use crate::progression::passing::{self, Passing};
 use crate::progression::progress;
-pub(crate) use crate::progression::progress::{breaks, index_of, is_skipped, is_worked_past, passed_by, pending, place_of, settle, settle_for, since, why_skipped, with_attempt, with_phase, without_attempt};
-use crate::progression::types::{Attempt, State, Stopped};
+pub(crate) use crate::progression::progress::{breaks, index_of, is_skipped, is_worked_past, left_waiting, passed_by, pending, place_of, settle, settle_for, since, why_skipped, with_attempt, with_phase, without_attempt};
+use crate::progression::types::{Active, Aside, Attempt, Reply, State, Stopped};
 use crate::requests::question;
 
 pub(crate) enum Event {
@@ -20,6 +20,15 @@ pub(crate) enum Event {
   Reviewed { answer: Answer, cap: usize },
   Accepted,
   Rejected { about: String, reason: String },
+}
+
+impl From<Reply> for Event {
+  fn from(reply: Reply) -> Event {
+    match reply {
+      Reply::Accepted => Event::Accepted,
+      Reply::Rejected { about, reason } => Event::Rejected { about, reason },
+    }
+  }
 }
 
 pub(crate) struct Applied {
@@ -183,6 +192,44 @@ pub(crate) fn asked(saga: &Saga, state: State) -> (State, Vec<String>) {
   let failures = state.failures();
   let event = format!("Step {} waits for the user: sign-off: {}", index + 1, saga.chapter[index].title);
   (stopped(state, failures, Stopped::SignOff), vec![event])
+}
+
+/// Past a question of the user: takes up the reply they gave while the saga went on, or else goes on with a chapter that needs nothing from it.
+pub(crate) fn past_question(saga: &Saga, state: &State) -> anyhow::Result<Option<Applied>> {
+  if let Some(reply) = state.reply.clone() {
+    let state = State { reply: None, ..state.clone() };
+    return Progression::new(saga, state).apply(Event::from(reply)).map(Some);
+  }
+  let asking = state.at(saga) + 1;
+  Ok(progress::go_past(saga, state.clone()).map(|state| {
+    let gone_on = format!("Went on to step {} while step {} waits for the user", state.at(saga) + 1, asking);
+    let (state, asks) = asked(saga, state);
+    Applied {
+      events: std::iter::once(gone_on).chain(asks).collect(),
+      ..silent(state)
+    }
+  }))
+}
+
+pub(crate) fn aside_step(saga: &Saga, aside: &Active) -> usize {
+  index_of(saga, &aside.entry, aside.inner).unwrap_or_default() + 1
+}
+
+/// Keeps the user's reply to a question the saga went on past, until the chapter it went on with has ended.
+pub(crate) fn replied(saga: &Saga, state: State, reply: Reply) -> Applied {
+  let step = state.aside.as_ref().map_or(0, |aside| aside_step(saga, &aside.active));
+  let said = match &reply {
+    Reply::Accepted => format!("accepted step {}", step),
+    Reply::Rejected { reason, .. } => format!("rejected step {}: {}", step, reason),
+  };
+  let aside = state.aside.map(|aside| Aside { reply: Some(reply), ..aside });
+  let line = format!("{}, taken up once this chapter ends", said);
+  let event = format!("Answered by the user: {}", said);
+  Applied {
+    state: State { aside, ..state },
+    line,
+    events: vec![event],
+  }
 }
 
 fn stuck(number: usize, why: &str) -> String {

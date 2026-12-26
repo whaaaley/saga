@@ -114,6 +114,7 @@ pub(crate) struct Current {
   pub(crate) running: Option<String>,
   pub(crate) stop: Option<String>,
   pub(crate) question: Option<String>,
+  pub(crate) meanwhile: Option<String>,
   pub(crate) detail: Vec<String>,
   pub(crate) prompt: String,
   pub(crate) check: String,
@@ -382,6 +383,7 @@ pub(crate) fn parse_chapter_line(line: &str) -> Option<ChapterLine> {
     "passed" => Label::Passed,
     "active" => Label::Active,
     "locked" => Label::Locked,
+    "waiting" => Label::Waiting,
     "skipped" => Label::Skipped,
     _ => return None,
   };
@@ -502,6 +504,7 @@ pub(crate) fn parse_current(text: &str) -> Option<Current> {
       "id" => id = Some(value),
       "prompt" => current.prompt = value,
       "check" => current.check = value,
+      "meanwhile" => current.meanwhile = Some(value),
       "finding" => current.open.push(value),
       "next" => current.next = value,
       _ => {}
@@ -527,8 +530,14 @@ fn place_number(place: &str, after: &str) -> Option<usize> {
   rest[..digits].parse().ok()
 }
 
+/// The step the saga stands at. One that waits for the user while the saga goes on past it is not that step.
+pub(crate) fn active_place(chapters: &[ChapterLine]) -> Option<usize> {
+  let first = |label: Label| chapters.iter().position(|chapter| chapter.label == label);
+  first(Label::Active).or_else(|| first(Label::Waiting))
+}
+
 pub(crate) fn active_number(status: &Status, complete: bool) -> usize {
-  let active = status.chapters.iter().find(|chapter| matches!(chapter.label, Label::Active | Label::Waiting));
+  let active = active_place(&status.chapters).map(|place| &status.chapters[place]);
   match active {
     Some(chapter) if !complete => chapter.number,
     _ => status.chapters.len() + 1,
@@ -536,10 +545,11 @@ pub(crate) fn active_number(status: &Status, complete: bool) -> usize {
 }
 
 pub(crate) fn restarted(before: &View, after: &View) -> bool {
-  let (View::Saga { status: was, state: was_state, .. }, View::Saga { status, state, .. }) = (before, after) else {
+  let (View::Saga { status: was, .. }, View::Saga { status, .. }) = (before, after) else {
     return false;
   };
-  status.name != was.name || active_number(status, state.complete()) < active_number(was, was_state.complete())
+  let past = |status: &Status| status.chapters.iter().filter(|chapter| chapter.label.past()).count();
+  status.name != was.name || past(status) < past(was)
 }
 
 pub(crate) fn ago(seconds: u64) -> String {
@@ -1316,6 +1326,39 @@ mod tests {
   #[test]
   fn a_step_starting_to_wait_on_the_user_is_no_restart() {
     assert!(!restarted(&fixtures::polled(AT_2, ON_2), &fixtures::asking("sign-off: Show it")));
+  }
+
+  const ASIDE: &str = "Plan\n  passed  1. Build it\n  waiting 2. Show it\n  locked  3. Ship it\n  active  4. Write the docs\n";
+
+  #[test]
+  fn the_active_step_is_the_one_worked_on_while_an_earlier_one_waits_for_the_user() {
+    let status = parse_status(ASIDE);
+
+    assert_eq!((active_number(&status, false), status.chapters[1].label.clone()), (4, Label::Waiting));
+  }
+
+  #[test]
+  fn a_question_taken_up_again_is_no_restart_and_a_saga_begun_again_is_one() {
+    let current = |step: usize| format!("Plan: stopped at step {step} of 4, for the agent\nprompt: Go on\ncheck: file a.txt\nnext: work\n");
+    let ahead = fixtures::polled(ASIDE, &current(4));
+    let taken_up = fixtures::polled("Plan\n  passed  1. Build it\n  active  2. Show it\n  locked  3. Ship it\n  passed  4. Write the docs\n", &current(2));
+    let again = fixtures::polled("Plan\n  active  1. Build it\n  locked  2. Show it\n  locked  3. Ship it\n  locked  4. Write the docs\n", &current(1));
+
+    assert_eq!((restarted(&ahead, &taken_up), restarted(&taken_up, &again)), (false, true));
+  }
+
+  #[test]
+  fn a_question_the_saga_went_on_past_is_still_asked_and_the_band_names_it() {
+    let current = |said: &str| format!("Plan: stopped at step 4 of 4, for the agent\nmeanwhile: {said}\nprompt: Write the docs\ncheck: file a.txt\nnext: work\n");
+    let open = current("step 2 waits for the user: Show it (to them) (91b7)");
+    let answered = current("step 2 was accepted, taken up once this chapter ends");
+
+    let asked = sign_off::sign_off("plan", &fixtures::polled(ASIDE, &open), &[]).map(|asked| (asked.number, asked.title, asked.id));
+    assert_eq!(asked, Some((2, String::from("Show it (to them)"), String::from("91b7"))));
+    assert_eq!(sign_off::sign_off("plan", &fixtures::polled(ASIDE, &answered), &[]), None);
+    let rows = |text: &str| sign_off::band(parse_current(text).as_ref(), &[], Some(Mark::File));
+    assert_eq!(rows(&answered)[2], (String::from("meanwhile"), String::from("step 2 was accepted, taken up once this chapter ends")));
+    assert_eq!(rows(&open)[2], (String::from("meanwhile"), String::from("step 2 waits for the user: Show it (to them)")));
   }
 
   #[test]

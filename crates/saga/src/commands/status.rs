@@ -200,7 +200,12 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) -> anyhow::Result<()> {
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   let mut passed = Vec::new();
   for entry in &saga.entries {
-    let reached = state.active.iter().find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
+    let reached = state
+      .active
+      .iter()
+      .chain(state.aside.iter().map(|aside| &aside.active))
+      .find(|active| active.entry == entry.id)
+      .map_or(0, |active| active.inner);
     let count = if machine::is_worked_past(state, &entry.id) { entry.count } else { reached };
     passed.extend(entry.first..entry.first + count);
   }
@@ -306,6 +311,7 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
     .collect();
   for entry in &saga.entries {
     let active = state.active.as_ref().filter(|active| active.entry == entry.id);
+    let aside = state.aside.as_ref().filter(|aside| aside.active.entry == entry.id && aside.reply.is_none());
     if let Some(label) = &entry.milestone {
       milestones += 1;
       println!("milestone {}: {}", milestones, label);
@@ -338,6 +344,7 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
         _ if why.is_some() => "skipped",
         _ if passed.contains(&index) => "passed",
         Some(found) if inner == found.inner => "active",
+        _ if aside.is_some_and(|aside| aside.active.inner == inner) => "waiting",
         _ => "locked",
       };
       println!("  {:<7} {}. {}{}", label, index + 1, chapter.title, round_suffix(saga, state, index, label));

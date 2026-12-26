@@ -232,6 +232,8 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 | `Paused at step <n>` | `saga stop`, once the pause takes hold |
 | `Stopped by the user at step <n>` | `saga stop --hold`, once the stop takes hold |
 | `Resumed at step <n>` | the `saga go` that lifts the pause, or a `saga resume` |
+| `Went on to step <m> while step <n> waits for the user` | a run [going on past a question](sagas.md#going-on-past-a-question) |
+| `Answered by the user: accepted step <n>` or `rejected step <n>: <reason>` | an answer to such a question, kept until the entry that went on has ended |
 | `Saga complete` | any command that completes the saga |
 | `Saga restarted: <name>` | any `start` that replaces a started saga of that name: `--force` over one not complete, or a plain `start` over a complete one |
 
@@ -338,6 +340,7 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 | `Stopped by you, 5m ago` | two upright bars, muted | you stopped it. Nothing about it is amber or red, since it neither asks nor is stuck |
 
 - The words are muted at all three places and in every state. The icon and the tab's fill carry the color.
+- While a saga goes on past a question, its tab reads `Waits for you` and pulses, and its question can be answered as at any other time. The step stays amber in the list, and the active step is the one the agent works on. The band's last row, `meanwhile`, names the question. Once you have answered, it reads `step <n> was accepted, taken up once this chapter ends`, or `was rejected`, and the tab tells of the agent again.
 - A log line that already begins with those words doesn't end in them too.
 - A complete saga, a preview and one the window can't read have no such words. A tab with a bell keeps its bell.
 - The words are looked at once a second. The tab bar is drawn again for them only when a tab's own words changed, so most seconds draw no tab.

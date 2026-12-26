@@ -1,7 +1,7 @@
 use crate::Outcome;
 use crate::commands::status;
 use crate::format::include;
-use crate::format::saga::{Check, Saga};
+use crate::format::saga::{Chapter, Check, Saga};
 use crate::output::print;
 use crate::progression::machine;
 use crate::state::store;
@@ -34,6 +34,7 @@ pub(crate) fn warnings(saga: &Saga, passed: &[usize]) -> Vec<String> {
   let mut warnings: Vec<String> = Vec::new();
   for (index, chapter) in saga.chapter.iter().enumerate().filter(|(index, _)| !passed.contains(index)) {
     let number = index + 1;
+    warnings.extend(uncommitted(saga, index, passed));
     if let Some(warning) = weakness(&chapter.check) {
       warnings.push(format!("warning: step {}: {}", number, warning));
     }
@@ -44,6 +45,39 @@ pub(crate) fn warnings(saga: &Saga, passed: &[usize]) -> Vec<String> {
     }
   }
   warnings.into_iter().map(|warning| warning.replace('\n', " ")).collect()
+}
+
+fn commits(chapter: &Chapter) -> bool {
+  matches!(&chapter.check, Check::Command { run, .. } if run.contains("git status --porcelain"))
+}
+
+/// Warns on a chapter that goes on past an open question before the work the question is about is committed.
+fn uncommitted(saga: &Saga, index: usize, passed: &[usize]) -> Option<String> {
+  let at = saga.entries.iter().position(|entry| entry.first == index && entry.written)?;
+  let needed = needed(saga, at);
+  let free = saga.entries[..at].iter().filter(|entry| !needed.contains(&entry.id.as_str()));
+  let asks = |step: &usize| saga.chapter[*step].by_user && !passed.contains(step);
+  let commits = |step: &usize| commits(&saga.chapter[*step]);
+  let mut questions = free.flat_map(|entry| entry.first..entry.first + entry.count).filter(asks);
+  let (question, commit) = questions.find_map(|question| {
+    let safe = question.checked_sub(1).as_ref().is_some_and(commits);
+    (question + 1..index).find(commits).filter(|_| !safe).map(|commit| (question + 1, commit + 1))
+  })?;
+  let step = index + 1;
+  Some(format!(
+    "warning: step {step}: it goes on while step {question} waits for the user, before the commit at step {commit}; commit the work before step {question}"
+  ))
+}
+
+/// Every entry the one at `at` needs, whether it names it or a need of its own does.
+fn needed(saga: &Saga, at: usize) -> Vec<&str> {
+  let mut found: Vec<&str> = saga.entries[at].needs.iter().map(String::as_str).collect();
+  for entry in saga.entries[..at].iter().rev() {
+    if found.contains(&entry.id.as_str()) {
+      found.extend(entry.needs.iter().map(String::as_str));
+    }
+  }
+  found
 }
 
 pub(crate) fn weakness(check: &Check) -> Option<String> {
