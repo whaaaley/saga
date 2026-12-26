@@ -322,7 +322,7 @@ fn saga_views() -> Vec<State> {
   ]
 }
 
-fn tab(name: &str, detail: &str, state: TabState) -> Tab {
+fn tab(name: &str, state: TabState) -> Tab {
   let glance = match state {
     TabState::Running => Some("Reviewing step 7"),
     TabState::Working => Some("Working on step 12, 2m ago"),
@@ -334,7 +334,6 @@ fn tab(name: &str, detail: &str, state: TabState) -> Tab {
   Tab {
     glance: glance.map(String::from),
     name: String::from(name),
-    detail: String::from(detail),
     state,
     since_ding: None,
     waiting: false,
@@ -420,17 +419,17 @@ fn bar(tabs: Vec<Tab>, shown: impl Into<Option<usize>>) -> AnyElement {
 fn tab_bars() -> Vec<State> {
   let states = || {
     vec![
-      tab("csv-export", "6/10", TabState::Running),
-      tab("parser", "saga", TabState::Working),
-      tab("themes", "saga", TabState::Quiet),
-      tab("signing", "saga", TabState::Waits),
-      tab("import", "saga", TabState::Paused),
-      tab("release", "12/12", TabState::Complete),
-      tab("crush", "3/9", TabState::Bell),
-      tab("tweaks", "refused", TabState::Problem),
+      tab("csv-export", TabState::Running),
+      tab("parser", TabState::Working),
+      tab("themes", TabState::Quiet),
+      tab("signing", TabState::Waits),
+      tab("import", TabState::Paused),
+      tab("release", TabState::Complete),
+      tab("crush", TabState::Bell),
+      tab("tweaks", TabState::Problem),
     ]
   };
-  let many = || (1..=9).map(|number| tab(&format!("saga-window-chapter-{}", number), "4/9", TabState::Running)).collect();
+  let many = || (1..=9).map(|number| tab(&format!("saga-window-chapter-{}", number), TabState::Running)).collect();
   vec![
     state("Running shown, complete, bell and problem", COLUMN, None, move |_, _| bar(states(), 0)),
     state("The log shown", COLUMN, None, move |_, _| bar(states(), None)),

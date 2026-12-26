@@ -332,12 +332,12 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 ### Tabs
 
 - The tab bar always shows, across the whole window and above both sidebars, as `.saga/design/tab-bar-2.png` draws. So opening or closing a sidebar never moves a tab.
-- It holds [`Log`](#the-log), then the tabs. There is a tab for each started saga, holding its state icon, the saga's `name`, and its project's folder name once more than one project is watched. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
+- It holds [`Log`](#the-log), then the tabs. There is a tab for each started saga, holding its state icon and the saga's `name`, and nothing after the name. The switcher, Ctrl+P, names each saga's project folder too. The saga file's name stands in until the saga has been read, or when it cannot be read or its `name` is empty. A preview's tab keeps `preview: ` and the file's name. `--saga` and the saved tab order go by the file's name.
 - The shown tab is filled `#1C1F23` and every other tab has no fill. A hovered tab is filled `#16191C`. Every tab's name is in the text color, and the line under it is smaller and muted, whatever the saga does. Only the icon and the fill tell one state from another. All names have one weight, so no tab changes width.
 - A saga started while the window is open gains a tab on the next poll. Clicking a tab shows that saga.
 - The X on a tab closes it for that window. It shows at all times: no button in the window hides until it is hovered. The last tab never closes, so it has none.
 - No tab grows wider than 240px, so a long name fades out and leaves the others their room.
-- Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name and folder name fade out at the tab's edge, while its icon and X keep their size.
+- Once the tabs are wider than the window, every tab shrinks to share the bar's width. Its name fades out at the tab's edge, while its icon and X keep their size.
 - A tab keeps `TAB_NAME_MIN` for its name, in `crates/saga_window/src/components/tabs.rs`, so its start can be read. Once every tab is down to that, the tab bar scrolls sideways, so tabs never overlap. They fade out at an edge of the bar they run past: at the right until the last tab is in view, and at the left once the bar is scrolled.
 - The bar scrolls to bring the shown tab whole into view when that tab becomes shown, moves or changes its width, or the bar does. Scrolling the bar by hand otherwise leaves it where you put it.
 - The bar keeps 8px on every side of its 32px tabs.

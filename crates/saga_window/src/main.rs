@@ -1413,17 +1413,10 @@ impl SagaWindow {
       };
       let glance = glance.map(|glance| glance.text);
       glances.push(glance.clone());
-      let (name, detail) = tabs::saga_tab(&tab, self.states.get(&tab).and_then(|project| project.view.as_ref()), self.watching.len());
+      let name = tabs::saga_tab(&tab, self.states.get(&tab).and_then(|project| project.view.as_ref()));
       let since_ding = self.dings.get(&tab).map(|at| at.elapsed());
       let waiting = self.states.get(&tab).is_some_and(tabs::waits_on_user);
-      tabs.push(Tab {
-        name,
-        detail,
-        glance,
-        state,
-        since_ding,
-        waiting,
-      });
+      tabs.push(Tab { name, glance, state, since_ding, waiting });
     }
     self.glances = glances;
     let window = cx.entity();

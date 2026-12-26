@@ -202,13 +202,11 @@ pub(crate) fn listed(text: &str) -> Vec<Listed> {
   found
 }
 
-pub(crate) fn saga_tab(tab: &SagaTab, view: Option<&View>, watched: usize) -> (String, String) {
-  let folder = if watched > 1 { tab_name(&tab.project) } else { String::new() };
-  let name = match view {
+pub(crate) fn saga_tab(tab: &SagaTab, view: Option<&View>) -> String {
+  match view {
     Some(View::Saga { status, .. }) if !status.name.is_empty() && crate::unstarted::previewed(&tab.saga).is_none() => status.name.clone(),
     _ => tab.saga.clone(),
-  };
-  (name, folder)
+  }
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -1134,7 +1132,7 @@ mod tests {
   fn a_tab_shows_its_saga_s_own_name() {
     let view = fixtures::polled("Ship the window\n  active  1. Ship it\n", "Ship the window: running step 1 of 1\n");
 
-    assert_eq!(super::saga_tab(&plan_tab(), Some(&view), 1), (String::from("Ship the window"), String::new()));
+    assert_eq!(super::saga_tab(&plan_tab(), Some(&view)), "Ship the window");
   }
 
   #[test]
@@ -1145,21 +1143,16 @@ mod tests {
       ..plan_tab()
     };
 
-    assert_eq!(super::saga_tab(&tab, Some(&view), 1).0, "preview: plan");
+    assert_eq!(super::saga_tab(&tab, Some(&view)), "preview: plan");
   }
 
   #[test]
   fn a_tab_shows_the_file_name_until_its_saga_has_one() {
     let unnamed = fixtures::polled("\n  active  1. Ship it\n", ": running step 1 of 1\n");
 
-    let names = [None, Some(&super::View::NotFound), Some(&unnamed)].map(|view| super::saga_tab(&plan_tab(), view, 1).0);
+    let names = [None, Some(&super::View::NotFound), Some(&unnamed)].map(|view| super::saga_tab(&plan_tab(), view));
 
     assert_eq!(names, ["plan", "plan", "plan"]);
-  }
-
-  #[test]
-  fn a_tab_adds_its_project_folder_with_several_projects_watched() {
-    assert_eq!(super::saga_tab(&plan_tab(), None, 2), (String::from("plan"), String::from("saga")));
   }
 
   #[test]

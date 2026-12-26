@@ -8,9 +8,7 @@ use crate::icons::{BELL_PATH, CHECKED_PATH, CLOCK_PATH, LOG_PATH, ROBOT_PATH, WA
 use crate::style;
 use crate::style::{AMBER, ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
 use crate::tabs::bar_shown;
-use gpui::{
-  AnyElement, App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, Window, div, px, rgb, svg,
-};
+use gpui::{AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
 use std::rc::Rc;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -28,7 +26,6 @@ pub enum TabState {
 
 pub struct Tab {
   pub name: String,
-  pub detail: String,
   pub glance: Option<String>,
   pub state: TabState,
   pub since_ding: Option<std::time::Duration>,
@@ -178,12 +175,6 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
     .gap_2()
     .h_full();
   for (index, tab) in tabs.into_iter().enumerate() {
-    let label = format!("{}  {}", tab.name, tab.detail);
-    let detail = HighlightStyle {
-      color: Some(rgb(MUTED).into()),
-      ..HighlightStyle::default()
-    };
-    let text = StyledText::new(label.clone()).with_highlights([(tab.name.len()..label.len(), detail)]);
     let looks = TabFillInput {
       shown: Some(index) == shown,
       bell: matches!(tab.state, TabState::Bell),
@@ -205,7 +196,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       Some(shade) => fade::trailing_pulse(text, shade, hovered.clone()),
       None => fade::trailing(text, Fill { background, hovered: hovered.clone() }),
     };
-    let name = faded(text.into_any_element()).text_color(rgb(TEXT));
+    let name = faded(tab.name.into_any_element()).text_color(rgb(TEXT));
     let words = div().flex().flex_col().min_w(px(0.));
     let words = match tab.glance {
       Some(glance) => {
@@ -354,7 +345,6 @@ mod tests {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       let tab = |name: &str| Tab {
         name: String::from(name),
-        detail: String::new(),
         glance: None,
         state: TabState::Running,
         since_ding: None,
@@ -362,7 +352,7 @@ mod tests {
       };
       let tabs = tab_bar(TabBarInput {
         log: log_closed(),
-        tabs: vec![tab(&"Export every report to CSV ".repeat(8)), tab("Export")],
+        tabs: vec![tab(&"Export every report to CSV ".repeat(8)), tab("Export reports")],
         shown: Some(0),
         scroll: ScrollHandle::new(),
         on_show: Rc::new(|_, _, _| {}),
@@ -407,7 +397,6 @@ mod tests {
       self.drawn.set(self.drawn.get() + 1);
       let waits = Tab {
         name: self.name.clone(),
-        detail: String::new(),
         glance: None,
         state: TabState::Unstarted,
         since_ding: None,
@@ -480,7 +469,6 @@ mod tests {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
       let tab = |_| Tab {
         name: String::from("Export"),
-        detail: String::new(),
         glance: Some(String::from("Checking step 2")),
         state: TabState::Paused,
         since_ding: None,
