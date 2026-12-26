@@ -9,7 +9,7 @@ use crate::output::message::{self, Message, OpinionBrief, ReviewBrief};
 use crate::progression::machine;
 use crate::progression::types::{Attempt, Gate, Judged, Raised, Receipt, Skipped, State, Vote};
 use crate::requests::request;
-use crate::state::agents::Log;
+use crate::state::agents::{self, Log};
 use crate::state::{history, runners, store};
 use anyhow::Context;
 use std::collections::HashSet;
@@ -110,7 +110,7 @@ struct Reviewing<'a> {
 }
 
 fn run_log(job: &Reviewing) -> Log {
-  Log::begin(job.name, "reviewer", job.number, job.title, Some(&job.id), job.counted.clone(), false)
+  Log::begin(job.name, agents::REVIEWER, job.number, job.title, Some(&job.id), job.counted.clone(), false)
 }
 
 fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launched: Launched) -> anyhow::Result<()> {
@@ -225,7 +225,7 @@ fn second_opinion(job: &Reviewing, attempt: usize, unsure: &[Raised]) -> anyhow:
     failed: Some(String::from(why)),
   };
   let id = keys::fresh_id()?;
-  let log = Log::begin(job.name, "second-opinion", job.number, job.title, Some(&id), job.counted.clone(), false);
+  let log = Log::begin(job.name, agents::SECOND_OPINION, job.number, job.title, Some(&id), job.counted.clone(), false);
   let output = reviewing_folder(job.name)?.join(format!("second-{}.out", attempt));
   let launched = fresh_folder(&review_folder(job.name)?.join("second")).and_then(|session| launch(job.reviewer, &session, &log, &output));
   let opinion = match launched {

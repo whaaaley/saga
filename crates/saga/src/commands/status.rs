@@ -7,7 +7,7 @@ use crate::output::texts::NO_SAGA;
 use crate::progression::machine::{self, Decision, Stop};
 use crate::progression::types::{Finding, Judged, State};
 use crate::requests::question;
-use crate::state::agents::Count;
+use crate::state::agents::Spent;
 use crate::state::{agents, history, owners, signed, store};
 use crate::{Outcome, usage};
 use anyhow::Context;
@@ -71,19 +71,25 @@ fn view_words(names: &[String], view: View) -> anyhow::Result<Vec<&'static str>>
       View::Blocks => print::print_block(shown.block(&seen)?),
       View::Steps => print_steps(&shown, &seen)?,
       View::Marks => print_marks(&saga, name)?,
-      View::Tokens => print_tokens(&saga, name),
+      View::Tokens => print_tokens(&shown),
     }
     words.push(word(&seen.decision));
   }
   Ok(words)
 }
 
-fn print_tokens(saga: &Saga, name: &str) {
-  let numbering = |(entry, inner, round, new, cached): Count| Some((machine::index_of(saga, &entry, inner)? + 1, round, new, cached));
-  let mut numbered: Vec<(usize, usize, u64, u64)> = agents::tokens(name).into_iter().filter_map(numbering).collect();
-  numbered.sort_unstable();
-  for (step, round, new, cached) in numbered {
-    println!("{} {} {} {}", step, round, new, cached);
+fn print_tokens(shown: &Shown) {
+  let (saga, state) = (shown.saga, shown.state);
+  let under_way = state.running().as_ref().map(|_| (state.at(saga) + 1, state.rejected() + 1));
+  let runs = agents::runs(shown.name);
+  let numbered = runs.iter().filter_map(|run| {
+    let (entry, inner) = run.place();
+    Some((machine::index_of(saga, entry, inner)? + 1, run))
+  });
+  let mut numbered: Vec<(usize, &Spent)> = numbered.filter(|(step, run)| under_way != Some((*step, run.round())) || !run.said_nothing()).collect();
+  numbered.sort_by_key(|(step, run)| (*step, run.round(), run.agent()));
+  for (step, run) in numbered {
+    println!("{} {} {} {} {} {}", step, run.round(), run.agent(), run.new, run.cached, run.model.as_deref().unwrap_or("unknown"));
   }
 }
 

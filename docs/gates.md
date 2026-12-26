@@ -284,7 +284,7 @@ A failed second opinion never skips anything:
 
 In the log and the sidebar:
 
-- The agent log heads it `second-opinion step <n>: <title>` and `run: started <epoch ms> second-opinion round <r>`. Its tokens count in that round.
+- The agent log heads it `second-opinion step <n>: <title>` and `run: started <epoch ms> second-opinion round <r>`. Its tokens count in that round, apart from the reviewer's.
 - The sidebar draws it in the round of the review it follows, named `second opinion`, with its own bar reading `second opinion / <s> of <n> stand` and, under it, each finding it found wrong with its reason. Its JSON line is never drawn as text.
 - Under the output of the run that decided it, saga writes one line for each skipped finding, `saga: skipped: <finding>: <reason>`, and `saga: second opinion failed: <why>` when it failed. The reviewer's own answer above keeps each finding whole.
 
@@ -366,7 +366,7 @@ When it is emptied:
 | `saga: <text>` | a line saga adds itself |
 
 The round comes from the state. A follow-up writes the round of the review it follows up, and a check or builder of a step with no review `round 1`.
-No line saga writes names an agent or a model, since it knows neither. An agent can [say which model it is](#the-model) itself.
+No line saga writes there names a model, since only the agent knows it. An agent can [say which model it is](#the-model) itself.
 
 A check after a builder run is no run of its own. It writes no head or `run:` lines, only its `tool:`, `tool+` and `tool exit` lines after the builder's last line and before the builder's `run: ended` line. The builder's round so holds the check that decided it, its outcome and duration staying the build's.
 
@@ -407,9 +407,13 @@ A reviewer or builder can report what it spent, by printing one line that is a J
   - The session id is one word, on a line before the total. A total without one is only logged.
 - Saga parses it with serde_json against one schema: `tokens` holds those four keys and no other, each a whole number of at least 0, and the object holds nothing else. Any other line, a malformed one included, is only logged.
 - It adds them to the token count of the step's round under way, the round `saga status` prints. Saga keeps that in the saga's state for every run and follow-up of the round and never empties it. A check or builder run of a step with no review counts as round 1.
-- `saga status --saga <name> --tokens` prints one line per round that reported tokens, `<n> <round> <new> <cached>`, in step order and then round order, so a passed step keeps every round's count. It prints nothing for a saga none of whose runs reported any, and exits as `saga status` does.
+- `saga status --saga <name> --tokens` prints one line for each agent in each round, `<n> <round> <agent> <new> <cached> <model>`, in step order and then round order, so a passed step keeps every round's. It exits as `saga status` does.
+  - `<agent>` is `reviewer`, `second-opinion` or `builder`, each counted apart. A follow-up adds to the line of the agent it follows up.
+  - `<model>` is the last one the agent [named](#the-model), its spaces kept, or `unknown` when it named none.
+  - A reviewer and a second opinion always have a line, `0 0` when they reported no tokens. A builder has one once it reported tokens or a model.
+  - A round still running has no line until its agent reports either.
 - `--tokens` takes no other flag beside `--saga`, and a bare `--tokens` exits 2 with the usage.
-- The window's step list shows each round's count beside that round's `round <k>` label under the step's title, as `<new> new, <cached> cached`. It is in the palette's faint color, one step dimmer than the label's muted color and never faded by opacity.
+- The window's step list shows each round's count beside that round's `round <k>` label under the step's title, after its [reviewer](#the-model), as `<new> new, <cached> cached`. It is in the palette's faint color, one step dimmer than the label's muted color and never faded by opacity.
 - Each number is written in thousands as `84k`, millions as `1.2M` past a million, or billions as `1.2B` past a billion. A round that reported none shows no count.
 
 ### The model
@@ -421,9 +425,14 @@ A reviewer or builder can say which model it is, by printing one line that is a 
 ```
 
 - It goes on a line of its own, anywhere before the answer, since saga reads the last line as the answer.
-- Saga logs it as printed and does nothing else with it. The window shows the reviewer's at the [run log's foot](window.md#run-log), and nowhere else.
+- Saga logs it as printed and keeps it for the round, since the reviewer can change between two rounds. `saga status --tokens` prints it.
+- The window's step list names each round's reviewer beside its label, and the run log under each review's [result](#the-result-bar) and at its [foot](window.md#run-log). A review that named no model reads `unknown reviewer`, never left out.
 - `model` is a string that isn't blank, and the object holds nothing else. Any other line is the agent's text.
-- An agent that can't tell its model prints no such line.
+- An agent that can't tell its model prints no such line. The command that starts it can print the line first, as `codex` needs, whose output names no model:
+
+  ```toml
+  hooks.read = "echo '{\"model\": \"<model>\"}'; via codex --read-only --model <model>"
+  ```
 
 ## How the sidebar draws a run
 
@@ -456,6 +465,7 @@ The window's sidebar draws the agent log, one round after another. [Run log](win
 ### The result bar
 
 - A round's `saga: ` lines draw under a bar reading `Result / <verdict>`, the verdict from the round's `run: ended` outcome, red when rejected or escalated and green when approved. The round's tokens and then its duration are at the bar's right. In a narrow run log the verdict and the duration stay whole, 16px from the tokens, whose end fades out.
+- The first line under the bar of a review or a second opinion says who gave it, `by <model>`, or `by an unknown reviewer` when it [named none](#the-model).
 - The tokens line, a line that [names a model](#the-model) and the `run:` lines are not drawn as text, and a round still running has no bar.
 - A line of the round that is a JSON object with a `verdict` of `approve`, `reject` or `escalate` is never drawn as text, however many times the round printed it. A line that does not parse as such an object draws as the agent's text.
 

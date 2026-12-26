@@ -114,6 +114,7 @@ impl Log {
       verdict: None,
       ended: None,
       tokens: None,
+      model: None,
       ..round.clone()
     };
     let spaced = self.entries.iter().any(|entry| matches!(entry, Entry::Round(..)));
@@ -186,6 +187,7 @@ fn result(round: &Round, said: Vec<String>) -> AnyElement {
   let bar = div().flex().items_center().h(px(RESULT_HEIGHT)).pt(px(1.)).px(px(EDGE)).bg(rgb(LINE));
   let bar = bar.text_size(px(MONO_SIZE)).line_height(px(MONO_SIZE * LINE_RATIO));
   let bar = bar.child(verdict).child(facts);
+  let said: Vec<String> = agent_output::reviewed_by(round).into_iter().chain(said).collect();
   let lines = (!said.is_empty()).then(|| div().flex().flex_col().px(px(EDGE)).py_2().children(said.into_iter().map(|line| printed_line(line, MUTED))));
   div().bg(rgb(BAND)).child(bar).children(lines).children(round.verdict.as_ref().and_then(verdict_view)).into_any_element()
 }
@@ -780,6 +782,7 @@ mod tests {
       started: 0,
       ended: None,
       tokens: None,
+      model: None,
       items: Vec::new(),
       result: Vec::new(),
       verdict: None,
@@ -825,7 +828,7 @@ mod tests {
     struct Shown(Seen);
     impl Render for Shown {
       fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let mut ended = round(2, Some("reviewer"));
+        let mut ended = round(2, Some("builder"));
         ended.ended = Some((1_000, String::from("approved")));
         div().flex().flex_col().child(result(&ended, Vec::new())).child(marker(self.0.clone()))
       }
@@ -1410,6 +1413,14 @@ mod tests {
 
       assert_eq!(names, [true, false], "{:?}", other.entries.entries);
     }
+  }
+
+  #[gpui::test]
+  fn the_foot_names_no_older_reviewer_once_a_review_ended_without_a_name(cx: &mut gpui::TestAppContext) {
+    let one = ran("reviewer", &[&named("one")]);
+    let silent = ran("reviewer", &["Reading.", "run: ended 2 approved"]);
+
+    assert_eq!(["one", "unknown"].map(|model| foot(&[&one], &silent, model, 448., cx).1.is_some()), [false, true]);
   }
 
   #[gpui::test]

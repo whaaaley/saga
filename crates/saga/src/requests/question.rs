@@ -28,8 +28,8 @@ pub(crate) fn decision(saga: &Saga, state: &State) -> Decision {
 }
 
 pub(crate) fn failed_times(failures: usize, why: &str) -> String {
-  let times = if failures == 1 { String::from("once") } else { format!("{} times", failures) };
-  format!("failed {}: {}", times, why.lines().next().unwrap_or_default())
+  let times = if failures == 1 { String::from("failed once") } else { format!("failed {} times, the last", failures) };
+  format!("{}: {}", times, why.lines().next().unwrap_or_default())
 }
 
 pub(crate) fn of(name: &str, saga: &Saga, state: &State) -> Option<Question> {
@@ -93,6 +93,6 @@ mod tests {
   #[test]
   fn a_capped_title_counts_its_failures_and_gives_the_last_ones_first_line() {
     assert_eq!(failed_times(1, "exit 1\nmore"), "failed once: exit 1");
-    assert_eq!(failed_times(5, "exit 1"), "failed 5 times: exit 1");
+    assert_eq!(failed_times(5, "exit 1"), "failed 5 times, the last: exit 1");
   }
 }

@@ -1350,7 +1350,7 @@ mod editing {
 
     let go = project.saga(&["go"]);
 
-    has(&go.text, "stop: stuck: failed 2 times: ");
+    has(&go.text, "stop: stuck: failed 2 times, the last: ");
   }
 
   #[test]
@@ -2188,6 +2188,8 @@ mod evidence {
     has(&log, " second-opinion round 1\n");
     has(&log, "\nsaga: skipped: quoted.txt:1: one (harm: high, rule: it works): the second reviewer: line 4 checks it\nrun: ended ");
     has(&log, " 2 of 3 stand\n");
+    let runs = project.saga(&["status", "--saga", "ship", "--tokens"]);
+    assert_eq!(runs.text, "1 1 reviewer 0 0 unknown\n1 1 second-opinion 0 0 unknown\n");
   }
 
   #[test]
@@ -2441,7 +2443,7 @@ mod a_when {
     go(&project);
     let capped = go(&project);
 
-    has(&capped.text, "stop: stuck: failed 2 times: `exit 3` exited with exit status: 3, expected 0\n");
+    has(&capped.text, "stop: stuck: failed 2 times, the last: `exit 3` exited with exit status: 3, expected 0\n");
   }
 
   #[test]

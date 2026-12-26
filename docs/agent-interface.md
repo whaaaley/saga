@@ -151,7 +151,7 @@ next: tell the user why it is stuck, then stop; run saga go once you have their 
 At the round cap the line reads:
 
 ```text
-stop: stuck: failed 5 times: exit status: 101, expected 0
+stop: stuck: failed 5 times, the last: exit status: 101, expected 0
 ```
 
 ### 6. The user answers in the window (wake through `saga go --session`)
@@ -481,11 +481,11 @@ Needs `--saga`. Prints the absolute path of each `.png` in `.saga/design/` or `.
 
 #### `saga status --saga <name> --tokens`
 
-One line per review round that reported tokens: step, round, new tokens, cached tokens. Exit as `status`.
+One line for each agent in each round: step, round, agent, new tokens, cached tokens, and the model it named or `unknown`. Exit as `status`.
 
 ```text
-2 1 127364 5358362
-2 2 130186 5777624
+2 1 reviewer 127364 5358362 claude-fable-5-2
+2 2 reviewer 130186 5777624 claude-fable-5-2
 ```
 
 #### `saga status --saga <name> --costs`

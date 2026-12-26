@@ -307,9 +307,10 @@ The reason is always the command itself, with any line breaks as spaces.
 
 - The findings show indented under their step, the active one and every passed one alike, so a review with findings reads as issues being answered, and a passed step shows how it got through review.
 - Each finding has its own state icon, an open circle for an open one and a check for an answered one.
-- Each round has a muted label in the same checklist, always shown, reading as `saga status --steps` heads the round, `round <k>`, or `round <k> / user` for one the user rejected. That round's tokens sit beside the label, and the row's right column holds only its gate, as `.saga/design/stacked-meta.png` draws.
+- Each round has a muted label in the same checklist, always shown, reading as `saga status --steps` heads the round, `round <k>`, or `round <k> / user` for one the user rejected. Beside the label come the model that reviewed and that round's tokens, as [The model](gates.md#the-model) states, which wrap under it where the window is narrow. The row's right column holds only its gate.
 - The findings come under the label, then the fixes that ran in answer to the round, placed as `.saga/design/round-rows.png` draws and colored as `.saga/design/round-rows.md` lists.
 - Answered findings are in the passed green. The fixes the agent ran are in blue, so its work on the findings reads apart from what passed: a done fix with its check, and the running fix with the active step's spinner. A fix not yet started is muted.
+- A second opinion has a label of its own under its round's, `second opinion`, with its model and its tokens.
 - A round whose review gave no finding shows a row `no findings` under its label, with the passed check and in the passed green as an answered finding draws, as `.saga/design/no-findings-row.png` draws. The window works it out from the round having no finding, never asking the reviewer. The round's token count stays beside the label.
 - A round's skipped findings fold into one muted row under its findings, `<n> skipped`, which a click opens to show each with its reason, muted, and closes again. A round whose only findings were skipped keeps its `no findings` row above it.
 

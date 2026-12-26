@@ -33,8 +33,28 @@ pub(crate) struct ChapterLine {
   pub(crate) steps: Vec<Step>,
   pub(crate) mark: Option<Mark>,
   pub(crate) running: bool,
-  pub(crate) tokens: Vec<(usize, (u64, u64))>,
+  pub(crate) runs: Vec<Ran>,
   pub(crate) milestone: Option<(usize, String)>,
+}
+
+/// What one agent did in one round of a step, as `saga status --tokens` prints it.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Ran {
+  pub(crate) round: usize,
+  pub(crate) agent: String,
+  pub(crate) tokens: (u64, u64),
+  pub(crate) model: Option<String>,
+}
+
+impl Ran {
+  pub(crate) fn second(&self) -> bool {
+    self.agent == "second-opinion"
+  }
+
+  pub(crate) fn who(&self) -> Option<&str> {
+    let reviews = self.second() || self.agent == "reviewer";
+    self.model.as_deref().or(reviews.then_some("unknown reviewer"))
+  }
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -209,16 +229,17 @@ pub(crate) fn view(status: Run, current: Run, marks: Run) -> View {
   }
 }
 
-pub(crate) fn round_tokens(chapter: &ChapterLine, heading: &str) -> Option<(u64, u64)> {
-  let round: usize = heading.strip_prefix("round ")?.split(' ').next()?.parse().ok()?;
-  chapter.tokens.iter().find(|(number, _)| *number == round).map(|(_, counts)| *counts)
-}
-
-pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, usize, (u64, u64))> {
+pub(crate) fn parse_runs(text: &str) -> Vec<(usize, Ran)> {
   let read = |line: &str| {
-    let words: Vec<&str> = line.split(' ').collect();
-    let [step, round, new, cached] = words[..] else { return None };
-    Some((step.parse().ok()?, round.parse().ok()?, (new.parse().ok()?, cached.parse().ok()?)))
+    let words: Vec<&str> = line.splitn(6, ' ').collect();
+    let [step, round, agent, new, cached, model] = words[..] else { return None };
+    let ran = Ran {
+      round: round.parse().ok()?,
+      agent: String::from(agent),
+      tokens: (new.parse().ok()?, cached.parse().ok()?),
+      model: (model != "unknown").then(|| String::from(model)),
+    };
+    Some((step.parse().ok()?, ran))
   };
   text.lines().filter_map(read).collect()
 }
@@ -226,11 +247,10 @@ pub(crate) fn parse_tokens(text: &str) -> Vec<(usize, usize, (u64, u64))> {
 pub(crate) fn with_tokens(view: View, tokens: Run) -> View {
   let View::Saga { mut status, current, state } = view else { return view };
   if let Ok((_, text)) = output(tokens) {
-    let counted = parse_tokens(&text);
+    let runs = parse_runs(&text);
     for chapter in &mut Arc::make_mut(&mut status).chapters {
-      let mut rounds: Vec<(usize, (u64, u64))> = counted.iter().filter(|(number, ..)| *number == chapter.number).map(|(_, round, counts)| (*round, *counts)).collect();
-      rounds.sort_by_key(|(round, _)| *round);
-      chapter.tokens = rounds;
+      chapter.runs = runs.iter().filter(|(number, _)| *number == chapter.number).map(|(_, ran)| ran.clone()).collect();
+      chapter.runs.sort_by_key(|ran| ran.round);
     }
   }
   View::Saga { status, current, state }
@@ -401,7 +421,7 @@ pub(crate) fn chapter_line(label: Label, number: &str, title: String, rounds: us
     steps: Vec::new(),
     mark: None,
     running: false,
-    tokens: Vec::new(),
+    runs: Vec::new(),
     milestone: None,
   })
 }
@@ -569,6 +589,7 @@ pub(crate) fn active_mark(status: &Status, complete: bool) -> Option<Mark> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::fixtures::ran;
   use crate::fixtures::{AT_2, AT_3, CURRENT, GROUPED, ON_2, ON_3, ROUNDS_STATUS, STATUS};
   use crate::go_to::{centered_line, placement};
   use crate::tabs::Lifecycle;
@@ -627,7 +648,10 @@ mod tests {
 
   #[test]
   fn token_lines_read_each_count_by_step_and_round() {
-    assert_eq!(parse_tokens("2 1 4000 100000\nbad\n2 4000 100000\n5 2 1 2\n"), vec![(2, 1, (4000, 100000)), (5, 2, (1, 2))]);
+    let text = "2 1 reviewer 4000 100000 a model\nbad\n2 1 4000 100000\n5 2 second-opinion 1 2 unknown\n";
+
+    let named = vec![(2, ran(1, "reviewer", (4000, 100000), Some("a model"))), (5, ran(2, "second-opinion", (1, 2), None))];
+    assert_eq!(parse_runs(text), named);
   }
 
   #[test]
@@ -647,25 +671,25 @@ mod tests {
       stdout: String::new(),
       stderr: String::new(),
     };
-    let tokens = Run::Exited {
+    let runs = Run::Exited {
       code: 1,
-      stdout: String::from("1 2 20 200\n1 1 10 100\n"),
+      stdout: String::from("1 2 reviewer 20 200 two\n1 1 reviewer 10 100 one\n"),
       stderr: String::new(),
     };
 
-    let View::Saga { status, .. } = with_tokens(view(status, current, marks), tokens) else { panic!("no saga view") };
+    let View::Saga { status, .. } = with_tokens(view(status, current, marks), runs) else { panic!("no saga view") };
 
-    assert_eq!(status.chapters[0].tokens, vec![(1, (10, 100)), (2, (20, 200))]);
-    assert_eq!(status.chapters[1].tokens, vec![]);
+    assert_eq!(status.chapters[0].runs, vec![ran(1, "reviewer", (10, 100), Some("one")), ran(2, "reviewer", (20, 200), Some("two"))]);
+    assert_eq!(status.chapters[1].runs, vec![]);
   }
 
   #[test]
-  fn a_round_heading_carries_its_own_rounds_count() {
-    let mut line = chapter_line(Label::Passed, "4", String::from("Review it"), 3).expect("a line");
-    line.tokens = vec![(1, (6_000, 1_200_000)), (3, (2_000, 632_000))];
+  fn only_a_reviewer_that_names_no_model_is_an_unknown_one() {
+    let who = |agent: &str, model: Option<&str>| ran(1, agent, (0, 0), model).who().map(String::from);
 
-    let found = [round_tokens(&line, "round 1"), round_tokens(&line, "round 2"), round_tokens(&line, "round 3")];
-    assert_eq!(found, [Some((6_000, 1_200_000)), None, Some((2_000, 632_000))]);
+    assert_eq!([who("reviewer", Some("m")), who("builder", Some("m"))], [(); 2].map(|()| Some(String::from("m"))));
+    assert_eq!([who("reviewer", None), who("second-opinion", None)], [(); 2].map(|()| Some(String::from("unknown reviewer"))));
+    assert_eq!(who("builder", None), None);
   }
 
   #[test]
@@ -760,7 +784,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
-          tokens: Vec::new(),
+          runs: Vec::new(),
           milestone: None,
         },
         ChapterLine {
@@ -774,7 +798,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
-          tokens: Vec::new(),
+          runs: Vec::new(),
           milestone: None,
         },
         ChapterLine {
@@ -788,7 +812,7 @@ mod tests {
           steps: Vec::new(),
           mark: None,
           running: false,
-          tokens: Vec::new(),
+          runs: Vec::new(),
           milestone: None,
         },
       ]
