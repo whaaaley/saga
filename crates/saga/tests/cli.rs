@@ -5425,7 +5425,7 @@ mod other_tools {
     "  let mut command = Command::new(\"sh\");\n  match start {\n    Start::Now => command.args([\"-c\", run]).stdin(Stdio::null()),\n    Start::Released => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\"\").as_str(), \"sh\", run]).stdin(Stdio::piped()),\n    Start::ReleasedWithNoInput => command.args([\"-c\", RELEASED_THEN.replace(\"{run}\", \"exec sh -c \\\"$1\\\" < /dev/null\").as_str(), \"sh\", run]).stdin(Stdio::piped()),",
     "  let mut found = Vec::new();\n  if let Ok(executable) = std::env::current_exe() {\n    found.push(executable.with_file_name(\"saga-window\"));\n  }\n  found.push(PathBuf::from(\"saga-window\"));\n  for program in found {\n    if let Ok(status) = Command::new(program)",
     "    let Ok(program) = std::env::current_exe() else { return };\n    let _ = Command::new(program)",
-    "  let mut command = std::process::Command::new(\"/proc/self/exe\");",
+    "  let mut command = std::process::Command::new(lib::process::this_program().context(\"cannot find the running saga\")?);",
     "  let mut command = Command::new(\"git\");\n  command.args([\"--no-optional-locks\", \"-c\", \"core.quotePath=false\"]).args(args).current_dir(folder);",
   ];
 
@@ -6419,7 +6419,7 @@ mod fingerprints {
 
     assert_eq!(ended.code, 2, "{}", ended.text);
     assert_eq!(project.read(".saga/state/slow.toml"), "broken");
-    assert!(Path::new(&format!("/proc/{}", pid)).exists());
+    assert!(lib::process::start_time(pid.parse().unwrap()).is_some());
     let _ = Command::new("kill").arg(&pid).status();
     advance.wait().unwrap();
   }
@@ -7446,8 +7446,7 @@ mod gates {
       let listed = Command::new("ps").args(["-eo", "args="]).output().unwrap();
       let started = String::from_utf8_lossy(&listed.stdout).lines().any(|args| args.contains("review-timer") && args.contains(output.to_str().unwrap()));
 
-      let stat = fs::read_to_string(format!("/proc/{}/stat", group.trim())).unwrap();
-      let start = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap().to_string();
+      let start = lib::process::start_time(group.trim().parse().unwrap()).unwrap().to_string();
       let wrong = project.saga(&["review-timer", output.to_str().unwrap(), "0", group.trim(), "1"]);
       let unrecorded = !output.with_extension("timeout").exists();
       let survived = !String::from_utf8_lossy(&Command::new("ps").args(["-eo", "pgid=,stat="]).output().unwrap().stdout)
@@ -15558,6 +15557,8 @@ mod editing {
       assert!(project.read("plans/real.toml").contains("id = \"c1\""), "{}", project.read("plans/real.toml"));
     }
 
+    // A Mac refuses to make such a folder.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_saga_linked_into_a_folder_whose_name_is_not_utf_8_is_stamped_where_it_lies() {
       use std::os::unix::ffi::OsStrExt;

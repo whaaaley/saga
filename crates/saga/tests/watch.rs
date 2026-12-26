@@ -2,7 +2,6 @@ mod left;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
@@ -397,6 +396,8 @@ fn a_project_that_is_no_folder_is_refused() {
   assert!(!place.socket().exists());
 }
 
+// A Mac's disk refuses such a name.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_name_that_is_not_utf_8_is_told_as_the_folder_alone() {
   let place = Place::new();
@@ -405,7 +406,7 @@ fn a_name_that_is_not_utf_8_is_told_as_the_folder_alone() {
   watch.ask(&format!("watch {}", folder.display()));
   watch.settle(&place.at("probe"));
 
-  fs::write(folder.join(std::ffi::OsStr::from_bytes(b"a\xff")), "").unwrap();
+  fs::write(folder.join(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"a\xff")), "").unwrap();
 
   watch.until(&format!("changed {}\t", folder.display()));
 }

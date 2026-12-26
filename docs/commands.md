@@ -448,7 +448,12 @@ How it runs a gate:
 
 - Each gate is an attempt of its own with its own one-time id. Saga takes its lock to decide and issue the attempt in one write, and again to settle it, and never holds the lock while the gate runs.
 - A gate already running in another process reads as in flight. A run meeting it starts nothing, releases the lock and waits on its end, so two drivers never act on the same idle step.
-- While it waits, a run watches `.saga/state/` with inotify, and the folder of that gate's lease files for one being closed, which tells it at once that the gate's run or reviewer has ended. It decides again on the next change or after `IN_FLIGHT_LIMIT`, in `crates/saga/src/commands/go.rs`, whichever comes first, so a missed event never stalls it. When the watch cannot be placed it sleeps `RUNNING_POLL`, in the same file, and decides again.
+- While it waits, a run watches `.saga/state/` and the folder of that gate's lease files, with inotify, on a Mac with FSEvents.
+  On Linux a lease file being closed tells it at once that the gate's run or reviewer has ended.
+  FSEvents never tells of a closed file, so a Mac finds that out when it next looks.
+  It decides again on the next change or after `IN_FLIGHT_LIMIT`, in `crates/saga/src/commands/go.rs`, whichever comes first, so a missed event never stalls it.
+  On a Mac that limit is shorter, so it looks more often.
+  When the watch cannot be placed it sleeps `RUNNING_POLL`, in the same file, and decides again.
 - A run's stop is written from the state the run decided on, read under the same lock as the decision and never from a read after it. A press landing after the run released the lock changes nothing it prints.
 
 #### After an Accept: `saga go --saga <name> --carry-on`
@@ -459,7 +464,7 @@ The window runs it once an Accept has passed a step, and after a [Resume](#saga-
 
 - `saga go --session <id>`, which the harness's Stop hook runs in the background, drives the same way but answers nothing. It never reruns a gate whose stop the agent has not answered with `saga go`, and never lifts a pause.
 - It waits while every saga it drives waits for the user, is paused or has a stop it has already reported, and at least one waits for the user or was stopped by them. An answer that changes the state makes it drive again.
-- Each time it begins to sleep it prints `waiting for the user` on standard output, its watch already in place, then sleeps on `.saga/state/` and the press stream with inotify.
+- Each time it begins to sleep it prints `waiting for the user` on standard output, its watch already in place, then sleeps on `.saga/state/` and the press stream the same way.
 
 It exits 2, waking the agent, with:
 
@@ -868,7 +873,8 @@ Edits that break a run:
 `saga window --preview <saga>` shows a saga before it starts, in a tab named `preview: <name>`, as `.saga/design/preview-tab.png` draws.
 
 - The project is the current directory, where it resolves `<saga>` as `saga status --preview` does. `<name>` is the saga's name as `saga start` would give it, the file stem of the file it resolves to.
-- It sends the project and the saga argument first to the `--all` window's socket, `$XDG_RUNTIME_DIR/saga-window.sock`, then to the socket of a window opened on the current project alone, `saga-window-<hash>.sock` for that one-project set. A window opened on another set of projects, the current one among them, has another socket and is not asked.
+- It sends the project and the saga argument first to the `--all` window's socket, `saga-window.sock` in the folder [One window for the same projects](window.md#one-window-for-the-same-projects) names, then to the socket of a window opened on the current project alone, `saga-window-<hash>.sock` for that one-project set.
+  A window opened on another set of projects, the current one among them, has another socket and is not asked.
 - The first window that answers adds the project to its list when it lacks it, opens the tab and shows it, or only shows it when that preview is already open. The command exits 0.
 - When neither answers, a new window opens on the current project alone, listening on that project's socket as `saga window` there would, with its usual tabs and the preview tab shown first.
 - `--preview` with no saga, given twice, or with `--tab`, `--show`, `--all`, `-a`, `-C` or a project exits 2 with the usage before the window opens, since the preview's project is the current directory.

@@ -29,6 +29,7 @@ The window's own settings go in the same global file, under `[saga-window]`. Pic
 sound_command = ["paplay"]                  # PulseAudio or PipeWire
 sound_command = ["pw-play", "-"]            # PipeWire alone
 sound_command = ["aplay", "-q"]             # ALSA
+sound_command = ["afplay"]                  # a Mac, and the default there
 ```
 
 The same table can open the window with its keyboard shortcuts shown:
@@ -55,7 +56,7 @@ In `[saga-window]`:
 | --- | --- | --- |
 | `sidebar` | whether the window shows the run log | `true` |
 | `sound` | whether it plays sounds for the project | `true` |
-| `sound_command` | the sound player; global file only | `["paplay"]` |
+| `sound_command` | the sound player; global file only | `["paplay"]`, on a Mac `["afplay"]` |
 | `subpixel_text` | whether text is drawn with subpixel smoothing; global file only | `true` |
 | `shortcuts_on_start` | whether the window opens with its shortcuts shown; global file only | `false` |
 

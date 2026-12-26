@@ -16,11 +16,11 @@ use crate::requests::{question, request};
 use crate::state::agents::Log;
 use crate::state::{history, owners, runners, store};
 use anyhow::Context;
+use lib::folders::{self, Folders};
 use lib::process;
 use saga_format::stream::{EventLog, Press};
 use std::collections::HashMap;
 use std::fs;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -32,7 +32,7 @@ const WAIT_SETTLE: Duration = Duration::from_millis(50);
 
 const RUNNING_POLL: Duration = Duration::from_millis(200);
 
-const IN_FLIGHT_LIMIT: Duration = Duration::from_secs(5);
+const IN_FLIGHT_LIMIT: Duration = Duration::from_secs(if folders::TELLS_CLOSED { 5 } else { 1 });
 
 struct Ran {
   name: String,
@@ -490,7 +490,7 @@ impl Owned {
 fn take_session(state: &Path, session: &str) -> anyhow::Result<Option<Owned>> {
   let folder = state.join("waits");
   fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let own = process::identity(std::process::id()).context("cannot read this process's start time from /proc")?;
+  let own = process::identity(std::process::id()).context("cannot read when this process started")?;
   let mine = format!("{} {} {}", own.pid, own.start, own.boot);
   let owner = folder.join(format!("{}.owner", session));
   let partial = folder.join(format!("{}.owner.{}.partial", session, own.pid));
@@ -511,7 +511,7 @@ fn take_session(state: &Path, session: &str) -> anyhow::Result<Option<Owned>> {
 }
 
 struct Watch {
-  fd: OwnedFd,
+  folders: Folders,
   project: bool,
 }
 
@@ -534,10 +534,8 @@ impl Waiter for Watch {
 
 impl Watch {
   fn empty() -> anyhow::Result<Watch> {
-    let raw = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-    let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw) });
     Ok(Watch {
-      fd: fd.ok_or_else(|| anyhow::Error::msg("cannot watch any folder"))?,
+      folders: Folders::try_new().map_err(|_| anyhow::Error::msg("cannot watch any folder"))?,
       project: false,
     })
   }
@@ -553,17 +551,16 @@ impl Watch {
   fn gate(name: &str) -> Option<Watch> {
     let mut watch = Watch::empty().ok()?;
     watch.place_project();
-    let _ = review::reviewing_folder(name).is_ok_and(|leases| watch.add_for(&leases, libc::IN_CLOSE_WRITE));
+    let _ = review::reviewing_folder(name).is_ok_and(|leases| watch.add_for(&leases, folders::CLOSED));
     Some(watch)
   }
 
-  fn add(&self, folder: &Path) -> bool {
-    self.add_for(folder, libc::IN_MODIFY | libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_DELETE)
+  fn add(&mut self, folder: &Path) -> bool {
+    self.add_for(folder, folders::WRITTEN)
   }
 
-  fn add_for(&self, folder: &Path, events: u32) -> bool {
-    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_encoded_bytes()) else { return false };
-    unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), events) >= 0 }
+  fn add_for(&mut self, folder: &Path, events: u32) -> bool {
+    self.folders.add(folder, events).is_ok()
   }
 
   fn place_project(&mut self) {
@@ -579,16 +576,9 @@ impl Watch {
   }
 
   fn next_change(&mut self, left: Duration) {
-    let mut poll = libc::pollfd {
-      fd: self.fd.as_raw_fd(),
-      events: libc::POLLIN,
-      revents: 0,
-    };
-    let millis = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
-    unsafe { libc::poll(&mut poll, 1, millis) };
+    self.folders.ready(left);
     std::thread::sleep(WAIT_SETTLE);
-    let mut buffer = [0u8; 4096];
-    while unsafe { libc::read(self.fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) } > 0 {}
+    self.folders.drain();
     self.place_project();
   }
 }

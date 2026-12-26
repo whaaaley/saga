@@ -165,7 +165,7 @@ mod tests {
   }
 
   #[test]
-  fn a_sound_plays_through_paplay_reading_standard_input() {
-    assert_eq!(ding_command(), fixtures::args(&["paplay"]));
+  fn a_sound_plays_through_the_player_the_desktop_comes_with() {
+    assert_eq!(ding_command(), fixtures::args(&[system::PLAYER_NAME]));
   }
 }

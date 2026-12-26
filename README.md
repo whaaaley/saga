@@ -49,9 +49,18 @@ saga --version
 
 If the second line says `command not found`, open a new terminal, or log out and in once.
 
-This installs `saga`, the command, and `saga-window`, the window that shows its progress.
-Both need glibc 2.36 or newer, as in Debian 12, Ubuntu 24.04 and Fedora 37; on an older system, [build from source](#build-from-source).
-The window also needs a Wayland or X11 session and four libraries. On Debian and Ubuntu:
+On a Mac with an Apple processor, run this.
+It asks for your password, since the folder belongs to the system:
+
+```sh
+sudo mkdir -p /usr/local/bin && curl -fsSL https://github.com/whaaaley/saga/releases/latest/download/saga-macos-aarch64.tar.gz | sudo tar -xz -C /usr/local/bin saga saga-window
+saga --version
+```
+
+Each installs `saga`, the command, and `saga-window`, the window that shows its progress.
+On Linux both need an x86_64 processor and glibc 2.36 or newer, as in Debian 12, Ubuntu 24.04 and Fedora 37; on an older system, [build from source](#build-from-source).
+There the window also needs a Wayland or X11 session and four libraries.
+On Debian and Ubuntu:
 
 ```sh
 sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
@@ -59,7 +68,8 @@ sudo apt install libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
 
 On Windows, download the window by itself, as [Windows with WSL](#windows-with-wsl) shows.
 
-Saga doesn't run on macOS, since it relies on parts of Linux that a Mac doesn't have. The download is for x86_64 processors only.
+A Mac with an Intel processor has no download.
+There, [build from source](#build-from-source) too.
 
 ### First run
 
@@ -88,14 +98,14 @@ The first step passes when the script really prints `hello`. The second passes w
 
 ### Build from source
 
-To build saga from source, such as when your system's glibc is older than 2.36, you need Rust with Cargo:
+To build saga from source, such as when your system's glibc is older than 2.36 or your Mac has an Intel processor, you need Rust with Cargo:
 
 1. Run `cargo install --path crates/saga` from a clone's root for the CLI alone.
 2. Run `cargo install --path crates/saga_window` as well to add `saga-window`, which on Linux links the same four libraries.
 
 ### Windows with WSL
 
-`saga` runs on Linux, and on Windows it runs inside WSL. The window can run on Windows itself and use the `saga` inside WSL:
+`saga` runs on Linux and on a Mac, and on Windows it runs inside WSL. The window can run on Windows itself and use the `saga` inside WSL:
 
 1. Install `saga` inside WSL, as above.
 2. Download [saga-window-windows-x86_64.zip](https://github.com/whaaaley/saga/releases/latest/download/saga-window-windows-x86_64.zip), unpack `saga-window.exe` on Windows and double-click it.

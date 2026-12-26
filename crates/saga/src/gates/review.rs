@@ -551,7 +551,7 @@ fn timeout_record(output: &Path) -> PathBuf {
 fn start_timer(output: &Path, group: u32) -> anyhow::Result<()> {
   let deadline = lib::process::now_millis() + REVIEW_TIMEOUT.as_millis() as u64;
   let _ = fs::remove_file(timeout_record(output));
-  let mut command = std::process::Command::new("/proc/self/exe");
+  let mut command = std::process::Command::new(lib::process::this_program().context("cannot find the running saga")?);
   let start = lib::process::start_time(group).context("cannot read the reviewer's start time")?;
   command.arg("review-timer").arg(output).arg(deadline.to_string()).arg(group.to_string()).arg(start.to_string());
   use std::os::unix::process::CommandExt;

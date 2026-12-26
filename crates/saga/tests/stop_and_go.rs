@@ -1768,6 +1768,8 @@ mod past_a_question {
   }
 }
 
+// A Mac starts the program at the path it ran from, so there an update has to leave one.
+#[cfg(not(target_os = "macos"))]
 mod updating {
   use super::*;
 
@@ -2217,9 +2219,9 @@ mod evidence {
     assert!(eventually(|| project.root.join("reviewing").exists()), "no reviewer started");
     running.child.kill().unwrap();
     running.child.wait().unwrap();
-    let reviewer = PathBuf::from("/proc").join(read(&project, "reviewing").trim());
+    let reviewer = read(&project, "reviewing").trim().parse().unwrap();
     project.remove("slow");
-    assert!(eventually(|| !reviewer.exists()), "the reviewer never ended");
+    assert!(eventually(|| lib::process::start_time(reviewer).is_none()), "the reviewer never ended");
     project
   }
 

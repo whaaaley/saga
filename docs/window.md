@@ -80,7 +80,7 @@ These go in the global `config.toml`, under `[saga-window]`. The window reads th
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `sound_command` | `["paplay"]` | the program that plays the window's sounds |
+| `sound_command` | `["paplay"]`, on a Mac `["afplay"]` | the program that plays the window's sounds |
 | `subpixel_text` | `true` | `false` draws text in grayscale |
 | `shortcuts_on_start` | `false` | `true` opens the window with the list of shortcuts shown |
 
@@ -104,7 +104,10 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 ### One window for the same projects
 
 - After checking every project, `saga-window` resolves each to an absolute path and sends them to the window already listening on its socket, then exits 0 without opening another. They go all at once, each ended by a NUL byte, which no path can hold.
-- The `--all` window listens on `$XDG_RUNTIME_DIR/saga-window.sock`. Any other listens on `$XDG_RUNTIME_DIR/saga-window-<hash>.sock`.
+- The sockets are in the folder `$XDG_RUNTIME_DIR` names.
+  A Mac sets no such variable, so there `$TMPDIR` names the folder when it is unset: macOS gives each user one that nobody else can read.
+- The `--all` window listens on `saga-window.sock` in that folder.
+  Any other listens on `saga-window-<hash>.sock`.
 - `<hash>` is sixteen hex digits of FNV-1a over the sorted absolute project paths, each ended by a NUL byte. The same projects in any order reach the same window, while another repository's window opens beside it.
 - The window answers each request with one byte once its projects joined the list, and `saga-window` exits 0 only on that answer.
 - A request closed unanswered or refused, as by a window restarting onto a new build, is sent again until `RESEND_FOR`, in `crates/saga_format/src/sockets.rs`, passes. No project sent during a restart is lost.
@@ -112,7 +115,8 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - `saga-window` opens a window only when none answers, and that window then listens on the socket.
 - A socket left by a crashed window refuses the connection, so the new window removes it and listens in its place. It holds the lock file `saga-window.lock` beside the socket meanwhile, so two windows starting together never both listen.
 - Any other file at the socket's path is left alone, and `saga-window` prints why and exits 2.
-- Sharing holds within one `$XDG_RUNTIME_DIR`, so each user's session has its own window. With it unset, every run opens its own window and listens on nothing, since no other folder holds the socket safely.
+- Sharing holds within one such folder, so each user's session has its own window.
+  With no folder named, by `$XDG_RUNTIME_DIR` or on a Mac by `$TMPDIR` either, every run opens its own window and listens on nothing, since no other folder holds the socket safely.
 
 ### Adding to the window used last
 
@@ -121,7 +125,8 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - The window is not brought to the front: a program on Wayland can't raise another program's window.
 - A project the window already watches is not added twice.
 - An added project stays until the window closes, also when the window restarts onto a new build. It then listens on the socket it had before, passed to the new build as `--socket <path>`, so `saga window` in the project it was opened on still finds it.
-- Every window dates the lock file beside its socket when it starts to listen and each time it gets the focus. `-a` tries the sockets in `$XDG_RUNTIME_DIR` from the newest date to the oldest, and one a closed window left refuses at once.
+- Every window dates the lock file beside its socket when it starts to listen and each time it gets the focus.
+  `-a` tries the sockets in that folder from the newest date to the oldest, and one a closed window left refuses at once.
 - With no window to answer, `-a` opens one on its projects, as `saga window` does without it.
 - `-C <dir>` names a project beside `-a` as it does without it.
 - `-a` beside `--all`, `--tab`, `--show` or `--preview` exits 2 with the usage.
@@ -145,7 +150,7 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - A read runs `saga status --list` in the project, then `saga status --steps --saga <name>` and `saga status --saga <name>` for each saga listed. It runs off the window's own thread, and the window draws what they print.
 - Several projects are each read on a thread of their own at once. Each project's tabs are drawn as soon as its own read ends, so a slow project never holds back another's.
 
-It watches, through one inotify descriptor read by one thread:
+It watches through one inotify descriptor, or on a Mac through one FSEvents stream for each folder, all of them read by one thread:
 
 - for each project, `.saga/`, `.saga/state/`, `.saga/history/` and `.saga/agents/`;
 - for each project, its unlock folder, where saga and other tools put their requests to the user, as [Requests](sagas.md#requests) states;
@@ -660,7 +665,7 @@ The issues sidebar at the window's left shows the shown project's backlog, as `.
 - It lists in-progress issues under `ACTIVE` and open ones under `NEXT`, and leaves closed ones out, as `.saga/design/issues-states.png` draws. Each group is sorted by priority, an issue with none after those with one, then by id. A group with no issue is left out.
 - Each issue shows its state icon at the step icons' size: a blue spinner for `in_progress`, a muted open circle for `open`, or a muted lock for an open issue any of whose `deps` is not closed.
 - Its title follows, in the text color or muted when locked. Under it come its id, `P<n>` when it has a priority, and its labels joined by `, ` when it has any, muted and joined by a muted ` / `.
-- A click on an issue with a `link` opens it with `xdg-open`, its arguments passed directly, never through a shell.
+- A click on an issue with a `link` opens it with `xdg-open`, on a Mac with `open`, its arguments passed directly, never through a shell.
 - When `saga issues` prints `issues off`, the sidebar lists no issue for that project, its button and Ctrl+B working as on any project.
 - A read that exits 2 keeps the backlog last read and shows the command's first line of stderr above it.
 
@@ -789,7 +794,7 @@ A user gate step in a labeled chapter opens the dialog as that chapter's sign-of
 | `Screenshot`, `Design` | the newest file in `.saga/screens/` and in `.saga/design/` written since the project's last commit |
 | `On accept` | the title of the step after it, or `the saga is complete` after the last |
 
-Each `Screenshot` or `Design` file is a PNG or JPEG of at most 64 MiB. A click opens a checked copy of it in the temporary folder with `xdg-open`, once the file is still a regular file starting with that format's bytes.
+Each `Screenshot` or `Design` file is a PNG or JPEG of at most 64 MiB. A click opens a checked copy of it in the temporary folder with `xdg-open`, on a Mac with `open`, once the file is still a regular file starting with that format's bytes.
 
 ### Every dialog
 
@@ -881,13 +886,17 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 - A poll plays at most one sound across every run in every project it read, the first of the table's order that applies. Two cues never overlap however many runs or events arrived at once.
 - The sounds are bundled inside `saga-window` from `crates/saga_window/assets/sounds/`. All are soft sine notes from C major played one after another, never two at once, which `scripts/dev/sounds` writes with sox.
 - Each plays by running the `sound_command` of the global `config.toml`'s top-level `[saga-window]` table, with the sound's WAV bytes on its standard input, writing no file, off the window's thread.
-- `sound_command` is a list of strings as `sound_command = ["paplay"]`, the player first and its arguments after, run directly, never through a shell. [Recommended config](config.md#recommended-config) shows players for other systems.
+  Only `["afplay"]` on a Mac is different, since it reads no input: each sound is written to a new file in the temporary folder, passed as the last argument and removed once it has played.
+- `sound_command` is a list of strings, as `sound_command = ["paplay"]`, the player first and its arguments after, run directly, never through a shell.
+  [Recommended config](config.md#recommended-config) shows players for other systems.
 - A player that is missing or fails plays nothing and changes nothing else.
 
 ### Settings, exactly
 
 - The window reads `sound_command`, `subpixel_text` and `shortcuts_on_start` itself from the top-level `[saga-window]` of the global `config.toml`, once as it opens and before any project is read. A change shows at its next start.
-- With no file or no `sound_command` it runs `paplay`. One that is not a nonempty list of nonempty strings runs `paplay` too, and adds one line to stderr starting `warning: ` naming the file. A `config.toml` that is not valid TOML plays through `paplay` as well.
+- With no file or no `sound_command` it runs `paplay`, on a Mac `afplay`.
+  One that is not a nonempty list of nonempty strings runs that player too, and adds one line to stderr starting `warning: ` naming the file.
+  A `config.toml` that is not valid TOML plays through it as well.
 - A `subpixel_text` other than `true` or `false` keeps the platform's smoothing and adds one line to stderr: `warning: subpixel_text in <path> is not true or false; text keeps the platform's smoothing`.
 - A `shortcuts_on_start` other than `true` or `false` opens the window without the dialog and prints `warning: shortcuts_on_start in <path> is not true or false; the window opens without the shortcuts` on stderr.
 - So a typo never stops the window, while every saga command reading the config refuses it, as [Features](config.md#features) states.

@@ -359,6 +359,8 @@ fn adding_with_no_window_open_opens_one() {
   assert!(used() < hour / 2, "{:?} {}", ended.code, ended.stderr);
 }
 
+// A Mac always has a display.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_window_with_no_display_is_refused_before_it_takes_the_socket() {
   let runtime = Runtime::new("no-display");

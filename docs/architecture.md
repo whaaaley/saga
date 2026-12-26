@@ -32,16 +32,21 @@ Each module of `crates/lib` has one subject. None names a saga, a step or a file
 | --- | --- | --- |
 | `process` | telling one process from a later one with the same id, seeing that a child has exited, reaping it with the CPU time and memory it used, and stopping its group | which processes to keep track of, and where that is written down |
 | `spawn` | running a shell command in a process group of its own, at once or only when released, and waiting for it within a time limit, after which all it started is stopped | what the command prints, and what its exit means |
-| `local_time` | a moment as a local time and day, on Linux and Windows, and the weekday and week of a day | other time zones, and reading a time from text |
+| `local_time` | a moment as a local time and day, on Linux, a Mac and Windows, and the weekday and week of a day | other time zones, and reading a time from text |
+| `folders` | telling when something in a folder changes, on Linux through inotify and on a Mac through FSEvents | which folders to watch, and what a change means |
 | `counts` | a large number in short, such as `48k` or `1.8M` | units, and numbers below zero |
 
-`process` and `spawn` are for Unix alone, and `process` reads `/proc`, so it answers only on Linux.
+`process`, `spawn` and `folders` are for Linux and a Mac.
+What differs between the two in `process` and `folders` stands in `linux.rs` and `mac.rs` in the folder of that name, which define the same functions, and a build compiles only its own.
 
 Code moves here once it has a subject of its own and nothing of saga in it. `watcher.rs` stays in `crates/saga_format`, since it knows where saga keeps its agent logs.
 
-## Linux and Windows
+## Linux, Mac and Windows
 
-- `linux.rs` and `windows.rs` of the window's crate hold the code that differs between the two. Both define the same functions, and a build compiles only its own platform's, as the module `system`.
+- `linux.rs` and `windows.rs` of the window's crate hold the code that differs between Windows and the rest.
+  Both define the same functions, and a build compiles only its own platform's, as the module `system`.
+- `linux.rs` serves a Mac too.
+  The little that differs there, such as how a sound is played or a link opened, stands in `desktop/linux.rs` and `desktop/mac.rs`.
 - `wsl.rs` holds the words sent to WSL and read back. It holds no Windows call, so its tests run on Linux.
 
 ## Folders at the root

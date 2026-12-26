@@ -3,7 +3,10 @@
 A CI job can run a saga from its first step to its last, and pass only when every step has passed.
 This page shows how in GitHub Actions and in Azure DevOps.
 
-Saga runs on Linux, so pick a Linux machine for the job.
+`saga` runs on Linux, on a Mac with an Apple processor, and on Windows only inside WSL, so give the job a Linux or a Mac runner.
+The examples use Linux.
+A job needs no `saga-window`.
+That runs on Linux, on a Mac with an Apple processor and on Windows itself.
 The examples run this saga, saved as `sagas/release.toml`:
 
 ```toml

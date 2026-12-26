@@ -1,6 +1,12 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(target_os = "linux")]
+#[path = "process/linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "process/mac.rs"]
+mod system;
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
 pub struct Identity {
@@ -14,17 +20,21 @@ pub fn now_millis() -> u64 {
 }
 
 pub fn boot_id() -> String {
-  fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default()
-}
-
-fn stat(pid: u32, field: usize) -> Option<u64> {
-  let stat = fs::read_to_string(format!("/proc/{}/stat", pid)).ok()?;
-  let (_, after) = stat.rsplit_once(')')?;
-  after.split_whitespace().nth(field)?.parse().ok()
+  system::boot_id()
 }
 
 pub fn start_time(pid: u32) -> Option<u64> {
-  stat(pid, 19)
+  system::start_time(pid)
+}
+
+/// Whether a process has this pid, also one that has ended and is not reaped yet.
+pub fn exists(pid: u32) -> bool {
+  system::exists(pid)
+}
+
+/// The running program, by a path that on Linux holds even once an update has replaced its file.
+pub fn this_program() -> std::io::Result<std::path::PathBuf> {
+  system::this_program()
 }
 
 pub fn identity(pid: u32) -> Option<Identity> {
@@ -61,22 +71,20 @@ pub fn reap(pid: u32) -> std::io::Result<(std::process::ExitStatus, Used)> {
   if unsafe { libc::wait4(id, &mut status, 0, &mut used) } != id {
     return Err(std::io::Error::last_os_error());
   }
-  let millis = |time: libc::timeval| (time.tv_sec * 1000 + time.tv_usec / 1000) as u64;
+  let millis = |time: libc::timeval| time.tv_sec as u64 * 1000 + time.tv_usec as u64 / 1000;
   let used = Used {
     cpu: millis(used.ru_utime) + millis(used.ru_stime),
-    memory: used.ru_maxrss as u64,
+    memory: used.ru_maxrss as u64 / system::PEAK_PER_KIB,
   };
   Ok((std::process::ExitStatus::from_raw(status), used))
 }
 
 fn started_by(pid: u32) -> Vec<u32> {
-  let numbered = |entry: std::io::Result<fs::DirEntry>| entry.ok()?.file_name().to_str()?.parse().ok();
-  let all: Vec<u32> = fs::read_dir("/proc").into_iter().flatten().filter_map(numbered).collect();
-  let parents: Vec<(u32, u64)> = all.into_iter().filter_map(|child| Some((child, stat(child, 1)?))).collect();
+  let parents = system::parents();
   let mut tree = vec![pid];
   let mut next = 0;
   while next < tree.len() {
-    let parent = u64::from(tree[next]);
+    let parent = tree[next];
     tree.extend(parents.iter().filter(|(_, of)| *of == parent).map(|(child, _)| *child));
     next += 1;
   }
@@ -102,5 +110,71 @@ pub fn stop_tree(pid: u32) {
   for id in below {
     stop_group(id);
     kill(id as i32);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::unix::process::CommandExt;
+  use std::process::{Command, Stdio};
+
+  fn started(run: &str) -> std::process::Child {
+    Command::new("sh").args(["-c", run]).stdin(Stdio::null()).process_group(0).spawn().unwrap()
+  }
+
+  #[test]
+  fn a_process_is_known_while_it_lives_and_not_after() {
+    let mut child = started("sleep 60");
+    let known = identity(child.id()).unwrap();
+
+    assert!(!known.boot.is_empty());
+    assert!(alive(&known));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!alive(&known));
+  }
+
+  #[test]
+  fn a_process_exists_until_it_is_reaped() {
+    let mut child = started("sleep 60");
+    child.kill().unwrap();
+    let id = child.id();
+    let ended = (0..500).any(|_| (std::thread::sleep(std::time::Duration::from_millis(10)), exited_unreaped(id)).1);
+
+    assert!(ended && exists(id));
+    child.wait().unwrap();
+    assert!(!exists(id));
+  }
+
+  #[test]
+  fn another_process_under_the_same_pid_is_not_the_one_known() {
+    let known = identity(std::process::id()).unwrap();
+
+    assert!(!alive(&Identity { start: known.start + 1, ..known }));
+  }
+
+  #[test]
+  fn a_process_is_found_below_the_one_that_started_it() {
+    let mut child = started("sleep 60 & wait");
+    let looked = std::iter::repeat_with(|| (std::thread::sleep(std::time::Duration::from_millis(10)), started_by(child.id())).1);
+
+    let below = looked.take(500).find(|below| !below.is_empty()).unwrap_or_default();
+    stop_tree(child.id());
+    let (status, _) = reap(child.id()).unwrap();
+    let _ = child.wait();
+
+    assert_eq!(below.len(), 1);
+    assert!(!status.success());
+  }
+
+  #[test]
+  fn the_memory_a_process_took_is_told_in_kib() {
+    let mut child = started("exec true");
+
+    let (_, used) = reap(child.id()).unwrap();
+    let _ = child.wait();
+
+    assert!((100..100_000).contains(&used.memory), "{}", used.memory);
   }
 }

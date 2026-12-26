@@ -73,7 +73,7 @@ cargo bench -p saga --bench compare -- run ~/compared    # measure time and memo
 | `scripts/` | `check`, the format, lint and test gate; `ci/`, what CI runs; and `dev/`, tools for working on saga, such as `dev/sounds`, which writes the window's sounds with sox |
 | `crates/saga/benches/compare.rs` | [the comparison](#the-comparison) with other runners |
 | `crates/saga/tests/cli.rs` | the CLI tests, each running the built binary in its own temporary project |
-| `crates/saga/tests/left/mod.rs` | what fails a test that leaves a process running in the folder it deletes at its end, and stops that process. It looks for 10 seconds, on Linux alone |
+| `crates/saga/tests/left/mod.rs` | what fails a test that leaves a process running in the folder it deletes at its end, and stops that process. It looks for 10 seconds, on Linux through `/proc` and on a Mac through `lsof` |
 | `crates/saga_window/tests/window.rs` | the tests that run `saga-window` and `saga window` themselves, with no display. Every other test of the window sits in the file it tests |
 | `crates/saga_window/tests/windows.rs` | the window on Windows with saga inside WSL, which [CI](#in-ci) runs |
 | `rustfmt.toml` | the format settings, 240-column lines and two-space indents |
@@ -95,6 +95,8 @@ cargo bench -p saga --bench compare -- run ~/compared    # measure time and memo
 ### In CI
 
 - CI keeps the dependencies' build between runs, and runs every test each time, since Cargo keeps builds but no test results.
+- The Mac job runs every test on an Apple processor too.
+  A test that can only hold on Linux says why beside its `cfg`.
 - The Windows job builds `saga-window.exe` and opens it with the `saga` of the same commit inside WSL, through `crates/saga_window/tests/windows.rs`, a test that runs only when asked for since it changes the WSL it finds. It checks that a project is read, a change is seen, `saga window` and a second start join, nothing runs while nothing changes, and closing it leaves nothing running. The run keeps its screenshots.
 
 ## Code style
@@ -111,7 +113,7 @@ Every push to `main` publishes a release. The workflow, which can also be starte
 
 1. **The checks** of `check.yaml`. When one fails, nothing is published.
 2. **The release job** runs cadence, `go run github.com/whaaaley/cadence@v0.2.26 release`, which tags and publishes the release on the commit the checks ran on.
-3. **The archive jobs** check out that tag, build both programs, start them, and upload `saga-linux-x86_64.tar.gz` and `saga-window-windows-x86_64.zip`.
+3. **The archive jobs** check out that tag, build both programs, start them, and upload `saga-linux-x86_64.tar.gz`, `saga-macos-aarch64.tar.gz` and `saga-window-windows-x86_64.zip`.
 
 The version:
 
@@ -121,7 +123,10 @@ The version:
 The archives:
 
 - `scripts/ci/archive.sh` builds the Linux one in a Debian 12 container, so it runs wherever glibc is 2.36 or newer. It then starts both programs with `--version` in a clean Debian 12 and a clean Debian stable container, each holding only the libraries Install names, and fails before anything is uploaded when either does not start or prints another version.
-- The Windows one holds `saga-window.exe` beside the license files. Both archives carry four: saga's own, the two fonts' and the icons'.
+- `scripts/ci/build-archive.sh` builds the Mac one on the runner itself.
+  Rust signs a program for an Apple processor as it links it, and `curl` does not mark what it downloads as coming from the internet, so a Mac starts both programs as they are.
+- The Windows one holds `saga-window.exe` beside the license files.
+  Each archive carries four: saga's own, the two fonts' and the icons'.
 - Each archive job keeps its `target` folder for the next release, so it compiles only what changed. A new Rust compiler starts it from nothing.
 
 Running it again:

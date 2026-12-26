@@ -279,8 +279,8 @@ mod tests {
   use super::*;
 
   #[test]
-  #[should_panic(expected = "failed printing to stderr: No space left on device")]
-  fn a_wake_the_disk_has_no_room_for_is_never_lost_in_silence() {
-    write_to(std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap(), "stderr", format_args!("woken\n"));
+  #[should_panic(expected = "failed printing to stderr: ")]
+  fn a_wake_that_cannot_be_written_is_never_lost_in_silence() {
+    write_to(std::fs::File::open("/dev/null").unwrap(), "stderr", format_args!("woken\n"));
   }
 }

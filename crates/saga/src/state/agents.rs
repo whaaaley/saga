@@ -522,7 +522,7 @@ fn state_line(record_path: &Path, log: &Path) -> String {
     let outcome = field(&record, "outcome").unwrap_or_default();
     return format!("ended {} {} {}", started, ended, outcome).trim_end().to_string();
   }
-  let alive = field(&record, "pid").is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()) && PathBuf::from("/proc").join(pid).exists());
+  let alive = field(&record, "pid").and_then(|pid| pid.parse().ok()).is_some_and(lib::process::exists);
   if alive {
     return format!("running {}", started);
   }
@@ -553,23 +553,23 @@ mod tests {
   use lib::spawn::{Start, command, drain, wait};
   use std::process::Stdio;
 
-  fn full() -> Log {
-    let file = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-    Log::over(PathBuf::from("/dev/full"), None, Some(file), None)
+  fn unwritable() -> Log {
+    let file = fs::File::open("/dev/null").unwrap();
+    Log::over(PathBuf::from("/dev/null"), None, Some(file), None)
   }
 
   #[test]
   fn the_first_failed_append_gives_its_warning() {
-    let log = full();
+    let log = unwritable();
 
     let warned = log.append(b"a line");
 
-    assert!(warned.is_some_and(|warning| warning.starts_with("cannot write /dev/full: ")));
+    assert!(warned.is_some_and(|warning| warning.starts_with("cannot write /dev/null: ")));
   }
 
   #[test]
   fn a_failed_append_after_the_first_warns_no_more() {
-    let log = full();
+    let log = unwritable();
     log.append(b"a line");
 
     assert_eq!(log.append(b"another line"), None);
@@ -577,7 +577,7 @@ mod tests {
 
   #[test]
   fn an_ended_log_takes_no_more_lines() {
-    let log = full();
+    let log = unwritable();
     log.end("approved");
 
     assert_eq!(log.append(b"a late line"), None);

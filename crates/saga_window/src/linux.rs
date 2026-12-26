@@ -1,6 +1,6 @@
+use crate::parse;
 use crate::socket::{preview_sockets, socket_path};
 use crate::watch::{self, Batches, Sets};
-use crate::{keymap, parse, sound};
 use saga_format::launch::{Asked, add_bytes, launch_bytes, preview_bytes};
 use saga_format::sockets;
 use std::ffi::OsStr;
@@ -13,13 +13,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, exit};
 use std::sync::mpsc::{Receiver, channel};
 use std::{env, fs};
-use wayland_client::Connection;
+
+#[cfg(target_os = "linux")]
+#[path = "desktop/linux.rs"]
+mod desktop;
+#[cfg(target_os = "macos")]
+#[path = "desktop/mac.rs"]
+mod desktop;
+
+pub(crate) use desktop::PLAYER;
 
 pub(crate) type Reply = UnixStream;
 pub(crate) type Link = ();
 
-pub(crate) const PLAYER: &str = "paplay";
-pub(crate) const PLAYER_NAME: &str = "paplay";
+pub(crate) const PLAYER_NAME: &str = PLAYER;
 
 pub(crate) struct Shared {
   pub(crate) socket: Option<PathBuf>,
@@ -28,12 +35,7 @@ pub(crate) struct Shared {
 }
 
 pub(crate) fn before_window() {
-  if env::var_os("WAYLAND_SOCKET").is_some() {
-    return;
-  }
-  if let Ok(connection) = Connection::connect_to_env() {
-    let _ = keymap::wait_for_keymap(&connection);
-  }
+  desktop::before_window();
 }
 
 pub(crate) fn entered(args: Vec<String>) -> Vec<String> {
@@ -75,7 +77,7 @@ pub(crate) fn opens(_: &str) -> bool {
 }
 
 pub(crate) fn open(target: &OsStr) {
-  let _ = Command::new("xdg-open").arg(target).spawn();
+  let _ = Command::new(desktop::OPENER).arg(target).spawn();
 }
 
 pub(crate) fn opened_itself(path: &Path) -> io::Result<File> {
@@ -99,9 +101,7 @@ pub(crate) fn build_of(metadata: &Metadata) -> Option<u64> {
 }
 
 pub(crate) fn play(player: &[String], sound: &[u8]) -> io::Result<ExitStatus> {
-  let mut command = Command::new(&player[0]);
-  command.args(&player[1..]);
-  sound::piped(command, sound)
+  desktop::play(player, sound)
 }
 
 pub(crate) fn trouble() -> Option<String> {
@@ -114,7 +114,7 @@ pub(crate) fn answer(replies: Vec<Reply>) {
 
 pub(crate) fn added(projects: &[PathBuf]) -> bool {
   let bytes = add_bytes(projects);
-  env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| sockets::newest_first(Path::new(&runtime)).iter().any(|path| sockets::send_bytes(path, &bytes)))
+  desktop::runtime().is_some_and(|runtime| sockets::newest_first(Path::new(&runtime)).iter().any(|path| sockets::send_bytes(path, &bytes)))
 }
 
 pub(crate) fn dated(socket: &Option<PathBuf>) {
@@ -124,7 +124,7 @@ pub(crate) fn dated(socket: &Option<PathBuf>) {
 }
 
 pub(crate) fn shared(kept: Option<PathBuf>, all: bool, projects: &[PathBuf], previewing: Option<(&Path, &str)>, alone: bool) -> Shared {
-  let runtime = env::var_os("XDG_RUNTIME_DIR");
+  let runtime = desktop::runtime();
   if let Some((project, argument)) = previewing {
     let bytes = preview_bytes(project, argument);
     if preview_sockets(runtime.as_deref(), project).iter().any(|path| sockets::send_bytes(path, &bytes)) {
@@ -135,8 +135,8 @@ pub(crate) fn shared(kept: Option<PathBuf>, all: bool, projects: &[PathBuf], pre
   let asking = launch_bytes(projects, previewing);
   let listener = match &socket {
     Some(path) if sockets::send_bytes(path, &asking) => exit(0),
-    _ if gpui::guess_compositor() == "Headless" => {
-      eprintln!("no display to open a window on: WAYLAND_DISPLAY and DISPLAY are not set");
+    _ if desktop::no_display().is_some() => {
+      eprintln!("no display to open a window on: {}", desktop::no_display().unwrap_or_default());
       exit(2);
     }
     Some(path) => match sockets::listen(path) {

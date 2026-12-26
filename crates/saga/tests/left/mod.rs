@@ -32,6 +32,7 @@ pub fn nothing_in_within(folder: &Path, patience: Duration) {
 }
 
 // Each process whose folder is this one or below it, by its pid, with its command. Linux names a deleted folder `<path> (deleted)`.
+#[cfg(target_os = "linux")]
 fn running_in(folder: &Path) -> Vec<(String, String)> {
   let folder = folder.to_string_lossy();
   let inside = |path: &str| path.strip_prefix(folder.as_ref()).is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', ' ']));
@@ -43,4 +44,24 @@ fn running_in(folder: &Path) -> Vec<(String, String)> {
       (process.file_name().to_string_lossy().into_owned(), String::from_utf8_lossy(&command).replace('\0', " "))
     })
     .collect()
+}
+
+// A Mac has no /proc, and lsof prints a process as three lines: its pid, its command and its folder.
+#[cfg(target_os = "macos")]
+fn running_in(folder: &Path) -> Vec<(String, String)> {
+  let listed = Command::new("lsof").args(["-w", "-a", "-d", "cwd", "-F", "pcn"]).output().unwrap();
+  // The test runs in a folder too, so a listing without the test itself shows nothing, and one that failed may miss any other.
+  let own = format!("p{}", std::process::id());
+  let complete = listed.status.success() && String::from_utf8_lossy(&listed.stdout).lines().any(|line| line == own);
+  assert!(complete || std::thread::panicking(), "lsof did not list the running processes, {}: {}", listed.status, String::from_utf8_lossy(&listed.stderr));
+  let (mut pid, mut command, mut found) = (String::new(), String::new(), Vec::new());
+  for line in String::from_utf8_lossy(&listed.stdout).lines() {
+    match line.split_at(1) {
+      ("p", rest) => pid = rest.to_string(),
+      ("c", rest) => command = rest.to_string(),
+      ("n", rest) if Path::new(rest).starts_with(folder) => found.push((pid.clone(), command.clone())),
+      _ => (),
+    }
+  }
+  found
 }

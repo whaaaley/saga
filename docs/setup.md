@@ -1,7 +1,13 @@
 # Recommended setup
 
 Saga starts your reviewer and your builder, but it does not limit what they can do on your machine. That is up to the setup around it.
-This page is the setup we run on Linux, one section per tool. Each says what the tool does for saga, how we set it up, and what it does not cover. Copy what fits.
+`saga` runs on Linux, on a Mac with an Apple processor, and on Windows inside WSL.
+`saga-window` runs on Linux, on a Mac with an Apple processor, and on Windows itself, where it uses the `saga` inside WSL.
+This page is the setup we run on Linux, one section per tool.
+Inside WSL it is the same.
+On a Mac all of it works but bubblewrap, which is a Linux program.
+Each says what the tool does for saga, how we set it up, and what it does not cover.
+Copy what fits.
 
 The whole of it, in `~/.config/saga/config.toml`:
 
