@@ -15,7 +15,7 @@ use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::viewer::Viewer;
 use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, log_view, message, moving, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
 use crate::focus::Ringed;
-use crate::go_to::{Toward, centered_index, placement, row_of};
+use crate::go_to::{Move, Toward, centered_index, placement, worked_on};
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH};
 use crate::keybindings::{
   CloseShortcuts, CloseTab, FirstTab, GoToActive, JumpToLatest, LastTab, MoveTabLeft, MoveTabRight, NextScreen, NextTab, OpenSignOff, PageDown, PageUp, PreviousScreen, PreviousTab, ShowShortcuts, SignOffFocus, SignOffFocusBack, StepDown,
@@ -198,6 +198,8 @@ struct SagaWindow {
   ring: Option<Ringed>,
   ring_bound: Option<Opened>,
   pill: Option<Toward>,
+  scrolled_away: bool,
+  work: Option<(SagaTab, go_to::Work)>,
   placing_item: Option<usize>,
   going: Option<Going>,
   unopened: Vec<questions::Asked>,
@@ -367,6 +369,8 @@ impl SagaWindow {
       ring: None,
       ring_bound: None,
       pill: None,
+      scrolled_away: false,
+      work: None,
       placing_item: None,
       going: None,
       unopened: Vec::new(),
@@ -750,7 +754,17 @@ impl SagaWindow {
       cx.notify();
     }
     let toward = go_to::list_pill(&lazy, &status.chapters);
+    let turned = lazy.scroll.take_ended_turn();
+    let work = self.shown_tab().cloned().zip(lazy.work);
     drop(lazy);
+    if turned {
+      self.scrolled_away = toward.is_some();
+    }
+    if go_to::work_moved(self.work.as_ref(), work.as_ref()) && self.place.is_none() {
+      self.go_along(Some(Move::Follow));
+      cx.notify();
+    }
+    self.work = work;
     if toward != self.pill {
       self.pill = toward;
       cx.notify();
@@ -1220,6 +1234,14 @@ impl SagaWindow {
     cx.notify();
   }
 
+  fn go_along(&mut self, moved: Option<Move>) {
+    let scrolled_away = self.scrolled_away || self.list().turned();
+    let stays = |moved: &Move| scrolled_away && matches!(moved, Move::Follow | Move::Resize);
+    if let Some(moved) = moved.filter(|moved| !stays(moved)) {
+      self.place = Some(matches!(moved, Move::Glide | Move::Follow));
+    }
+  }
+
   fn place_list(&mut self, smooth: bool, window: &mut Window, cx: &mut Context<Self>) {
     let Some(Project { view: Some(View::Saga { status, .. }), .. }) = self.shown_state() else {
       return;
@@ -1237,16 +1259,19 @@ impl SagaWindow {
       },
       (None, _) => {
         let Some(index) = centered_index(&status.chapters) else { return };
-        let active = row_of(&self.lazy.borrow().rows, index);
+        let active = worked_on(&self.lazy.borrow().rows, index);
         let Some(item) = list_rows::glide_target(showing.is_some(), Some(active)) else { return };
         item
       }
     };
+    let on_active = self.placing_item.is_none() && showing.is_none();
     let list = self.list();
     if smooth && !matches!(showing, Some((_, false))) {
       self.revealing = false;
       self.placing_item = None;
       list.glide_to_row(&self.lazy.borrow().state, target, window, cx);
+      list.set_turned(!on_active);
+      self.scrolled_away &= !on_active;
       return;
     }
     let view = list.view();
@@ -1282,6 +1307,8 @@ impl SagaWindow {
           return;
         }
         list.jump(distance);
+        list.set_turned(!on_active);
+        self.scrolled_away &= !on_active;
         window.refresh();
       }
     }
@@ -1952,7 +1979,7 @@ impl Render for SagaWindow {
     let height = f32::from(self.list().view().size.height);
     if height != self.height {
       self.height = height;
-      self.place = Some(false);
+      self.go_along(Some(Move::Resize));
     }
     self.ring = focus::ring_kept(&focus::focus_order(&self.focus_pairs()), self.ring.as_ref()).filter(|_| self.ring_stands());
     let place = self.place.take().filter(|_| !self.on_log);
@@ -2415,15 +2442,13 @@ impl SagaWindow {
         state.failure = None;
       }
       let moved = if Some(tab.clone()) == shown { placement(state.view.as_ref(), &view) } else { None };
-      if let Some(smooth) = moved {
-        self.place = Some(smooth);
-      }
       if matches!(view, View::Saga { .. }) {
         let history = tab.project.join(".saga/history").join(format!("{}.log", tab.saga));
         let read = fs::read_to_string(history);
         state.event = layout::next_event(state.event.take(), read);
       }
       state.view = Some(view);
+      self.go_along(moved);
     }
     for tab in cleared {
       self.read_agent(tab, None, cx);

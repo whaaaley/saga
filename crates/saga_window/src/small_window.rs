@@ -1,4 +1,6 @@
 use crate::components::tabs::TabState;
+use crate::go_to::placement;
+use crate::list_rows::ListRow;
 use crate::parse::{Run, View};
 use crate::tabs::{FirstRead, Launching, Lifecycle, Row};
 use crate::{Project, SagaWindow, fixtures, parse, sign_off};
@@ -419,6 +421,148 @@ fn a_named_row_is_found_while_the_list_rests_at_its_end(cx: &mut TestAppContext)
   let _ = [(); 6].map(|()| asks_for_a_frame(cx));
 
   assert!(opened.read_with(cx, |opened, _| opened.launching.as_ref().is_some_and(|launching| launching.placed)));
+}
+
+fn reviewed(findings: usize) -> View {
+  let lines: String = (1..=findings).map(|number| format!("      open     {number}. finding {number}\n")).collect();
+  let later: String = (3..=40).map(|number| format!("  locked  {number}. Later\n")).collect();
+  let steps = format!("Process\n  passed  1. Write it\n  active  2. Review it\n    round 1\n{lines}{later}");
+  let current = "Process: running step 2 of 40\nprompt: Review it\ncheck: the reviewer approves\nnext: stop\n";
+  parse::view(exited(steps), exited(String::from(current)), exited(String::from("Process 2 agent_review\n")))
+}
+
+fn read_again(opened: &Entity<SagaWindow>, view: View, cx: &mut VisualTestContext) {
+  opened.update(cx, |opened, cx| {
+    let state = opened.states.get_mut(&fixtures::tab("/p", "plan")).expect("the saga");
+    let moved = placement(state.view.as_ref(), &view);
+    state.view = Some(view);
+    opened.go_along(moved);
+    cx.notify();
+  });
+  frames(cx);
+}
+
+fn frames(cx: &mut VisualTestContext) {
+  for _ in 0..200 {
+    cx.executor().advance_clock(Duration::from_millis(16));
+    asks_for_a_frame(cx);
+  }
+}
+
+fn row_top(opened: &Entity<SagaWindow>, title: &str, cx: &mut VisualTestContext) -> Option<f32> {
+  top_of(opened, |row| matches!(row, ListRow::Detail(step) if step.title.contains(title)), cx)
+}
+
+fn top_of(opened: &Entity<SagaWindow>, wanted: impl Fn(&ListRow) -> bool, cx: &mut VisualTestContext) -> Option<f32> {
+  opened.read_with(cx, |opened, _| {
+    let rows = opened.lazy.borrow().rows.clone();
+    let item = rows.iter().position(wanted)?;
+    let list = opened.list();
+    list.item(item).map(|row| f32::from(row.top() - list.view().top()))
+  })
+}
+
+#[gpui::test]
+fn a_long_active_step_opens_at_its_newest_line_and_follows_the_next_one(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(reviewed(60), 1280., cx);
+  frames(cx);
+  let height = opened.read_with(cx, |opened, _| f32::from(opened.list().view().size.height));
+
+  let opened_at = row_top(&opened, "finding 60", cx).expect("the newest line is drawn");
+  read_again(&opened, reviewed(75), cx);
+  let followed_to = row_top(&opened, "finding 75", cx).expect("the line that came in is drawn");
+
+  assert!((opened_at - height / 2.).abs() < 40., "{opened_at} of {height}");
+  assert!((followed_to - height / 2.).abs() < 40., "{followed_to} of {height}");
+}
+
+fn scroll_by(opened: &Entity<SagaWindow>, distance: f32, cx: &mut VisualTestContext) {
+  opened.update(cx, |opened, cx| {
+    let list = opened.list();
+    list.jump(list.scrolled() + distance);
+    cx.notify();
+  });
+  frames(cx);
+}
+
+/// The first finding in view and how far down the list it is.
+fn read_now(opened: &Entity<SagaWindow>, cx: &mut VisualTestContext) -> (String, f32) {
+  let mut titles = (1..=60).map(|number| format!("{number}. finding {number}"));
+  let shown = titles.find_map(|title| Some((title.clone(), row_top(opened, &title, cx).filter(|top| *top >= 0.)?)));
+  shown.expect("a finding is in view")
+}
+
+#[gpui::test]
+fn someone_reading_up_in_a_long_active_step_stays_there_as_lines_come_in(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(reviewed(60), 1280., cx);
+  frames(cx);
+  scroll_by(&opened, -1_000., cx);
+  let before = read_now(&opened, cx);
+
+  read_again(&opened, reviewed(75), cx);
+
+  assert_eq!(read_now(&opened, cx), before);
+}
+
+#[gpui::test]
+fn someone_reading_up_stays_there_when_a_taller_list_shows_the_newest_line_by_itself(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(reviewed(60), 1280., cx);
+  cx.simulate_resize(size(px(1280.), px(500.)));
+  frames(cx);
+  scroll_by(&opened, -300., cx);
+  let before = read_now(&opened, cx);
+
+  cx.simulate_resize(size(px(1280.), px(1200.)));
+  frames(cx);
+  assert!(row_top(&opened, "60. finding 60", cx).is_some(), "the taller list shows the newest line");
+  read_again(&opened, reviewed(75), cx);
+
+  assert_eq!(read_now(&opened, cx), before);
+}
+
+#[gpui::test]
+fn the_buttons_that_come_in_near_the_title_of_a_long_step_are_brought_into_view(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(reviewed(60), 1280., cx);
+  frames(cx);
+  let buttons = |row: &ListRow| *row == ListRow::Buttons(2);
+
+  opened.update(cx, |opened, cx| {
+    let state = opened.states.get_mut(&fixtures::tab("/p", "plan")).expect("the saga");
+    state.sign_off = Some(fixtures::review_sign_off());
+    cx.notify();
+  });
+  frames(cx);
+
+  let height = opened.read_with(cx, |opened, _| f32::from(opened.list().view().size.height));
+  assert!(top_of(&opened, buttons, cx).is_some_and(|top| top > 0. && top < height));
+}
+
+#[gpui::test]
+fn a_step_added_to_a_complete_saga_is_gone_to_though_someone_scrolled_away(cx: &mut TestAppContext) {
+  let passed: String = (1..=80).map(|number| format!("  passed  {number}. Step {number}\n")).collect();
+  let done = parse::view(exited(format!("Process\n{passed}complete\n")), exited(String::from("Process: complete\n")), exited(String::new()));
+  let current = "Process: running step 81 of 81\nprompt: Tell them\ncheck: file a.txt\nnext: stop\n";
+  let added = parse::view(exited(format!("Process\n{passed}  active  81. Tell them\n")), exited(String::from(current)), exited(String::new()));
+  let (opened, cx) = opened(done, 1280., cx);
+  frames(cx);
+  scroll_by(&opened, -1_000., cx);
+
+  read_again(&opened, added, cx);
+
+  let last = |row: &ListRow| matches!(row, ListRow::Step(line) if line.number == 81);
+  assert!(top_of(&opened, last, cx).is_some());
+}
+
+#[gpui::test]
+fn someone_who_scrolls_back_to_the_newest_line_follows_it_again(cx: &mut TestAppContext) {
+  let (opened, cx) = opened(reviewed(60), 1280., cx);
+  frames(cx);
+  scroll_by(&opened, -1_000., cx);
+  scroll_by(&opened, 1_000., cx);
+
+  read_again(&opened, reviewed(75), cx);
+
+  assert!(row_top(&opened, "finding 75", cx).is_some());
 }
 
 #[gpui::test]

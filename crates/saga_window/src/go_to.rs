@@ -1,7 +1,7 @@
 use crate::list_rows;
 use crate::list_rows::ListRow;
 use crate::parse;
-use crate::parse::{ChapterLine, Label, View};
+use crate::parse::{ChapterLine, Label, StepLabel, View};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Toward {
@@ -15,9 +15,38 @@ pub(crate) fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
   active.or(unreached).or(chapters.len().checked_sub(1))
 }
 
-pub(crate) fn centered_line(chapters: &[ChapterLine]) -> usize {
-  let Some(index) = centered_index(chapters) else { return 0 };
-  row_of(&list_rows::list_rows(chapters, None), index)
+/// Where the work was when the rows were made: its step, its row, and how many rows there are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Work {
+  pub(crate) step: usize,
+  pub(crate) row: usize,
+  pub(crate) rows: usize,
+}
+
+pub(crate) fn work(chapters: &[ChapterLine], rows: &[ListRow]) -> Option<Work> {
+  let index = centered_index(chapters)?;
+  Some(Work {
+    step: chapters[index].number,
+    row: worked_on(rows, index),
+    rows: rows.len(),
+  })
+}
+
+/// Whether the same step of the same saga has its work in another row, or has other rows around it.
+pub(crate) fn work_moved<T: PartialEq>(before: Option<&(T, Work)>, after: Option<&(T, Work)>) -> bool {
+  before.zip(after).is_some_and(|((saga, was), (shown, now))| saga == shown && was.step == now.step && was != now)
+}
+
+/// The row of a step where its work is: the buttons that ask the user, else the fix under way, else its last row.
+pub(crate) fn worked_on(rows: &[ListRow], index: usize) -> usize {
+  let step = row_of(rows, index);
+  let under: Vec<&ListRow> = rows.iter().skip(step + 1).take_while(|row| !row.heads()).collect();
+  let now = under.iter().position(|row| match row {
+    ListRow::Buttons(_) => true,
+    ListRow::Detail(fix) => fix.label == StepLabel::Active,
+    _ => false,
+  });
+  now.map_or(step + under.len(), |at| step + 1 + at)
 }
 
 pub(crate) fn row_of(rows: &[ListRow], index: usize) -> usize {
@@ -25,20 +54,26 @@ pub(crate) fn row_of(rows: &[ListRow], index: usize) -> usize {
   steps.nth(index).map_or(0, |(item, _)| item)
 }
 
-pub(crate) fn placement(before: Option<&View>, after: &View) -> Option<bool> {
-  let Some(before) = before else { return Some(false) };
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Move {
+  Jump,
+  Glide,
+  /// The same step has other rows, so only a list that rests on it goes along.
+  Follow,
+  /// The list got another height, from the window or from the band under it, so only a list that rests on the step is placed again.
+  Resize,
+}
+
+pub(crate) fn placement(before: Option<&View>, after: &View) -> Option<Move> {
+  let Some(before) = before else { return Some(Move::Jump) };
   if parse::restarted(before, after) {
-    return Some(false);
+    return Some(Move::Jump);
   }
   let View::Saga { status, state, .. } = after else { return None };
-  let View::Saga { status: was, state: was_state, .. } = before else { return Some(false) };
-  if parse::active_number(status, state.complete()) != parse::active_number(was, was_state.complete()) {
-    return Some(true);
-  }
-  if status.chapters.len() != was.chapters.len() || centered_line(&status.chapters) != centered_line(&was.chapters) {
-    return Some(true);
-  }
-  None
+  let View::Saga { status: was, state: was_state, .. } = before else { return Some(Move::Jump) };
+  let (complete, was_complete) = (state.complete(), was_state.complete());
+  let another = complete != was_complete || parse::active_number(status, complete) != parse::active_number(was, was_complete);
+  another.then_some(Move::Glide)
 }
 
 pub(crate) fn pill_label(chapters: &[ChapterLine]) -> Option<String> {
@@ -58,7 +93,7 @@ pub(crate) fn first_waiting(chapters: &[ChapterLine]) -> Option<usize> {
 pub(crate) fn list_pill(lazy: &list_rows::LazyList, chapters: &[ChapterLine]) -> Option<Toward> {
   let view = lazy.scroll.view();
   let height = f32::from(view.size.height);
-  let target = centered_index(chapters).map(|index| row_of(&lazy.rows, index)).filter(|_| height > 0. && !lazy.from_top)?;
+  let target = centered_index(chapters).map(|index| worked_on(&lazy.rows, index)).filter(|_| height > 0. && !lazy.from_top)?;
   let measured = lazy.scroll.item(target).map(|row| (f32::from(row.top() - view.top()), f32::from(row.size.height)));
   pill_toward(target, measured, height, first_shown(lazy.state.logical_scroll_top().item_ix, lazy.rows.len()))
 }
@@ -89,6 +124,26 @@ mod tests {
 
   fn numbered(number: usize, label: Label) -> ChapterLine {
     ChapterLine { number, ..fixtures::chapter(label, 0) }
+  }
+
+  fn under(label: StepLabel) -> ListRow {
+    ListRow::Detail(crate::parse::Step { label, title: String::from("a line") })
+  }
+
+  #[test]
+  fn a_step_s_work_is_at_its_buttons_then_at_the_fix_under_way_then_at_its_last_row() {
+    let steps = [ListRow::Step(numbered(1, Label::Active)), ListRow::Step(numbered(2, Label::Locked))];
+    let cases = [
+      ("nothing under it", vec![], 0),
+      ("findings", vec![under(StepLabel::Open), under(StepLabel::Open)], 2),
+      ("a fix under way", vec![under(StepLabel::Done), under(StepLabel::Active), under(StepLabel::Locked)], 2),
+      ("the user is asked", vec![ListRow::Buttons(1), under(StepLabel::Open), under(StepLabel::Active)], 1),
+    ];
+
+    for (name, rows, expected) in cases {
+      let rows = [&steps[..1], &rows, &steps[1..]].concat();
+      assert_eq!(worked_on(&rows, 0), expected, "{}", name);
+    }
   }
 
   #[test]

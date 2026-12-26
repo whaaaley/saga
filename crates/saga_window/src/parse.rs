@@ -601,7 +601,7 @@ mod tests {
   use super::*;
   use crate::fixtures::ran;
   use crate::fixtures::{AT_2, AT_3, CURRENT, GROUPED, ON_2, ON_3, ROUNDS_STATUS, STATUS};
-  use crate::go_to::{centered_line, placement};
+  use crate::go_to::{Move, placement, work};
   use crate::tabs::Lifecycle;
   use crate::{fixtures, layout, sign_off, socket, tabs};
   use std::env;
@@ -1152,11 +1152,15 @@ mod tests {
     assert_eq!(views, vec![(shown.tabs[0].clone(), View::NotFound)]);
   }
 
-  #[test]
-  fn the_list_centers_the_active_row_past_earlier_rows_steps() {
-    let chapters = [fixtures::chapter(Label::Passed, 2), fixtures::chapter(Label::Active, 1), fixtures::chapter(Label::Locked, 0)];
+  fn worked_row(chapters: &[ChapterLine]) -> Option<usize> {
+    work(chapters, &crate::list_rows::list_rows(chapters, None)).map(|work| work.row)
+  }
 
-    assert_eq!(centered_line(&chapters), 3);
+  #[test]
+  fn the_list_centers_the_last_row_of_the_active_step() {
+    let chapters = [fixtures::chapter(Label::Passed, 2), fixtures::chapter(Label::Active, 3), fixtures::chapter(Label::Locked, 0)];
+
+    assert_eq!(worked_row(&chapters), Some(6));
   }
 
   #[test]
@@ -1167,21 +1171,21 @@ mod tests {
 
     let moves = [(None, &first), (Some(&first), &first), (Some(&first), &second), (Some(&second), &first)].map(|(before, after)| placement(before, after));
 
-    assert_eq!(moves, [Some(false), None, Some(true), Some(false)]);
+    assert_eq!(moves, [Some(Move::Jump), None, Some(Move::Glide), Some(Move::Jump)]);
   }
 
   #[test]
   fn a_saga_waiting_to_begin_centers_its_first_row() {
     let chapters = [fixtures::chapter(Label::Locked, 0), fixtures::chapter(Label::Locked, 0), fixtures::chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters), 0);
+    assert_eq!(worked_row(&chapters), Some(0));
   }
 
   #[test]
   fn a_complete_saga_centers_its_last_row() {
     let chapters = [fixtures::chapter(Label::Passed, 3), fixtures::chapter(Label::Passed, 0)];
 
-    assert_eq!(centered_line(&chapters), 4);
+    assert_eq!(worked_row(&chapters), Some(4));
   }
 
   #[test]
@@ -1381,7 +1385,7 @@ mod tests {
   fn the_list_centers_the_row_waiting_on_the_user() {
     let chapters = [fixtures::chapter(Label::Passed, 0), fixtures::chapter(Label::Waiting, 0), fixtures::chapter(Label::Locked, 0)];
 
-    assert_eq!(centered_line(&chapters), 1);
+    assert_eq!(worked_row(&chapters), Some(1));
   }
 
   #[test]
@@ -1392,7 +1396,7 @@ mod tests {
       fixtures::asked_view(chapters)
     };
 
-    assert_eq!(placement(Some(&view(Label::Waiting, Label::Locked)), &view(Label::Passed, Label::Waiting)), Some(true));
+    assert_eq!(placement(Some(&view(Label::Waiting, Label::Locked)), &view(Label::Passed, Label::Waiting)), Some(Move::Glide));
   }
 
   #[test]

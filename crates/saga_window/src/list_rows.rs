@@ -3,6 +3,7 @@ use crate::columns::{Columns, Widths};
 use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::fade_height;
+use crate::go_to::{self, Work};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Ran, Status, Step, StepLabel};
 use crate::screens::Screen;
@@ -24,6 +25,21 @@ pub(crate) enum ListRow {
   Detail(Step),
   Round(Step, Option<Ran>),
   Skipped(Skips),
+}
+
+impl ListRow {
+  /// Whether rows of its own come under it.
+  pub(crate) fn heads(&self) -> bool {
+    matches!(self, ListRow::Step(_) | ListRow::Header(_) | ListRow::Milestone(_))
+  }
+
+  fn same_head(&self, other: &ListRow) -> bool {
+    match (self, other) {
+      (ListRow::Step(one), ListRow::Step(two)) => one.number == two.number,
+      (ListRow::Header(one), ListRow::Header(two)) | (ListRow::Milestone(one), ListRow::Milestone(two)) => one.number == two.number,
+      _ => false,
+    }
+  }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -114,6 +130,19 @@ pub(crate) fn splice_in_place(state: &ListState, range: Range<usize>, count: usi
   }
 }
 
+/// Where the row the list reads from is now, so rows that come in under a step never bring the view back to its start.
+/// A row is known by its place under its step, since a later round can hold the same words.
+fn kept_place(was: &[ListRow], now: &[ListRow], at: usize) -> usize {
+  let last = at.min(now.len().saturating_sub(1));
+  let Some(head) = was[..=at].iter().rposition(ListRow::heads) else { return last };
+  let Some(start) = now.iter().position(|row| row.same_head(&was[head])) else { return last };
+  let stays = |row: &ListRow| !matches!(row, ListRow::Buttons(_) | ListRow::Screens(..));
+  let above = was[head..at].iter().filter(|row| stays(row)).count();
+  let own = 1 + now[start + 1..].iter().take_while(|row| !row.heads()).count();
+  let kept = now[start..start + own].iter().enumerate().filter(|(_, row)| stays(row)).map(|(place, _)| start + place);
+  kept.take(above + 1).last().unwrap_or(start)
+}
+
 pub(crate) struct LazyList {
   pub(crate) from_top: bool,
   pub(crate) state: ListState,
@@ -123,6 +152,7 @@ pub(crate) struct LazyList {
   made: Option<Made>,
   open: HashSet<(usize, usize)>,
   pub(crate) texts: HashSet<TextAt>,
+  pub(crate) work: Option<Work>,
 }
 
 struct Made {
@@ -147,6 +177,7 @@ impl LazyList {
       made: None,
       open: HashSet::new(),
       texts: HashSet::new(),
+      work: None,
     }
   }
 
@@ -174,8 +205,11 @@ impl LazyList {
       self.estimate.keep(&self.state, false);
       return made.columns.within(widths);
     }
-    let rows = folded(saga_rows(status, asking), &self.open);
+    let whole = saga_rows(status, asking);
+    let work = go_to::work(&status.chapters, &whole);
+    let rows = folded(whole, &self.open);
     self.sync(crate::screens::with_screens(rows, screens), from_top);
+    self.work = work;
     let columns = columns::list_columns(cx, &status.chapters, widths);
     self.made = Some(Made {
       status: status.clone(),
@@ -200,7 +234,7 @@ impl LazyList {
     if range.is_empty() && count == 0 {
       return self.estimate.keep(&self.state, false);
     }
-    self.state.splice(range, count);
+    splice_in_place(&self.state, range, count, |at| kept_place(&self.rows, &rows, at));
     if rebuilt {
       self.state.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) });
     }
@@ -946,6 +980,45 @@ pub(crate) mod tests {
     let rows = list_rows(&[chapter(1, Label::Passed, 0), chapter(2, Label::Active, 0)], None);
 
     assert_eq!(changed_range(&rows, &rows), (2..2, 0));
+  }
+
+  #[test]
+  fn the_row_a_list_reads_from_is_found_again_after_its_step_changed() {
+    let old = list_rows(&[chapter(1, Label::Active, 2), chapter(2, Label::Active, 2)], None);
+    let new = list_rows(&[chapter(1, Label::Active, 4), chapter(2, Label::Active, 3)], None);
+    let cases = [("the step's own row", 3, 5), ("a finding both steps have", 4, 6), ("its last finding", 5, 7)];
+
+    for (name, read, expected) in cases {
+      assert_eq!(kept_place(&old, &new, read), expected, "{}", name);
+    }
+    assert_eq!(kept_place(&old, &new[..1], 5), 0, "a row that is gone");
+  }
+
+  #[test]
+  fn a_finding_a_later_round_repeats_word_for_word_is_still_read_in_its_own_round() {
+    let rows = |lines: &str| list_rows(&parse::parse_status(&format!("S\n  active  1. Review it\n{lines}")).chapters, None);
+    let old = rows("    round 1\n      open     1. one\n      open     2. two\n");
+    let new = rows("    round 1\n      answered 1. one\n      answered 2. two\n    round 2\n      open     1. one\n      open     2. two\n");
+
+    assert_eq!([2, 3].map(|read| kept_place(&old, &new, read)), [2, 3]);
+  }
+
+  #[test]
+  fn a_chapter_header_the_list_reads_from_is_found_again_below_a_step_that_grew() {
+    let chapters = |lines: usize| [chapter(1, Label::Active, lines), grouped(2, "Release", Label::Locked, &[])];
+    let (old, new) = (list_rows(&chapters(1), None), list_rows(&chapters(3), None));
+    let header = |rows: &[ListRow]| rows.iter().position(|row| matches!(row, ListRow::Header(header) if header.number == 2));
+
+    assert_eq!((header(&old), header(&new)), (Some(2), Some(4)));
+    assert_eq!(kept_place(&old, &new, 2), 4);
+  }
+
+  #[test]
+  fn buttons_that_come_in_above_the_row_read_push_it_down_with_them() {
+    let step = chapter(1, Label::Waiting, 3);
+    let (old, new) = (list_rows(std::slice::from_ref(&step), None), list_rows(std::slice::from_ref(&step), Some(1)));
+
+    assert_eq!([0, 1, 3].map(|read| kept_place(&old, &new, read)), [0, 2, 4]);
   }
 
   #[test]

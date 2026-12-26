@@ -137,8 +137,9 @@ pub(crate) fn with_screens(rows: Vec<ListRow>, screens: &[(usize, Vec<Screen>)])
   let mut placed = Vec::with_capacity(rows.len());
   let mut pending: Option<&(usize, Vec<Screen>)> = None;
   for row in rows {
-    let ends = matches!(row, ListRow::Step(_) | ListRow::Header(_) | ListRow::Milestone(_));
-    if ends && let Some((number, paths)) = pending.take() {
+    if row.heads()
+      && let Some((number, paths)) = pending.take()
+    {
       placed.push(ListRow::Screens(*number, paths.clone()));
     }
     let starts = match &row {

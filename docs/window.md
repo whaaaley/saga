@@ -440,12 +440,17 @@ A chapter that needs others shows them in its heading line, after the rule and b
 
 ### Following the active step
 
-- The list keeps the active step's own row, its number, icon and title without any fixes or findings, centered in its view. The scroll is clamped between the list's top and its end, so near either end the row sits as near the center as the list allows.
-- A complete saga centers its last step's row.
-- When a refresh passes or adds steps, the list glides there from where it was. Steps added below never push the active one off the top, and the list never jumps to its end first.
+- The list keeps the row where the active step's work is centered in its view, not the step's title above it.
+  That is the step's Accept and Reject buttons when it asks the user, else the fix under way, else its last row, such as the newest finding.
+- The scroll is clamped between the list's top and its end, so near either end the row sits as near the center as the list allows.
+- A complete saga centers its last step's last row.
+- When a refresh makes another step active, the list glides there from where it was.
+- When rows come in under the active step, or steps are added, the list glides along, unless someone scrolled that row out of view.
+  They keep the rows they read where they are, until they scroll back to it or press Ctrl+G.
 - A glide ends only once its goal keeps its place, so the list lands where it should however slow the computer draws. Rows that first come into view on the way are measured as they are drawn, which can move the goal.
-- Opening the window, switching tabs, resizing the window and a restarted saga place it at once. Scroll position is not saved.
-- While the active step's row lies out of view, a pill at the bottom center of the list shows an arrow toward it, `Active step <n>` and `Ctrl+G`. A click on it, or Ctrl+G, glides the list to center that row, and the pill goes once the row is in view.
+- Opening the window, switching tabs and a restarted saga place it at once.
+  So does another height of the list, from the window or from the band under it, unless someone scrolled away. Scroll position is not saved.
+- While that row lies out of view, a pill at the bottom center of the list shows an arrow toward it, `Active step <n>` and `Ctrl+G`. A click on it, or Ctrl+G, glides the list to center it, and the pill goes once the row is in view.
 - With no active step the pill names the row the list centers instead, `Step <n>` for the last step of a complete saga. A saga waiting to begin, whose list reads from the top, shows no pill.
 - The pill is drawn by the same component as a tab, in the shown tab's surface, its arrow where a tab's state icon sits. Tab passes it by, since Ctrl+G already reaches it from the keyboard.
 - A step heard passing in a poll, by its `Step <n> passed` event, pulses its row once on the shown tab, as `.saga/design/step-pass-pulse.png` draws. The row turns the ding's blue at full strength at once, with no fade in, then fades to the list's background over `DING_FADE`.

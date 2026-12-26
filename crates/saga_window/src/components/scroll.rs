@@ -124,8 +124,18 @@ impl Scroll {
     self.turned.get()
   }
 
+  /// Whether the user, and not the list itself, moved the view last.
+  pub fn set_turned(&self, turned: bool) {
+    self.turned.set(turned);
+  }
+
   pub fn take_turned(&self) -> bool {
     self.turned.replace(false)
+  }
+
+  /// Whether the user moved the view since this was last asked, told once the glide that took it there has ended.
+  pub fn take_ended_turn(&self) -> bool {
+    self.glide.borrow().is_none() && self.take_turned()
   }
 
   pub fn landing(&self) -> f32 {
