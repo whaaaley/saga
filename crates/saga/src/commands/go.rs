@@ -51,9 +51,7 @@ pub(crate) fn go(chosen: Option<String>) -> Outcome {
     return report(&drive(&Real(None), &name, Mode::Named, true)?);
   }
   let names = store::started()?;
-  if names.is_empty() {
-    return Err(anyhow::Error::msg(texts::NO_SAGA));
-  }
+  anyhow::ensure!(!names.is_empty(), texts::NO_SAGA);
   let mode = if names.len() == 1 { Mode::Alone } else { Mode::Driving };
   let mut code = 0;
   for (index, name) in names.iter().enumerate() {
@@ -71,9 +69,7 @@ pub(crate) fn carry_on(name: &str) -> Outcome {
 }
 
 fn report(ran: &Ran) -> Outcome {
-  if ran.refused {
-    return Err(anyhow::anyhow!("{} waits for the user: sign-off", ran.name));
-  }
+  anyhow::ensure!(!ran.refused, "{} waits for the user: sign-off", ran.name);
   print::print_block(ran.block.clone());
   Ok(if ran.stop.agent() { 2 } else { 0 })
 }

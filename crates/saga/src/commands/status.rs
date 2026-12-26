@@ -47,9 +47,7 @@ pub(crate) fn status(chosen: Option<String>, view: View) -> Outcome {
     }
     None => store::started()?,
   };
-  if names.is_empty() {
-    return Err(anyhow::Error::msg(NO_SAGA));
-  }
+  anyhow::ensure!(!names.is_empty(), NO_SAGA);
   view_all(&names, view)
 }
 
@@ -119,9 +117,7 @@ pub(crate) fn session(session: &str) -> Outcome {
       Err(error) => println!("cannot be read: {:#}", error),
     }
   }
-  if !printed {
-    return Err(anyhow::Error::msg(NO_SAGA));
-  }
+  anyhow::ensure!(printed, NO_SAGA);
   Ok(code(&words))
 }
 
@@ -257,9 +253,8 @@ pub(crate) fn screens(chosen: Option<String>, step: &str) -> Outcome {
   let (Some(name), Ok(number)) = (chosen, step.parse::<usize>()) else { return Err(anyhow::Error::msg(usage())) };
   store::check_started(&name)?;
   let (saga, state) = store::load(&name)?;
-  let Some(index) = number.checked_sub(1).filter(|index| signed::place(&saga, *index).is_some()) else {
-    return Err(anyhow::anyhow!("{} holds no step {}", name, number));
-  };
+  let index = number.checked_sub(1).filter(|index| signed::place(&saga, *index).is_some());
+  let index = index.with_context(|| format!("{} holds no step {}", name, number))?;
   let here = std::env::current_dir().and_then(fs::canonicalize).with_context(|| "cannot read the working folder")?;
   let found = signed::kept(&name, &saga, &state, index).unwrap_or_else(|| signed::listed(&saga, &state, index));
   for path in found {
@@ -276,9 +271,7 @@ pub(crate) fn events(chosen: Option<String>, cursor: &str) -> Outcome {
     return Err(anyhow::anyhow!("{} is not a <run>:<seq> cursor", cursor));
   };
   let state = store::read_state(&name)?;
-  if state.run != run {
-    return Err(anyhow::anyhow!("{} was restarted since run {}; it acts on no other run", name, run));
-  }
+  anyhow::ensure!(state.run == run, "{} was restarted since run {}; it acts on no other run", name, run);
   for (seq, at, event) in history::events_after(&name, &state, after)? {
     println!("{} {} {}", seq, at, event);
   }

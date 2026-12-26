@@ -18,21 +18,16 @@ const RESET: &str = "for a reset run saga end --reason <text> <name> first";
 pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outcome {
   let path = include::resolve_saga(argument)?;
   let name = include::stem(&path);
-  if name.chars().any(|letter| letter.is_whitespace()) {
-    return Err(anyhow::anyhow!("the saga name `{}` holds whitespace; rename {}", name, path));
-  }
+  let spaced = name.chars().any(|letter| letter.is_whitespace());
+  anyhow::ensure!(!spaced, "the saga name `{}` holds whitespace; rename {}", name, path);
   let saga = include::read_saga(&path)?;
 
-  if request::project_state_folder().is_none() {
-    return Err(anyhow::Error::msg(request::NO_REQUEST_FOLDER));
-  }
+  anyhow::ensure!(request::project_state_folder().is_some(), request::NO_REQUEST_FOLDER);
   fs::create_dir_all(STATES).map_err(anyhow::Error::from)?;
   let _lock = store::lock()?;
   let replacing = Path::new(&store::state_path(&name)).exists();
   let others = store::started()?;
-  if !replacing && !others.is_empty() {
-    return Err(anyhow::anyhow!("this project already has a saga, {}: add the work to it as a chapter, or {}", others.join(", "), RESET));
-  }
+  anyhow::ensure!(replacing || others.is_empty(), "this project already has a saga, {}: add the work to it as a chapter, or {}", others.join(", "), RESET);
   if replacing && let Ok(old) = store::read_state(&name) {
     outcome::refuse_running(&old)?;
   }
@@ -43,9 +38,7 @@ pub(crate) fn start(argument: &str, force: bool, session: Option<&str>) -> Outco
     && replacing
     && let Ok(old) = store::read_state(&name)
   {
-    if old.saga != path {
-      return Err(anyhow::anyhow!("{} was started from {}; end it or start with --force", name, old.saga));
-    }
+    anyhow::ensure!(old.saga == path, "{} was started from {}; end it or start with --force", name, old.saga);
     let complete = store::load(&name).map_or(old.complete(), |(_, loaded)| loaded.complete());
     let refusal = match complete {
       true => format!("{} is complete: add the next chapter at its end and run saga go, or {}", name, RESET),

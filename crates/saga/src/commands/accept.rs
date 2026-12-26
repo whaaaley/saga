@@ -56,12 +56,8 @@ fn answer(question: &Question, reply: Reply) -> anyhow::Result<()> {
 }
 
 pub(crate) fn reject(id: Option<&str>, reason: &str) -> Outcome {
-  if reason.trim().is_empty() {
-    return Err(anyhow::Error::msg(REASON_NEEDED));
-  }
-  if reason.chars().any(char::is_control) {
-    return Err(anyhow::Error::msg(REASON_BROKEN));
-  }
+  anyhow::ensure!(!reason.trim().is_empty(), REASON_NEEDED);
+  anyhow::ensure!(!reason.chars().any(char::is_control), REASON_BROKEN);
   let reason = reason.trim();
   let _lock = store::lock()?;
   let question = asked(id)?;

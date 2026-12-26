@@ -64,9 +64,8 @@ fn broken_digest(name: &str) -> anyhow::Result<String> {
 }
 
 fn refuse_live(name: &str) -> anyhow::Result<()> {
-  if review::driven(name) || runners::has_live_runners(name) {
-    return Err(anyhow::anyhow!("a check or review of {} is running; wait for it to finish", name));
-  }
+  let busy = review::driven(name) || runners::has_live_runners(name);
+  anyhow::ensure!(!busy, "a check or review of {} is running; wait for it to finish", name);
   Ok(())
 }
 
@@ -93,9 +92,8 @@ pub(crate) fn end_saga(flags: EndFlags) -> Outcome {
   let _lock = store::lock()?;
   store::check_started(name)?;
   let Some(reason) = flags.reason else { return Err(anyhow::Error::msg(usage())) };
-  if reason.chars().any(char::is_control) {
-    return Err(anyhow::Error::msg("an end reason is one line: it holds no newline or other control character"));
-  }
+  let control = reason.chars().any(char::is_control);
+  anyhow::ensure!(!control, "an end reason is one line: it holds no newline or other control character");
   if store::read_state(name).is_ok() {
     check::check_run(name, flags.run.as_deref())?;
   }
@@ -150,9 +148,7 @@ fn remove_saga(name: &str) -> anyhow::Result<()> {
   crate::state::agents::remove(name);
   crate::state::owners::clear(name);
   let runners = PathBuf::from(runners::runners_path(name));
-  if runners.exists() {
-    return Err(anyhow::anyhow!("cannot remove {}", runners.display()));
-  }
+  anyhow::ensure!(!runners.exists(), "cannot remove {}", runners.display());
   Ok(())
 }
 

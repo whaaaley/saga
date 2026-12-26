@@ -24,9 +24,7 @@ pub(crate) fn issues() -> anyhow::Result<i32> {
     println!("issues off");
     return Ok(0);
   };
-  let Some(command) = setting.as_str().filter(|command| !command.trim().is_empty()) else {
-    return Err(anyhow::Error::msg(not_a_command()));
-  };
+  let command = setting.as_str().filter(|command| !command.trim().is_empty()).with_context(not_a_command)?;
   if store::started()?.is_empty() {
     println!("issues off");
     return Ok(0);
@@ -81,14 +79,12 @@ fn issue(line: &str) -> anyhow::Result<String> {
     shaped.push((key, Value::from(text(object, key)?.ok_or_else(|| format!("{} is missing", key)).map_err(anyhow::Error::msg)?)));
   }
   let status = text(object, "status")?.ok_or("status is missing").map_err(anyhow::Error::msg)?;
-  if !matches!(status.as_str(), "open" | "in_progress" | "closed") {
-    return Err(anyhow::anyhow!("status {} is not open, in_progress or closed", status));
-  }
+  let known = matches!(status.as_str(), "open" | "in_progress" | "closed");
+  anyhow::ensure!(known, "status {} is not open, in_progress or closed", status);
   shaped.push(("status", Value::from(status)));
   if let Some(priority) = object.get("priority") {
-    let Some(priority) = priority.as_u64().filter(|priority| *priority <= 4) else {
-      return Err(anyhow::Error::msg("priority is not a whole number from 0 to 4"));
-    };
+    let priority = priority.as_u64().filter(|priority| *priority <= 4);
+    let priority = priority.context("priority is not a whole number from 0 to 4")?;
     shaped.push(("priority", Value::from(priority)));
   }
   for key in ["labels", "deps"] {

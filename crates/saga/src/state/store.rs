@@ -87,9 +87,7 @@ pub(crate) fn lock_to_read() -> anyhow::Result<fs::File> {
 }
 
 fn lock_folder() -> anyhow::Result<fs::File> {
-  if !Path::new(STATE_FOLDER).exists() {
-    return Err(anyhow::Error::msg(NO_SAGA));
-  }
+  anyhow::ensure!(Path::new(STATE_FOLDER).exists(), NO_SAGA);
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(LOCK_FILE);
   let file = opened.with_context(|| format!("cannot open {}", LOCK_FILE))?;
   file.lock().with_context(|| format!("cannot lock {}", LOCK_FILE))?;

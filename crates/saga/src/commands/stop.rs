@@ -62,9 +62,7 @@ pub(crate) fn resume(chosen: Option<String>) -> Outcome {
   let _lock = store::lock()?;
   edit::keep(&name)?;
   let (saga, state) = store::load(&name)?;
-  if state.held.is_none() && !state.paused {
-    return Err(anyhow::anyhow!("{} is not stopped", name));
-  }
+  anyhow::ensure!(state.held.is_some() || state.paused, "{} is not stopped", name);
   let step = state.at(&saga) + 1;
   let running = state.running().is_some();
   history::record(&(!running).then(|| format!("Resumed at step {}", step)).into_iter().collect::<Vec<_>>());

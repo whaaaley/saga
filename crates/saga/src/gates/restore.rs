@@ -32,16 +32,12 @@ fn kept_run(name: &str, run: Option<&str>) -> anyhow::Result<(PathBuf, Kept)> {
     None => format!("{} has no kept run", name),
   };
   let (folder, kept) = found.ok_or(missing).map_err(anyhow::Error::msg)?;
-  if kept.run == "unknown" {
-    return Err(anyhow::anyhow!("run {} of {} was kept broken, so it cannot be restored", kept.run, name));
-  }
+  anyhow::ensure!(kept.run != "unknown", "run {} of {} was kept broken, so it cannot be restored", kept.run, name);
   Ok((folder, kept))
 }
 
 fn refuse_started(name: &str) -> anyhow::Result<()> {
-  if Path::new(&store::state_path(name)).exists() {
-    return Err(anyhow::anyhow!("{} is started; end it before restoring a run", name));
-  }
+  anyhow::ensure!(!Path::new(&store::state_path(name)).exists(), "{} is started; end it before restoring a run", name);
   Ok(())
 }
 

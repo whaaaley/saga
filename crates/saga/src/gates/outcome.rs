@@ -134,9 +134,7 @@ pub(crate) fn cancel(name: &str, cleared: State, attempt: &Attempt, reason: Stri
 pub(crate) fn acknowledge(name: &str, receipt: &Receipt) -> anyhow::Result<()> {
   let state = store::read_state(name)?;
   let receipts: Vec<Receipt> = state.receipts.iter().filter(|kept| kept.hash != receipt.hash).cloned().collect();
-  if receipts.len() == state.receipts.len() {
-    return Err(anyhow::Error::msg("the result was lost to a restart"));
-  }
+  anyhow::ensure!(receipts.len() != state.receipts.len(), "the result was lost to a restart");
   store::write_state(name, &State { receipts, ..state })?;
   Ok(())
 }

@@ -1,4 +1,5 @@
 use crate::gates::review;
+use anyhow::Context;
 use std::path::Path;
 
 pub(crate) const BUILDER: &str = "builder";
@@ -27,9 +28,8 @@ pub(crate) fn approves_for_user() -> bool {
 }
 
 pub(crate) fn refuse_bad_approval(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
-  if tools.get(APPROVE_FOR_ME).is_some_and(|value| !value.is_boolean()) {
-    return Err(anyhow::anyhow!("{} in {} takes true or false", APPROVE_FOR_ME, path.display()));
-  }
+  let fits = tools.get(APPROVE_FOR_ME).is_none_or(|value| value.is_boolean());
+  anyhow::ensure!(fits, "{} in {} takes true or false", APPROVE_FOR_ME, path.display());
   Ok(())
 }
 
@@ -42,32 +42,22 @@ pub(crate) fn window_enabled(name: &str) -> anyhow::Result<bool> {
 
 pub(crate) fn refuse_bad_window(path: &Path, config: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(window) = config.get("saga-window") else { return Ok(()) };
-  let Some(window) = window.as_object() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga-window is not an object", path.display()));
-  };
+  let window = window.as_object().with_context(|| format!("cannot read {}: saga-window is not an object", path.display()))?;
   for (setting, value) in window {
-    if !WINDOW.contains(&setting.as_str()) {
-      return Err(anyhow::anyhow!("cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting));
-    }
-    if !value.is_boolean() {
-      return Err(anyhow::anyhow!("cannot read {}: saga-window.{} takes true or false", path.display(), setting));
-    }
+    let known = WINDOW.contains(&setting.as_str());
+    anyhow::ensure!(known, "cannot read {}: saga-window.{} is not a saga-window setting", path.display(), setting);
+    anyhow::ensure!(value.is_boolean(), "cannot read {}: saga-window.{} takes true or false", path.display(), setting);
   }
   Ok(())
 }
 
 pub(crate) fn refuse_unknown(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(features) = tools.get("features") else { return Ok(()) };
-  let Some(features) = features.as_object() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga.features is not an object", path.display()));
-  };
+  let features = features.as_object().with_context(|| format!("cannot read {}: saga.features is not an object", path.display()))?;
   for (feature, value) in features {
-    if !KNOWN.contains(&feature.as_str()) {
-      return Err(anyhow::anyhow!("unknown feature {} in {}; known: {}", feature, path.display(), KNOWN.join(", ")));
-    }
-    if !value.is_boolean() {
-      return Err(anyhow::anyhow!("feature {} in {} takes true or false", feature, path.display()));
-    }
+    let known = KNOWN.contains(&feature.as_str());
+    anyhow::ensure!(known, "unknown feature {} in {}; known: {}", feature, path.display(), KNOWN.join(", "));
+    anyhow::ensure!(value.is_boolean(), "feature {} in {} takes true or false", feature, path.display());
   }
   Ok(())
 }
@@ -92,16 +82,16 @@ pub(crate) fn names_a_kind(word: &str) -> bool {
 
 pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(kinds) = tools.get("kinds") else { return Ok(()) };
-  let Some(kinds) = kinds.as_object() else {
-    return Err(anyhow::anyhow!("cannot read {}: saga.kinds is not an object", path.display()));
-  };
+  let kinds = kinds.as_object().with_context(|| format!("cannot read {}: saga.kinds is not an object", path.display()))?;
   for (kind, color) in kinds {
-    if !names_a_kind(kind) {
-      return Err(anyhow::anyhow!("cannot read {}: saga.kinds names {:?}, which is not lowercase letters and dashes", path.display(), kind));
-    }
-    if !color.as_str().is_some_and(|color| KIND_COLORS.contains(&color)) {
-      return Err(anyhow::anyhow!("cannot read {}: saga.kinds gives {} a color other than {}", path.display(), kind, KIND_COLORS.join(", ")));
-    }
+    anyhow::ensure!(names_a_kind(kind), "cannot read {}: saga.kinds names {:?}, which is not lowercase letters and dashes", path.display(), kind);
+    anyhow::ensure!(
+      color.as_str().is_some_and(|color| KIND_COLORS.contains(&color)),
+      "cannot read {}: saga.kinds gives {} a color other than {}",
+      path.display(),
+      kind,
+      KIND_COLORS.join(", ")
+    );
   }
   Ok(())
 }
