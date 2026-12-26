@@ -9,14 +9,15 @@ use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
 use crate::components::tabs;
 use crate::components::tabs::TabState;
-use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SKIPPED_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
+use crate::icons;
+use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, BIG_ICON, CHECKED_PATH, GATE_PATH, IconSize, PERSON_PATH, ROBOT_PATH, SKIPPED_PATH, SMALL_ICON, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::{Header, ListRow, Need, NeedState, Skips};
 use crate::parse;
 use crate::parse::{ChapterLine, Label, Mark, Ran, Step, StepLabel};
 use crate::style;
-use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, PANEL, RED, TEXT};
+use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GREEN, HEADING_GAP, ICON_BOX, LINE, LINE_RATIO, LIT, MUTED, PANEL, RED, TEXT};
 use crate::tabs::Row;
-use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, div, px, rgb, svg};
+use gpui::{AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, div, px, rgb};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,7 +33,7 @@ fn detail_indent(columns: Columns) -> f32 {
   if columns.narrow {
     return EDGE + CHAPTER_INDENT;
   }
-  EDGE + columns.number + ICON_SIZE + COLUMN_GAP * 2.
+  EDGE + columns.number + ICON_BOX + COLUMN_GAP * 2.
 }
 
 pub fn clipped(text: impl Into<SharedString>, background: Rgba) -> Div {
@@ -66,10 +67,10 @@ fn glyph(chapter: &ChapterLine) -> Option<(&'static str, u32)> {
 
 fn icon(chapter: &ChapterLine, going: TabState) -> AnyElement {
   let shown = match glyph(chapter) {
-    Some((path, color)) => svg().path(String::from(path)).size(px(GLYPH_SIZE)).text_color(rgb(color)).into_any_element(),
-    None => tabs::state_icon(&going, GLYPH_SIZE),
+    Some((path, color)) => icons::icon(path, BIG_ICON).text_color(rgb(color)).into_any_element(),
+    None => tabs::state_icon(&going, BIG_ICON),
   };
-  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
+  div().flex_none().size(px(ICON_BOX)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
 fn row(chapter: &ChapterLine, indent: f32, drawing: &Drawn, opened: bool) -> AnyElement {
@@ -94,8 +95,8 @@ pub fn band_line(chapter: &ChapterLine, label: &str, columns: Columns, opened: b
 }
 
 fn text_width(columns: Columns, indent: f32) -> f32 {
-  let mark = if columns.narrow { ICON_SIZE } else { columns.mark };
-  columns.list - EDGE * 2. - indent - columns.number - ICON_SIZE - mark - COLUMN_GAP * 3.
+  let mark = if columns.narrow { ICON_BOX } else { columns.mark };
+  columns.list - EDGE * 2. - indent - columns.number - ICON_BOX - mark - COLUMN_GAP * 3.
 }
 
 pub(crate) fn band_text_width(columns: Columns) -> f32 {
@@ -105,7 +106,7 @@ pub(crate) fn band_text_width(columns: Columns) -> f32 {
 fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, opened: bool, going: TabState) -> AnyElement {
   let (number, title) = tones(chapter, pulsing);
   let mut text = long_text::long_text(chapter.title.clone(), text_width(columns, 0.), opened).flex_1().min_w(px(0.)).text_color(title);
-  let mut line = div().flex().items_start().line_height(px(ICON_SIZE)).gap(px(COLUMN_GAP)).px(px(EDGE)).py_1();
+  let mut line = div().flex().items_start().line_height(px(ICON_BOX)).gap(px(COLUMN_GAP)).px(px(EDGE)).py_1();
   if highlighted(&chapter.label) {
     text = text.font_weight(FontWeight::SEMIBOLD);
     line = line.bg(rgb(style::BAND));
@@ -114,7 +115,7 @@ fn narrow_line(chapter: &ChapterLine, pulsing: bool, columns: Columns, opened: b
     .child(number_column(chapter.number.to_string(), number, columns))
     .child(icon(chapter, going))
     .child(text.debug_selector(|| format!("step-text-{}", chapter.number)))
-    .child(mark_glyph(chapter.mark, MARK_SIZE))
+    .child(mark_glyph(chapter.mark, SMALL_ICON))
     .into_any_element()
 }
 
@@ -122,7 +123,7 @@ fn number_column(number: String, color: Hsla, columns: Columns) -> Div {
   div()
     .flex_none()
     .w(px(columns.number))
-    .h(px(ICON_SIZE))
+    .h(px(ICON_BOX))
     .flex()
     .items_center()
     .justify_end()
@@ -154,13 +155,13 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   }
   let marked = band_label.map_or_else(|| format!("step-text-{}", chapter.number), |_| String::from("band-step"));
   let text = text.debug_selector(|| marked);
-  let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_SIZE)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
+  let leading = band_label.map(|label| div().flex_none().w(px(columns.key)).h(px(ICON_BOX)).text_color(rgb(MUTED)).child(clipped(String::from(label), style::band_shade())));
   let lit = band_label.is_none() && highlighted(&chapter.label);
   let background = rgb(style::BAND);
   let mut line = div()
     .flex()
     .items_start()
-    .line_height(px(ICON_SIZE))
+    .line_height(px(ICON_BOX))
     .gap(px(COLUMN_GAP))
     .pl(px(EDGE + indent))
     .pr(px(EDGE))
@@ -176,15 +177,15 @@ fn step_line(chapter: &ChapterLine, band_label: Option<&str>, indent: f32, pulsi
   line.into_any_element()
 }
 
-pub fn mark_glyph(mark: Option<Mark>, size: f32) -> AnyElement {
-  let Some(mark) = mark else { return div().flex_none().size(px(ICON_SIZE)).into_any_element() };
+pub fn mark_glyph(mark: Option<Mark>, size: IconSize) -> AnyElement {
+  let Some(mark) = mark else { return div().flex_none().size(px(ICON_BOX)).into_any_element() };
   let path = match mark {
     Mark::Check | Mark::File => GATE_PATH,
     Mark::Review | Mark::Build => ROBOT_PATH,
     Mark::User => PERSON_PATH,
   };
-  let glyph = svg().path(String::from(path)).size(px(size)).text_color(rgb(MUTED));
-  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(glyph).into_any_element()
+  let glyph = icons::icon(path, size).text_color(rgb(MUTED));
+  div().flex_none().size(px(ICON_BOX)).flex().items_center().justify_center().child(glyph).into_any_element()
 }
 
 const SMALL_TEXT: f32 = 12.;
@@ -198,13 +199,13 @@ fn mark_column(mark: Option<Mark>, running: bool, width: f32) -> AnyElement {
   div()
     .flex_none()
     .w(px(width))
-    .h(px(ICON_SIZE))
+    .h(px(ICON_BOX))
     .flex()
     .items_center()
     .justify_end()
     .gap(px(MARK_GAP))
     .child(label)
-    .child(mark_glyph(mark, MARK_SIZE))
+    .child(mark_glyph(mark, SMALL_ICON))
     .into_any_element()
 }
 
@@ -256,11 +257,11 @@ pub fn step_row(step: &Step, inset: f32, going: TabState) -> AnyElement {
   }
   let inset = div().pl(px(inset)).pr(px(EDGE)).py_1();
   if step.label == StepLabel::Active {
-    let turning = div().flex_none().mt(px(style::first_line_icon_top(13., MARK_SIZE))).child(tabs::state_icon(&going, MARK_SIZE));
+    let turning = div().flex_none().mt(px(style::first_line_icon_top(13., SMALL_ICON))).child(tabs::state_icon(&going, SMALL_ICON));
     return inset.flex().items_start().gap_2().child(turning).child(title.flex_1().min_w(px(0.))).into_any_element();
   }
   let Some(path) = detail_path(&step.label) else { return inset.child(title).into_any_element() };
-  let glyph = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).mt(px(style::first_line_icon_top(13., MARK_SIZE))).text_color(color);
+  let glyph = icons::icon(path, SMALL_ICON).flex_none().mt(px(style::first_line_icon_top(13., SMALL_ICON))).text_color(color);
   inset.flex().items_start().gap_2().child(glyph).child(title.flex_1().min_w(px(0.))).into_any_element()
 }
 
@@ -442,7 +443,7 @@ fn skipped_row(skips: &Skips, inset: f32, fold: &Fold) -> AnyElement {
   let (key, fold) = ((skips.step, skips.round), fold.clone());
   let words = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(format!("{} skipped", skips.count));
   let path = if skips.open { ARROW_UP_PATH } else { ARROW_DOWN_PATH };
-  let arrow = svg().path(String::from(path)).flex_none().size(px(MARK_SIZE)).text_color(rgb(MUTED));
+  let arrow = icons::icon(path, SMALL_ICON).flex_none().text_color(rgb(MUTED));
   let row = div().id(SharedString::from(format!("skipped-{}-{}", key.0, key.1))).debug_selector(move || format!("skipped-{}-{}", key.0, key.1));
   row
     .pl(px(inset))
@@ -913,7 +914,7 @@ mod tests {
 
   #[test]
   fn a_step_s_findings_start_past_its_measured_number_column_and_the_chapter_indent() {
-    assert_eq!(content_inset(&ListRow::Detail(line(StepLabel::Open)), true, COLUMNS), EDGE + 34. + ICON_SIZE + COLUMN_GAP * 2. + CHAPTER_INDENT);
+    assert_eq!(content_inset(&ListRow::Detail(line(StepLabel::Open)), true, COLUMNS), EDGE + 34. + ICON_BOX + COLUMN_GAP * 2. + CHAPTER_INDENT);
   }
 
   #[test]

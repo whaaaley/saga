@@ -1,5 +1,5 @@
 use crate::animation;
-use crate::icons::SPINNER_PATH;
+use crate::icons::{IconSize, SPINNER_PATH};
 use gpui::{App, Bounds, Canvas, ContentMask, Context, EntityId, IntoElement, ParentElement, Pixels, Render, Rgba, Styled, TextStyle, TransformationMatrix, Window, canvas, div, fill, percentage, point, px, rgb};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -230,7 +230,7 @@ impl Render for Moving {
   }
 }
 
-pub fn spinner(size: f32, color: u32) -> Canvas<()> {
+pub fn spinner(size: IconSize, color: u32) -> Canvas<()> {
   let draw: Draw = Rc::new(move |bounds, _, opacity, window, cx| {
     let scale = window.scale_factor();
     let center = bounds.center();
@@ -239,7 +239,7 @@ pub fn spinner(size: f32, color: u32) -> Canvas<()> {
     let color: gpui::Hsla = rgb(color).into();
     let _ = window.paint_svg(bounds, SPINNER_PATH.into(), None, turned, color.opacity(opacity), cx);
   });
-  mark(draw).flex_none().size(px(size))
+  mark(draw).flex_none().size(px(size.pixels()))
 }
 
 pub fn filled(color: impl Fn() -> Rgba + 'static) -> Canvas<()> {
@@ -252,6 +252,7 @@ pub fn filled(color: impl Fn() -> Rgba + 'static) -> Canvas<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::icons::SMALL_ICON;
   use crate::style::BLUE;
   use gpui::{AppContext, Entity, InteractiveElement, TestAppContext, VisualTestContext, size, transparent_black};
   use std::cell::Cell;
@@ -341,7 +342,7 @@ mod tests {
       self.drawn.set(self.drawn.get() + 1);
       let seen = self.seen.clone();
       let turning = mark(Rc::new(move |_, _, _, _, _| seen.set(seen.get() + 1))).size(px(16.));
-      let shown = div().size_full().child(turning).child(filled(|| rgb(BLUE)).size(px(4.))).child(spinner(16., BLUE));
+      let shown = div().size_full().child(turning).child(filled(|| rgb(BLUE)).size(px(4.))).child(spinner(SMALL_ICON, BLUE));
       let shown = shown.child(div().relative().size_full().child(fading_cover(0.5)).child(cover()));
       if self.kept { div().size_full().child(opened(self.marks.clone())).child(shown).child(closed()) } else { shown }
     }

@@ -2,9 +2,10 @@ use crate::components::pill;
 use crate::components::pill::Clicked;
 use crate::components::sign_off;
 use crate::components::sign_off::SignOffButtons;
-use crate::icons::WARNING_PATH;
+use crate::icons;
+use crate::icons::{BIG_ICON, WARNING_PATH};
 use crate::style::{BLUE, EDGE, LINE, LINE_RATIO, MONO_FAMILY, MUTED, RED, SURFACE};
-use gpui::{AnyElement, FontFeatures, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb, svg};
+use gpui::{AnyElement, FontFeatures, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, rgb};
 
 pub fn printed_lines(reason: &str) -> Vec<String> {
   reason.trim_end_matches('\n').lines().map(String::from).collect()
@@ -40,13 +41,13 @@ pub fn refused_under(icon: &'static str, reason: &str, wrapped: bool) -> AnyElem
     .justify_center()
     .gap_4()
     .px(px(EDGE))
-    .child(svg().path(String::from(icon)).size(px(32.)).text_color(rgb(RED)))
+    .child(icons::icon(icon, BIG_ICON).text_color(rgb(RED)))
     .child(printed)
     .into_any_element()
 }
 
 pub fn centered(path: &str, color: u32, message: String) -> AnyElement {
-  icon_over(svg().path(String::from(path)).size(px(32.)).text_color(rgb(color)).into_any_element(), message)
+  icon_over(icons::icon(path, BIG_ICON).text_color(rgb(color)).into_any_element(), message)
 }
 
 fn icon_over(icon: AnyElement, message: String) -> AnyElement {

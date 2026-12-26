@@ -81,7 +81,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
   cx.run_until_parked();
 }
 
-const LINE: f32 = crate::style::ICON_SIZE;
+const LINE: f32 = crate::style::ICON_BOX;
 
 #[gpui::test]
 fn a_step_in_a_small_window_takes_most_of_its_width(cx: &mut TestAppContext) {

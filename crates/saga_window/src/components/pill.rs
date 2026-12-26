@@ -1,9 +1,10 @@
 use crate::components::moving;
 use crate::components::tabs;
 use crate::go_to::Toward;
-use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CLOSE_PATH};
+use crate::icons;
+use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CLOSE_PATH, SMALL_ICON};
 use crate::style::{BLUE, MUTED, SURFACE, TEXT};
-use gpui::{AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use gpui::{AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 use std::rc::Rc;
 
 pub type Clicked = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -58,7 +59,7 @@ fn pill(id: &'static str, face: GoToFace, clicked: Clicked) -> AnyElement {
     .bg(rgb(SURFACE))
     .cursor_pointer()
     .on_click(move |event, window, cx| clicked(event, window, cx))
-    .child(svg().path(face.icon).size(px(16.)).text_color(rgb(BLUE)))
+    .child(icons::icon(face.icon, SMALL_ICON).text_color(rgb(BLUE)))
     .child(div().text_size(px(13.)).text_color(rgb(TEXT)).child(face.name))
     .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(face.detail))
     .child(moving::cover());

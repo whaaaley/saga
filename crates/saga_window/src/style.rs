@@ -1,3 +1,4 @@
+use crate::icons::IconSize;
 use gpui::{FontFeatures, Rgba};
 use std::sync::Arc;
 
@@ -62,16 +63,12 @@ pub(crate) const VIEWER_SCRIM_ALPHA: f32 = 0.85;
 
 pub(crate) const LINE_RATIO: f32 = 24. / 14.;
 
-pub(crate) fn first_line_icon_top(size: f32, icon: f32) -> f32 {
+pub(crate) fn first_line_icon_top(size: f32, icon: IconSize) -> f32 {
   let x_middle = size * LINE_RATIO / 2. + size * (0.363 - 0.546 / 2.);
-  (x_middle - icon / 2.).round()
+  (x_middle - icon.pixels() / 2.).round()
 }
 
-pub(crate) const ICON_SIZE: f32 = 24.;
-
-pub(crate) const GLYPH_SIZE: f32 = 20.;
-
-pub(crate) const MARK_SIZE: f32 = 16.;
+pub(crate) const ICON_BOX: f32 = 24.;
 
 pub(crate) const COLUMN_GAP: f32 = 12.;
 

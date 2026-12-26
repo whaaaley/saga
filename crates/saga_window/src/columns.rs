@@ -1,6 +1,6 @@
 use crate::parse;
 use crate::parse::ChapterLine;
-use crate::style::{ICON_SIZE, SANS_FAMILY};
+use crate::style::{ICON_BOX, SANS_FAMILY};
 use gpui::{App, FontWeight, font, px};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,9 +28,9 @@ pub(crate) fn widest(texts: impl IntoIterator<Item = String>, width: &dyn Fn(&st
 
 pub(crate) fn mark_column(word: f32) -> f32 {
   if word == 0. {
-    return ICON_SIZE;
+    return ICON_BOX;
   }
-  ICON_SIZE + MARK_GAP + word
+  ICON_BOX + MARK_GAP + word
 }
 
 pub(crate) fn measure(cx: &App, text: &str, size: f32, weight: FontWeight) -> f32 {
@@ -87,12 +87,12 @@ mod tests {
 
   #[test]
   fn a_gate_column_holds_its_mark_the_gap_and_its_widest_word() {
-    assert_eq!(mark_column(90.), ICON_SIZE + MARK_GAP + 90.);
+    assert_eq!(mark_column(90.), ICON_BOX + MARK_GAP + 90.);
   }
 
   #[test]
   fn a_gate_column_with_no_word_holds_its_mark_alone() {
-    assert_eq!(mark_column(0.), ICON_SIZE);
+    assert_eq!(mark_column(0.), ICON_BOX);
   }
 
   #[gpui::test]

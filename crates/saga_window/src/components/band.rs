@@ -6,13 +6,14 @@ use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
 use crate::components::tabs;
 use crate::components::tabs::TabState;
-use crate::icons::UNCHECKED_PATH;
+use crate::icons;
+use crate::icons::{BIG_ICON, UNCHECKED_PATH};
 use crate::parse;
 use crate::parse::{ChapterLine, Current, Mark};
 use crate::sign_off;
 use crate::style;
-use crate::style::{BLUE, COLUMN_GAP, EDGE, GLYPH_SIZE, GREEN, ICON_SIZE, LINE, MUTED, RED, TEXT};
-use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, relative, rgb, svg};
+use crate::style::{BLUE, COLUMN_GAP, EDGE, GREEN, ICON_BOX, LINE, MUTED, RED, TEXT};
+use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px, relative, rgb};
 
 const BAND_TEXT: f32 = 14.;
 
@@ -27,11 +28,11 @@ fn shown_label(label: &str) -> &str {
 
 fn band_icon(label: &str, marked: Option<Mark>, going: TabState) -> AnyElement {
   let shown = match label {
-    "step" => tabs::state_icon(&going, GLYPH_SIZE),
-    "next" => svg().path(String::from(UNCHECKED_PATH)).size(px(GLYPH_SIZE)).text_color(rgb(MUTED)).into_any_element(),
-    _ => return chapter_row::mark_glyph(marked, GLYPH_SIZE),
+    "step" => tabs::state_icon(&going, BIG_ICON),
+    "next" => icons::icon(UNCHECKED_PATH, BIG_ICON).text_color(rgb(MUTED)).into_any_element(),
+    _ => return chapter_row::mark_glyph(marked, BIG_ICON),
   };
-  div().flex_none().size(px(ICON_SIZE)).flex().items_center().justify_center().child(shown).into_any_element()
+  div().flex_none().size(px(ICON_BOX)).flex().items_center().justify_center().child(shown).into_any_element()
 }
 
 pub struct BandInput<'a> {
@@ -107,7 +108,7 @@ pub fn band_view(input: BandInput, scroll: &Scroll, columns: Columns, key: &dyn 
     div()
       .w_full()
       .flex()
-      .line_height(px(ICON_SIZE))
+      .line_height(px(ICON_BOX))
       .gap(px(COLUMN_GAP))
       .px(px(EDGE))
       .py_1()
@@ -150,7 +151,7 @@ fn captioned(caption: Caption, text: gpui::Div) -> gpui::Div {
   let words = div().text_color(caption.color).child(String::from(caption.text));
   let number = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(BLUE)).child(caption.number);
   let head = div().flex().items_center().gap_2().children(caption.icon).child(words).child(number);
-  div().w_full().flex().flex_col().line_height(px(ICON_SIZE)).px(px(EDGE)).py_1().child(head).child(text.w_full())
+  div().w_full().flex().flex_col().line_height(px(ICON_BOX)).px(px(EDGE)).py_1().child(head).child(text.w_full())
 }
 
 #[cfg(test)]

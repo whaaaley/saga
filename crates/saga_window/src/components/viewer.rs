@@ -1,13 +1,14 @@
 use crate::components::close_button;
-use crate::icons::ARROW_UP_PATH;
+use crate::icons;
+use crate::icons::{ARROW_UP_PATH, BIG_ICON};
 use crate::picture;
 use crate::picture::Picture;
 use crate::screens::{Screen, shown_name, undecodable};
 use crate::style;
-use crate::style::{EDGE, GLYPH_SIZE, LINE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT, TOP_BAR_HEIGHT};
+use crate::style::{EDGE, LINE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT, TOP_BAR_HEIGHT};
 use gpui::{
   AnyElement, App, Bounds, Corners, CursorStyle, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent, Size, StatefulInteractiveElement, Styled,
-  Transformation, Window, canvas, div, percentage, point, px, rgb, size, svg,
+  Transformation, Window, canvas, div, percentage, point, px, rgb, size,
 };
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -209,7 +210,7 @@ fn drawn(viewer: &Viewer) -> AnyElement {
 fn step_button(name: &'static str, by: isize, on_act: &OnAct) -> AnyElement {
   let act = on_act.clone();
   let turn = Transformation::rotate(percentage(if by < 0 { 0.75 } else { 0.25 }));
-  let arrow = svg().path(ARROW_UP_PATH).size(px(GLYPH_SIZE)).text_color(rgb(TEXT)).with_transformation(turn);
+  let arrow = icons::icon(ARROW_UP_PATH, BIG_ICON).text_color(rgb(TEXT)).with_transformation(turn);
   let button = div().id(name).debug_selector(move || String::from(name)).occlude().absolute().top_1_2().mt(px(-BUTTON_SIZE / 2.)).size(px(BUTTON_SIZE));
   let button = if by < 0 { button.left(px(EDGE)) } else { button.right(px(EDGE)) };
   button

@@ -247,6 +247,7 @@ impl Render for Preview {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::icons::{BIG_ICON, SMALL_ICON};
   use gpui::{Modifiers, TestAppContext};
   use std::collections::HashSet;
 
@@ -261,6 +262,16 @@ mod tests {
     let hex = line.split("0x").skip(1).any(|rest| rest.chars().take_while(char::is_ascii_hexdigit).count() == 6);
     let called = |name: &&str| line.match_indices(&format!("{}(", name)).any(|(at, _)| !line[..at].ends_with('_'));
     hex || ["black", "white", "hsla"].iter().any(called)
+  }
+
+  #[test]
+  fn every_icon_is_drawn_through_the_two_sizes() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = source_files(&folder).into_iter().filter(|path| !path.ends_with("icons.rs") && !path.ends_with("preview/mod.rs"));
+    let own: Vec<_> = files.filter(|path| std::fs::read_to_string(path).unwrap().contains("svg()")).collect();
+
+    assert_eq!((BIG_ICON.pixels(), SMALL_ICON.pixels()), (20., 16.));
+    assert!(own.is_empty(), "{own:?} draws an icon past icons::icon");
   }
 
   #[test]

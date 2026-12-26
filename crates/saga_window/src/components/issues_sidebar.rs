@@ -1,12 +1,13 @@
 use crate::components::moving;
 use crate::components::scroll::Scroll;
-use crate::icons::{CHECKED_PATH, LOCK_PATH, UNCHECKED_PATH};
+use crate::icons;
+use crate::icons::{BIG_ICON, CHECKED_PATH, IconSize, LOCK_PATH, SMALL_ICON, UNCHECKED_PATH};
 use crate::issues;
 use crate::issues::{DepLine, Issue, IssueStatus, Listing, Row};
 use crate::list_rows::{Estimate, OVERDRAW, changed_range, splice_in_place};
-use crate::style::{BLUE, EDGE, GLYPH_SIZE, GREEN, LINE, LINE_RATIO, MARK_SIZE, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT, first_line_icon_top};
+use crate::style::{BLUE, EDGE, GREEN, LINE, LINE_RATIO, MUTED, PANEL, RED, TEXT, TOP_BAR_HEIGHT, first_line_icon_top};
 use crate::system;
-use gpui::{AnyElement, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, div, list, px, rgb, svg};
+use gpui::{AnyElement, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, StatefulInteractiveElement, Styled, div, list, px, rgb};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -83,14 +84,14 @@ impl IssuesPane {
   }
 }
 
-fn state_icon(issue: Option<&Issue>, locked: bool, size: f32) -> AnyElement {
+fn state_icon(issue: Option<&Issue>, locked: bool, size: IconSize) -> AnyElement {
   let (path, color) = match issue {
     Some(issue) if issue.status == IssueStatus::InProgress => return moving::spinner(size, BLUE).into_any_element(),
     Some(issue) if issue.status == IssueStatus::Closed => (CHECKED_PATH, GREEN),
     Some(_) if locked => (LOCK_PATH, MUTED),
     _ => (UNCHECKED_PATH, MUTED),
   };
-  svg().path(String::from(path)).flex_none().size(px(size)).text_color(rgb(color)).into_any_element()
+  icons::icon(path, size).flex_none().text_color(rgb(color)).into_any_element()
 }
 
 fn meta(issue: &Issue) -> String {
@@ -116,7 +117,7 @@ fn dep_line(line: DepLine, listing: &Listing) -> AnyElement {
     .pl(px(line.depth as f32 * DEP_INDENT))
     .text_size(px(META_SIZE))
     .text_color(rgb(MUTED))
-    .child(state_icon(line.found, line.found.is_some_and(|found| listing.locked(found)), MARK_SIZE))
+    .child(state_icon(line.found, line.found.is_some_and(|found| listing.locked(found)), SMALL_ICON))
     .child(div().min_w(px(0.)).truncate().child(text))
     .into_any_element()
 }
@@ -131,7 +132,7 @@ fn issue_row(index: usize, issue: &Issue, listing: &Listing, project: &Path) -> 
   if !deps.is_empty() {
     text = text.child(div().flex().flex_col().gap_1().pt(px(6.)).children(deps));
   }
-  let icon = div().flex_none().mt(px(first_line_icon_top(14., GLYPH_SIZE))).child(state_icon(Some(issue), locked, GLYPH_SIZE));
+  let icon = div().flex_none().mt(px(first_line_icon_top(14., BIG_ICON))).child(state_icon(Some(issue), locked, BIG_ICON));
   let mut row = div()
     .id(("issue", index))
     .debug_selector(move || format!("issue-{}", index))

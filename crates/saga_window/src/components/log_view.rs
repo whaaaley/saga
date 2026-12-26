@@ -1,10 +1,11 @@
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::scroll_fade;
-use crate::icons::{CHECK_PATH, CHECKED_PATH, CLOCK_PATH, FIXED_PATH, RETURNED_PATH, SKIPPED_PATH};
+use crate::icons;
+use crate::icons::{CHECK_PATH, CHECKED_PATH, CLOCK_PATH, FIXED_PATH, RETURNED_PATH, SKIPPED_PATH, SMALL_ICON};
 use crate::log::{Count, Entry, Kind, LogList, LogRow};
-use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, FAINT, GREEN, HOVERED, LINE, LINE_RATIO, MARK_SIZE, MONO_FAMILY, MUTED, RED, TEXT};
-use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, list, px, rgb, svg};
+use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, FAINT, GREEN, HOVERED, LINE, LINE_RATIO, MONO_FAMILY, MUTED, RED, TEXT};
+use gpui::{AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, list, px, rgb};
 use std::rc::Rc;
 
 const MARGIN: f32 = 48.;
@@ -86,7 +87,7 @@ fn entry_row(index: usize, entry: &Rc<Entry>, input: &LogInput) -> AnyElement {
     .text_color(rgb(FAINT))
     .child(clock);
   let (path, color) = face(kind);
-  let mark = svg().path(path).flex_none().size(px(MARK_SIZE)).text_color(rgb(color));
+  let mark = icons::icon(path, SMALL_ICON).flex_none().text_color(rgb(color));
   let name = faded(&entry.name);
   let text = faded(&entry.said.text).debug_selector(move || format!("log-text-{index}"));
   let glance = (input.glanced)(entry).filter(|text| !entry.said.text.starts_with(text.as_str()));

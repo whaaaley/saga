@@ -4,11 +4,12 @@ use crate::components::fade;
 use crate::components::fade::{Fill, Shade};
 use crate::components::moving;
 use crate::components::scroll_fade;
-use crate::icons::{BELL_PATH, CHECKED_PATH, CLOCK_PATH, LOG_PATH, ROBOT_PATH, WARNING_PATH};
+use crate::icons;
+use crate::icons::{BELL_PATH, BIG_ICON, CHECKED_PATH, CLOCK_PATH, IconSize, LOG_PATH, PAUSE_PATH, ROBOT_PATH, WARNING_PATH};
 use crate::style;
 use crate::style::{AMBER, ATTENTION, BLUE, DING, HOVERED, LINE, LINE_RATIO, MUTED, RED, SURFACE, TEXT, TOP_BAR_HEIGHT, WAITING};
 use crate::tabs::bar_shown;
-use gpui::{AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use gpui::{AnyElement, App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 use std::rc::Rc;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -32,7 +33,6 @@ pub struct Tab {
   pub waiting: bool,
 }
 
-pub const TAB_ICON: f32 = 16.;
 const TAB_ROUNDING: f32 = 6.;
 const TAB_GAPS: f32 = 8. * 2. + 8. + 4.;
 const TAB_MAX: f32 = 240.;
@@ -41,7 +41,7 @@ const NAME_SIZE: f32 = 13.;
 const NAME_LINE: f32 = 16.;
 const GLANCE_SIZE: f32 = 10.;
 const GLANCE_LINE: f32 = 14.;
-const TAB_MIN: f32 = TAB_ICON + TAB_NAME_MIN + close_button::CLOSE_SIZE + TAB_GAPS;
+const TAB_MIN: f32 = BIG_ICON.pixels() + TAB_NAME_MIN + close_button::CLOSE_SIZE + TAB_GAPS;
 
 #[derive(Default)]
 pub struct TabScroll {
@@ -60,23 +60,18 @@ impl TabScroll {
   }
 }
 
-fn paused(size: f32) -> AnyElement {
-  let bar = || div().w(px(size * 0.2)).h(px(size * 0.7)).rounded(px(1.)).bg(rgb(MUTED));
-  div().size(px(size)).flex().items_center().justify_center().gap(px(size * 0.2)).child(bar()).child(bar()).into_any_element()
-}
-
-pub fn state_icon(state: &TabState, size: f32) -> AnyElement {
-  let glyph = |path: &'static str, color: u32| svg().path(path).size(px(size)).text_color(rgb(color));
+pub fn state_icon(state: &TabState, size: IconSize) -> AnyElement {
+  let glyph = |path: &'static str, color: u32| icons::icon(path, size).text_color(rgb(color));
   match state {
     TabState::Running => moving::spinner(size, BLUE).into_any_element(),
     TabState::Working => glyph(ROBOT_PATH, BLUE).into_any_element(),
     TabState::Quiet => glyph(ROBOT_PATH, MUTED).into_any_element(),
     TabState::Waits => glyph(CLOCK_PATH, AMBER).into_any_element(),
-    TabState::Paused => paused(size),
+    TabState::Paused => glyph(PAUSE_PATH, MUTED).into_any_element(),
     TabState::Complete => glyph(CHECKED_PATH, BLUE).into_any_element(),
     TabState::Bell => glyph(BELL_PATH, BLUE).into_any_element(),
     TabState::Problem => glyph(WARNING_PATH, RED).into_any_element(),
-    TabState::Unstarted => div().size(px(size)).into_any_element(),
+    TabState::Unstarted => div().size(px(size.pixels())).into_any_element(),
   }
 }
 
@@ -149,7 +144,7 @@ fn log_fill(shown: bool) -> Option<Rgba> {
 
 fn log_button(toggle: SidebarToggle, tabs: usize) -> AnyElement {
   let on_toggle = toggle.on_toggle;
-  let icon = svg().path(LOG_PATH).size(px(TAB_ICON)).text_color(rgb(TEXT));
+  let icon = icons::icon(LOG_PATH, BIG_ICON).text_color(rgb(TEXT));
   let button = tab_frame("log-button").flex_none().px(px(10.)).cursor_pointer().text_color(rgb(TEXT)).debug_selector(|| String::from("log-button"));
   let button = match log_fill(toggle.open) {
     Some(fill) => button.bg(fill),
@@ -220,7 +215,7 @@ pub fn tab_bar(input: TabBarInput) -> AnyElement {
       .max_w(px(TAB_MAX))
       .pl_2()
       .pr_1()
-      .child(div().flex_none().child(state_icon(&tab.state, TAB_ICON)))
+      .child(div().flex_none().child(state_icon(&tab.state, BIG_ICON)))
       .child(words)
       .children(close)
       .on_click(move |_, window, cx| show_picked(index, window, cx));

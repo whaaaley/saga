@@ -2,6 +2,7 @@ use crate::components::dialog::Close;
 use crate::components::dialog::DIALOG_WIDTH;
 use crate::components::tabs::TabState;
 use crate::components::{dialog, tabs};
+use crate::icons::BIG_ICON;
 use crate::style::{LINE, LINE_RATIO, MUTED, TEXT};
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, rgb};
 
@@ -22,7 +23,7 @@ pub fn switcher_dialog(rows: Vec<SwitcherRow>, selected: usize, opacity: f32, on
       line = line.bg(rgb(LINE));
     }
     let name = div().text_color(rgb(if index == selected { TEXT } else { MUTED })).child(row.name);
-    list = list.child(line.child(tabs::state_icon(&row.going, tabs::TAB_ICON)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
+    list = list.child(line.child(tabs::state_icon(&row.going, BIG_ICON)).child(name).child(div().text_color(rgb(MUTED)).child(row.folder)));
   }
   let title = div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(TEXT)).child("Sagas in progress");
   let hint = div().text_size(px(12.)).text_color(rgb(MUTED)).child("Up and Down choose, Enter shows, Esc closes");

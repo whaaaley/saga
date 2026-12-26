@@ -1,7 +1,9 @@
 use crate::components::close_button;
 use crate::components::moving;
-use crate::style::{GLYPH_SIZE, LINE_RATIO, LIT, MUTED, SURFACE, TEXT};
-use gpui::{AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use crate::icons;
+use crate::icons::BIG_ICON;
+use crate::style::{LINE_RATIO, LIT, MUTED, SURFACE, TEXT};
+use gpui::{AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 use std::rc::Rc;
 
 pub struct ToastCard {
@@ -25,7 +27,7 @@ pub fn toast(card: ToastCard, on_dismiss: &Dismissed, on_jump: &Dismissed) -> St
   let close = close_button::close_button(("toast-close", id as usize), move |window, cx| dismiss(id, window, cx));
   let title = div().flex_1().min_w_0().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(14.)).line_height(px(14. * LINE_RATIO));
   let title = title.text_color(rgb(TEXT)).child(card.title);
-  let icon = svg().path(card.icon).size(px(GLYPH_SIZE)).flex_none().text_color(rgb(card.color));
+  let icon = icons::icon(card.icon, BIG_ICON).flex_none().text_color(rgb(card.color));
   let head = div().flex().items_center().gap_2().child(icon).child(title).child(close);
   let body = div().text_size(px(13.)).line_height(px(13. * LINE_RATIO)).text_color(rgb(MUTED)).child(card.body);
   let mut toast = div().id(("toast", id as usize)).occlude().flex().flex_col().py_3().px_4().rounded(px(6.)).bg(rgb(SURFACE));

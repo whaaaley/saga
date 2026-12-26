@@ -29,7 +29,8 @@ use crate::components::{
 };
 use crate::go_to;
 use crate::go_to::Toward;
-use crate::icons::SEARCH_PATH;
+use crate::icons;
+use crate::icons::{SEARCH_PATH, SMALL_ICON};
 use crate::issues::{Issue, Listing};
 use crate::list_rows::{LazyList, ListRow};
 use crate::log::{Log, LogList};
@@ -39,7 +40,7 @@ use crate::preview::stress;
 use crate::preview::stress::{Arriving, Sweep};
 use crate::preview::text_field::{TextField, text_field};
 use crate::sign_off::Focus;
-use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MARK_SIZE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT};
+use crate::style::{AMBER, BACKGROUND, BLUE, EDGE, GREEN, LINE, MONO_FAMILY, MUTED, PANEL, SURFACE, TEXT};
 use crate::tabs::{FirstRead, SagaTab, bar_share};
 use crate::toasts::{TOAST_TOP, ToastKind};
 use crate::{animation, columns, issues, keybindings, list_rows, parse, screens, style};
@@ -1298,12 +1299,12 @@ fn close_buttons() -> Vec<State> {
 fn marks() -> Vec<State> {
   let named = |glyph: AnyElement, name: &str| div().flex().items_center().gap_2().child(glyph).child(div().text_color(rgb(MUTED)).child(String::from(name)));
   let gates = state("Gates", COLUMN, None, move |_, _| {
-    let shown = [Mark::Check, Mark::Review, Mark::Build, Mark::User].map(|mark| named(chapter_row::mark_glyph(Some(mark), MARK_SIZE), parse::mark_word(mark)));
+    let shown = [Mark::Check, Mark::Review, Mark::Build, Mark::User].map(|mark| named(chapter_row::mark_glyph(Some(mark), SMALL_ICON), parse::mark_word(mark)));
     padded().children(shown).into_any_element()
   });
   let tabs = state("Tab states", COLUMN, None, move |_, _| {
     let shown = [(TabState::Running, "running"), (TabState::Complete, "complete"), (TabState::Bell, "bell"), (TabState::Problem, "problem")];
-    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state, tabs::TAB_ICON), name))).into_any_element()
+    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state, icons::BIG_ICON), name))).into_any_element()
   });
   let active = state("Active step", COLUMN, None, move |_, _| {
     let shown = [
@@ -1313,7 +1314,7 @@ fn marks() -> Vec<State> {
       (TabState::Waits, "waits for you"),
       (TabState::Paused, "paused"),
     ];
-    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state, style::GLYPH_SIZE), name))).into_any_element()
+    padded().children(shown.map(|(state, name)| named(tabs::state_icon(&state, icons::BIG_ICON), name))).into_any_element()
   });
   vec![gates, tabs, active]
 }

@@ -483,6 +483,17 @@ A chapter that needs others shows them in its heading line, after the rule and b
 - A file name or path too long for its place, under a thumbnail or in the sign-off dialog, is cut with `…` at the middle of the width it has, as Finder cuts one, so as much of its start shows as of its ending.
 - Text is drawn with the platform's smoothing, on Linux subpixel wherever the GPU supports it, unless `subpixel_text = false` draws every glyph of every label, list, run log and diff grayscale.
 
+### Icons
+
+Every icon and spinner has one of two sizes, `BIG_ICON` and `SMALL_ICON` in `crates/saga_window/src/icons.rs`:
+
+| Size | Pixels | Where |
+| --- | --- | --- |
+| big | 20 | what shows how something stands: a tab, the switcher, a step, the band, an issue, a notice, the picture viewer's arrows, and a message in place of a list |
+| small | 16 | what goes with a line of text: a gate's mark in the step list, a finding, a line of the log, an X, the status bar and the pill over a list |
+
+A state looks the same size everywhere it is big, so a tab's spinner is as large as its step's.
+
 ### A long step
 
 A step's text longer than four lines shows its first three with `Show all` under them, in a window of any width, so the band's check and next action stay in view. A click opens it, and `Show less` closes it, in the list, the band and the run log's top apart from each other.
@@ -505,7 +516,7 @@ The band under the list shows the active step's gate and check, a rejected revie
 | the saga is complete | `complete: all <total> steps passed`, `complete: 1 step passed` in a saga of one step, or `complete: <n> steps passed, <k> skipped` |
 | the step is stuck | a `stuck` row with the reason, and a `next` row saying the agent is to tell you and then try again |
 
-The gate row takes the step's gate kind as its key, `command gate`, `agent review gate`, `agent builder gate` or `user gate`. The key column is wide enough for the longest. The gate's mark sits beside it at the band's own icon size, larger than the list's marks. Its text says only where the gate stands:
+The gate row takes the step's gate kind as its key, `command gate`, `agent review gate`, `agent builder gate` or `user gate`. The key column is wide enough for the longest. The gate's mark sits beside it at the big [icon size](#icons), where the list's marks are small. Its text says only where the gate stands:
 
 | Gate | Its text |
 | --- | --- |
@@ -654,7 +665,7 @@ The issues sidebar at the window's left shows the shown project's backlog, as `.
 
 An issue's dependencies, as `.saga/design/issues-deps-nested.png` draws three:
 
-- Each dependency an issue's `deps` names draws under it as one muted line: its state icon at the findings' icon size, a green check once closed, then its id and title.
+- Each dependency an issue's `deps` names draws under it as one muted line: its state icon at the small [icon size](#icons), a green check once closed, then its id and title.
 - Its own `deps` draw under it one indent further, every level shown.
 - A dependency the backlog does not list draws as its id alone after a muted open circle.
 - An issue already shown in the same row, above it in its chain or under another dependency, is drawn again without its own dependencies, so a cycle or a shared dependency ends.

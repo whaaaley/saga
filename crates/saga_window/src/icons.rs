@@ -1,5 +1,23 @@
-use gpui::{AssetSource, SharedString};
+use gpui::{AssetSource, SharedString, Styled, Svg, px, svg};
 use std::borrow::Cow;
+
+/// The size of an icon, a spinner or a mark. Only this file can make one, so there are no others than the two below.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct IconSize(f32);
+
+impl IconSize {
+  pub(crate) const fn pixels(self) -> f32 {
+    self.0
+  }
+}
+
+pub(crate) const BIG_ICON: IconSize = IconSize(20.);
+
+pub(crate) const SMALL_ICON: IconSize = IconSize(16.);
+
+pub(crate) fn icon(path: impl Into<SharedString>, size: IconSize) -> Svg {
+  svg().path(path).size(px(size.pixels()))
+}
 
 pub(crate) const SPINNER_PATH: &str = "spinner.svg";
 
@@ -57,7 +75,9 @@ pub(crate) const CLOCK_PATH: &str = "clock.svg";
 
 pub(crate) const SKIPPED_PATH: &str = "skipped.svg";
 
-pub(crate) const ICONS: [(&str, &[u8]); 28] = [
+pub(crate) const PAUSE_PATH: &str = "pause.svg";
+
+pub(crate) const ICONS: [(&str, &[u8]); 29] = [
   (SPINNER_PATH, include_bytes!("../../../assets/icons/spinner.svg")),
   (CHECKED_PATH, include_bytes!("../../../assets/icons/check-circle-fill.svg")),
   (UNCHECKED_PATH, include_bytes!("../../../assets/icons/circle.svg")),
@@ -86,6 +106,7 @@ pub(crate) const ICONS: [(&str, &[u8]); 28] = [
   (FIXED_PATH, include_bytes!("../../../assets/icons/arrow-u-up-right-bold.svg")),
   (CLOCK_PATH, include_bytes!("../../../assets/icons/clock-bold.svg")),
   (SKIPPED_PATH, include_bytes!("../../../assets/icons/skip-forward-bold.svg")),
+  (PAUSE_PATH, include_bytes!("../../../assets/icons/pause.svg")),
 ];
 
 pub(crate) const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.otf");

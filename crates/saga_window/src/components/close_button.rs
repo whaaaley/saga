@@ -1,6 +1,7 @@
-use crate::icons::CLOSE_PATH;
-use crate::style::{LINE, MARK_SIZE, MUTED};
-use gpui::{App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use crate::icons;
+use crate::icons::{CLOSE_PATH, SMALL_ICON};
+use crate::style::{LINE, MUTED};
+use gpui::{App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 
 pub const CLOSE_SIZE: f32 = 20.;
 
@@ -23,7 +24,7 @@ pub fn close_button(id: impl Into<ElementId>, closed: impl Fn(&mut Window, &mut 
       cx.stop_propagation();
       closed(window, cx);
     })
-    .child(svg().path(CLOSE_PATH).size(px(MARK_SIZE)).text_color(rgb(MUTED)))
+    .child(icons::icon(CLOSE_PATH, SMALL_ICON).text_color(rgb(MUTED)))
 }
 
 #[cfg(test)]

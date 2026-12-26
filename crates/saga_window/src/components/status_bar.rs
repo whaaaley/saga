@@ -1,10 +1,11 @@
 use crate::components::fade;
 use crate::components::fade::Fill;
 use crate::components::tabs::SidebarToggle;
-use crate::icons::{ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH};
+use crate::icons;
+use crate::icons::{ISSUES_OPEN_PATH, ISSUES_PATH, SIDEBAR_OPEN_PATH, SIDEBAR_PATH, SMALL_ICON};
 use crate::parse;
 use crate::style::{FOOT_HEIGHT, HOVERED, LINE, LINE_RATIO, MUTED, SURFACE, TEXT, band_shade};
-use gpui::{AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb, svg};
+use gpui::{AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BUTTON_WIDTH: f32 = 28.;
@@ -23,7 +24,7 @@ pub struct StatusBarInput<'a> {
 fn sidebar_button(id: &'static str, paths: (&'static str, &'static str), toggle: SidebarToggle) -> AnyElement {
   let (path, color) = if toggle.open { (paths.0, TEXT) } else { (paths.1, MUTED) };
   let on_toggle = toggle.on_toggle;
-  let icon = svg().path(path).size(px(16.)).text_color(rgb(color));
+  let icon = icons::icon(path, SMALL_ICON).text_color(rgb(color));
   let button = div()
     .id(id)
     .debug_selector(|| String::from(id))
