@@ -48,7 +48,6 @@ The window shows one of these lines, and prints it to stderr too:
 
 - The window first asks your login shell inside WSL, once, for the distribution's name, `PATH`, `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`.
 - It then runs each command as `wsl.exe --distribution <name> --cd <project> --exec env PATH=<that PATH> <program> <arguments>`, with each `XDG_` folder it was told set beside `PATH`, so `saga` finds the same settings and records as in your terminal. No shell reads the arguments, so nothing in a path or a title is ever run.
-- `SAGA_WINDOW=1` crosses into WSL through `WSLENV`.
 - `saga`, `git`, another tool's `accept` and `reject`, and a sound player you named all run inside WSL. A link opens in Windows' browser, and only an `http` or `https` one. A picture opens in Windows' own program for it. With no player named, sounds play through Windows.
 - It reads files, such as run logs and screenshots, through `\\wsl.localhost\<distribution>`.
 - Windows isn't told when a file inside WSL changes, so one [`saga watch`](commands.md#saga-watch) stays running there and tells the window. With nothing changing, nothing runs.

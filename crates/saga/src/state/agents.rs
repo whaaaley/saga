@@ -248,17 +248,37 @@ struct Told {
   used: Used,
 }
 
-#[derive(Clone)]
-pub(crate) struct Log {
+/// A log being written, and the record of its run beside it.
+struct Open {
   path: PathBuf,
   record: Option<PathBuf>,
-  file: Arc<Mutex<Option<fs::File>>>,
+  file: fs::File,
+}
+
+impl Open {
+  /// Opens a log for one more run, after a blank line and what it holds, or emptied when it begins anew.
+  fn begin(path: PathBuf, record: PathBuf, anew: bool, run: &str) -> std::io::Result<Open> {
+    fs::create_dir_all(path.parent().unwrap_or(Path::new(FOLDER)))?;
+    let mut file = fs::OpenOptions::new().append(true).create(true).open(&path)?;
+    if anew {
+      file.set_len(0)?;
+    }
+    if file.metadata()?.len() > 0 {
+      writeln!(file)?;
+    }
+    fs::write(&record, run)?;
+    Ok(Open { path, record: Some(record), file })
+  }
+}
+
+#[derive(Clone)]
+pub(crate) struct Log {
+  files: Arc<Mutex<Vec<Open>>>,
   mask: Option<String>,
   warned: Arc<AtomicBool>,
   counted: Option<(String, Run)>,
   named: bool,
   told: Arc<Mutex<Told>>,
-  kept: Option<(PathBuf, PathBuf)>,
   started: Option<u64>,
   scored: Arc<Mutex<Option<(String, usize)>>>,
   printed: Arc<std::sync::atomic::AtomicUsize>,
@@ -276,31 +296,20 @@ impl Log {
     let placed_same = written.is_some() && last == written;
     let same_step = placed_same || chained;
     let started = now_millis();
-    let opened = fs::create_dir_all(FOLDER).and_then(|()| {
-      let (mut file, from) = if same_step {
-        let mut kept = fs::OpenOptions::new().append(true).open(log_path(name))?;
-        writeln!(kept)?;
-        let from = if placed_same { from(&record) } else { kept.metadata()?.len() };
-        (kept, from)
-      } else {
-        (fs::File::create(log_path(name))?, 0)
-      };
-      writeln!(file, "{} step {}: {}", agent, step, title)?;
-      writeln!(file, "run: started {} {} round {}", started, agent, round)?;
-      let placed = written.as_ref().map_or_else(String::new, |written| format!("{}\n", written));
-      let heading = format!("head {} step {}: {}\n", agent, step, title);
-      fs::write(run_path(name), format!("pid {}\nstarted {}\n{}{}from {}\n", std::process::id(), started, placed, heading, from))?;
-      Ok(file)
-    });
-    let file = match opened {
-      Ok(file) => Some(file),
-      Err(error) => {
-        warn::warn(format!("cannot write {}: {}", log_path(name).display(), error));
-        None
+    let placed = written.map_or_else(String::new, |written| format!("{}\n", written));
+    let run = format!("pid {}\nstarted {}\n{}head {} step {}: {}\n", std::process::id(), started, placed, agent, step, title);
+    let own = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run"), false));
+    let mut files = Vec::new();
+    for (path, record, anew) in [(log_path(name), run_path(name), !same_step)].into_iter().chain(own) {
+      match Open::begin(path.clone(), record, anew, &run) {
+        Ok(open) => files.push(open),
+        Err(error) => warn::warn(format!("cannot write {}: {}", path.display(), error)),
       }
-    };
-    let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
-    log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
+    }
+    let mut log = Log::over(files, mask);
+    for line in [format!("{} step {}: {}", agent, step, title), format!("run: started {} {} round {}", started, agent, round)] {
+      log.note(&line);
+    }
     log.counted = place.map(|(entry, inner)| {
       let agent = String::from(agent);
       (String::from(name), Run { entry, inner, round, agent })
@@ -316,7 +325,7 @@ impl Log {
   /// Shows the agent under the name its hook was given, whatever model it says it is.
   pub(crate) fn named(mut self, name: Option<String>) -> Log {
     if let Some(model) = name {
-      if self.file.lock().is_ok_and(|file| file.is_some()) {
+      if self.files.lock().is_ok_and(|files| !files.is_empty()) {
         let line = serde_json::to_string(&ModelLine { model }).expect("a line of one string");
         if let Some(problem) = self.append(line.as_bytes()) {
           warn::warn(problem);
@@ -330,26 +339,23 @@ impl Log {
   }
 
   pub(crate) fn none() -> Log {
-    Log::over(PathBuf::new(), None, None, None)
+    Log::over(Vec::new(), None)
   }
 
   #[cfg(test)]
   pub(crate) fn into_file(path: PathBuf) -> Log {
-    let file = fs::File::create(&path).ok();
-    Log::over(path, None, file, None)
+    let file = fs::File::create(&path).unwrap();
+    Log::over(vec![Open { path, record: None, file }], None)
   }
 
-  fn over(path: PathBuf, record: Option<PathBuf>, file: Option<fs::File>, mask: Option<&str>) -> Log {
+  fn over(files: Vec<Open>, mask: Option<&str>) -> Log {
     Log {
-      path,
-      record,
-      file: Arc::new(Mutex::new(file)),
+      files: Arc::new(Mutex::new(files)),
       mask: mask.map(String::from),
       warned: Arc::new(AtomicBool::new(false)),
       counted: None,
       named: false,
       told: Arc::new(Mutex::new(Told::default())),
-      kept: None,
       started: None,
       scored: Arc::new(Mutex::new(None)),
       printed: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -365,14 +371,17 @@ impl Log {
     if self.named && model_line(&text).is_some() {
       return None;
     }
-    let Ok(mut file) = self.file.lock() else { return None };
-    let file = file.as_mut()?;
+    let mut files = self.files.lock().ok().filter(|files| !files.is_empty())?;
     if let Some(counted) = &self.counted {
       uncounted(self.count(counted, &text));
     }
-    let error = writeln!(file, "{}", text.trim_end_matches('\r')).err()?;
-    let first = !self.warned.swap(true, Ordering::SeqCst);
-    first.then(|| format!("cannot write {}: {}", self.path.display(), error))
+    let mut failed = None;
+    for open in files.iter_mut() {
+      if let Err(error) = writeln!(open.file, "{}", text.trim_end_matches('\r')) {
+        failed.get_or_insert_with(|| format!("cannot write {}: {}", open.path.display(), error));
+      }
+    }
+    failed.filter(|_| !self.warned.swap(true, Ordering::SeqCst))
   }
 
   fn count(&self, (name, run): &(String, Run), text: &str) -> std::io::Result<()> {
@@ -476,17 +485,6 @@ impl Log {
   }
 
   pub(crate) fn end(&self, outcome: &str) {
-    self.close(outcome);
-    let Some((log, record)) = &self.kept else { return };
-    let made = log.parent().map_or(Ok(()), fs::create_dir_all);
-    let start = self.record.as_ref().map_or(0, |from| from_path(from));
-    let copied = made.and_then(|()| copy_from(&self.path, start, log)).and_then(|_| self.record.as_ref().map_or(Ok(0), |from| fs::copy(from, record)));
-    if let Err(error) = copied {
-      warn::warn(format!("cannot write {}: {}", log.display(), error));
-    }
-  }
-
-  fn close(&self, outcome: &str) {
     let at = now_millis();
     let scored = self.scored.lock().ok().and_then(|mut scored| scored.take());
     if let (Some((agent, step)), Some(started)) = (scored, self.started) {
@@ -497,17 +495,18 @@ impl Log {
       let numbers = [took, printed as u64, spent.new, spent.cached, spent.output, spent.calls, used.cpu, used.memory].map(|number| number.to_string());
       history::record(&[format!("Run ended on step {}: {} {} {}", step, agent, outcome, numbers.join(" "))]);
     }
-    let Ok(mut file) = self.file.lock() else { return };
-    let Some(mut closing) = file.take() else { return };
+    let Ok(mut files) = self.files.lock() else { return };
     let outcome = outcome.lines().next().unwrap_or_default();
-    if let Err(error) = writeln!(closing, "run: ended {} {}", at, outcome) {
-      warn::warn(format!("cannot write {}: {}", self.path.display(), error));
-    }
-    let Some(record) = &self.record else { return };
-    let ended = format!("ended {}\noutcome {}\n", at, outcome);
-    let appended = fs::OpenOptions::new().append(true).open(record).and_then(|mut file| file.write_all(ended.as_bytes()));
-    if let Err(error) = appended {
-      warn::warn(format!("cannot write {}: {}", record.display(), error));
+    for mut open in files.drain(..) {
+      if let Err(error) = writeln!(open.file, "run: ended {} {}", at, outcome) {
+        warn::warn(format!("cannot write {}: {}", open.path.display(), error));
+      }
+      let Some(record) = open.record else { continue };
+      let ended = format!("ended {}\noutcome {}\n", at, outcome);
+      let appended = fs::OpenOptions::new().append(true).open(&record).and_then(|mut file| file.write_all(ended.as_bytes()));
+      if let Err(error) = appended {
+        warn::warn(format!("cannot write {}: {}", record.display(), error));
+      }
     }
   }
 }
@@ -518,21 +517,6 @@ pub(crate) fn remove(name: &str) {
   let _ = fs::remove_file(tokens_path(name));
   let _ = fs::remove_file(PathBuf::from(FOLDER).join(format!("{}.tokens.lock", name)));
   let _ = fs::remove_dir_all(PathBuf::from(FOLDER).join(name));
-}
-
-fn copy_from(path: &Path, start: u64, to: &Path) -> std::io::Result<u64> {
-  use std::io::Seek;
-  let mut source = fs::File::open(path)?;
-  source.seek(std::io::SeekFrom::Start(start))?;
-  std::io::copy(&mut source, &mut fs::File::create(to)?)
-}
-
-fn from(record: &str) -> u64 {
-  field(record, "from").and_then(|at| at.parse().ok()).unwrap_or_default()
-}
-
-fn from_path(record: &Path) -> u64 {
-  from(&fs::read_to_string(record).unwrap_or_default())
 }
 
 fn field<'a>(record: &'a str, key: &str) -> Option<&'a str> {
@@ -579,7 +563,8 @@ mod tests {
 
   fn unwritable() -> Log {
     let file = fs::File::open("/dev/null").unwrap();
-    Log::over(PathBuf::from("/dev/null"), None, Some(file), None)
+    let path = PathBuf::from("/dev/null");
+    Log::over(vec![Open { path, record: None, file }], None)
   }
 
   #[test]

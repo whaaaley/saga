@@ -47,7 +47,7 @@ fn agent_log<'a>(folder: &Path, name: &'a str) -> Option<&'a str> {
   if !folder.ends_with(".saga/agents") {
     return None;
   }
-  name.strip_suffix(".log").or_else(|| name.strip_suffix(".part").and_then(|part| part.rsplit_once('.').map(|(saga, _)| saga)))
+  name.strip_suffix(".log")
 }
 
 #[cfg(test)]

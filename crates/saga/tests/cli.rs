@@ -11217,6 +11217,25 @@ mod agent_log {
   }
 
   #[test]
+  fn a_first_check_after_a_file_gate_keeps_its_log() {
+    let project = Project::new();
+    project.write("made.txt", "made\n");
+    let steps = "[[step]]\nprompt = \"Make it\"\ncheck = { gate = \"file_exists\", path = \"made.txt\" }\n\n[[step]]\nprompt = \"Check it\"\ncheck = { gate = \"command_succeed\", run = \"echo printed\" }\n";
+    project.write("sagas/checked.toml", &format!("version = 1\nname = \"Checked\"\n\n{}", steps));
+    project.saga(&["start", "checked"]);
+
+    let run = project.saga(&["go"]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(!run.text.contains("warning: "), "{}", run.text);
+    for log in [".saga/agents/checked.log", ".saga/agents/checked/c2-0.log"] {
+      let kept = project.read(log);
+      assert!(kept.starts_with("check step 2: Check it\nrun: started "), "{}: {}", log, kept);
+      assert!(kept.contains("\ntool: echo printed\ntool+ printed\nrun: ended "), "{}: {}", log, kept);
+    }
+  }
+
+  #[test]
   fn a_running_builder_reads_as_running_with_the_lines_printed_so_far() {
     let saga = env!("CARGO_BIN_EXE_saga");
     // The builder waits, up to five seconds, until its line reaches the log before reading it back.
@@ -11275,6 +11294,63 @@ mod agent_log {
     assert!(run.text.starts_with("check step 2: Check two\nended "), "{}", run.text);
     assert!(run.text.contains("checking two\n"), "{}", run.text);
     assert!(!run.text.contains("checking one"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_check_run_again_keeps_the_earlier_run_whatever_became_of_the_sagas_log() {
+    let spoils: [fn(&Project); 5] = [
+      |_| {},
+      |project| project.remove(".saga/agents/chained.log"),
+      |project| project.remove(".saga/agents/chained.run"),
+      |project| project.write(".saga/agents/chained.log", ""),
+      |project| {
+        let log = project.read(".saga/agents/chained.log");
+        let heading = "check step 2: Check two\n";
+        let end = log.find(heading).unwrap() + heading.len();
+        project.write(".saga/agents/chained.log", &log[..end]);
+      },
+    ];
+    for (number, spoil) in spoils.into_iter().enumerate() {
+      let project = chained();
+      project.advance(&[]);
+      spoil(&project);
+      project.write("two.txt", "");
+      assert_eq!(project.saga(&["go", "--saga", "chained"]).code, 0);
+
+      let run = project.saga(&["status", "--saga", "chained", "--agent-output", "--step", "2"]);
+
+      assert_eq!(run.code, 0, "{}: {}", number, run.text);
+      assert_eq!(run.text.matches("\ntool: echo checking two; test -f two.txt\ntool+ checking two\n").count(), 2, "{}: {}", number, run.text);
+      assert!(!run.text.contains("checking one"), "{}: {}", number, run.text);
+    }
+  }
+
+  #[test]
+  fn a_run_record_that_cannot_take_its_end_is_warned_of() {
+    let steps = "[[step]]\nprompt = \"Check\"\ncheck = { gate = \"command_succeed\", run = \"rm .saga/agents/record.run && mkdir .saga/agents/record.run\" }\n";
+    let project = started(&format!("version = 1\nname = \"Record\"\n\n{}", steps), "record");
+
+    let run = project.advance(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(run.text.contains("warning: cannot write .saga/agents/record.run: "), "{}", run.text);
+  }
+
+  #[test]
+  fn a_run_cut_off_before_its_end_stays_in_its_steps_log() {
+    let steps = "[[step]]\nprompt = \"Wait\"\ncheck = { gate = \"command_succeed\", run = \"echo begun; while [ -d .saga ] && [ ! -f go ]; do sleep 0.05; done\" }\n";
+    let project = started(&format!("version = 1\nname = \"Cut\"\n\n{}", steps), "cut");
+    let kept = project.root.join(".saga/agents/cut/c1-0.log");
+    let runs = || fs::read_to_string(&kept).unwrap_or_default().matches("\ntool+ begun\n").count();
+    let mut cut = project.spawn(&["go"]);
+    assert!(wait_until(|| runs() == 1));
+    cut.kill().unwrap();
+    cut.wait().unwrap();
+    project.write("go", "");
+
+    project.advance(&[]);
+
+    assert_eq!(runs(), 2, "{}", fs::read_to_string(&kept).unwrap());
   }
 
   #[test]

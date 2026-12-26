@@ -100,7 +100,7 @@ fn until(what: &str, found: impl Fn() -> bool) {
 
 /// How often the window read the project's sagas.
 fn reads(home: &str, project: &str) -> usize {
-  let start = format!("{home}/my work/{project}|1|status");
+  let start = format!("{home}/my work/{project}||status");
   calls().iter().filter(|call| call.starts_with(&start)).count()
 }
 

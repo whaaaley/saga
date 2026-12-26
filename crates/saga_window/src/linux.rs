@@ -64,7 +64,7 @@ pub(crate) fn sagas() -> Vec<PathBuf> {
 
 pub(crate) fn command(program: &Path, project: &Path) -> Option<Command> {
   let mut command = Command::new(program);
-  command.current_dir(project).env("SAGA_WINDOW", "1");
+  command.current_dir(project);
   Some(command)
 }
 

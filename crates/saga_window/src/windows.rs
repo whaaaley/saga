@@ -72,8 +72,7 @@ pub(crate) fn trouble() -> Option<String> {
 fn wsl_command() -> Command {
   let system = PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
   let mut command = Command::new(system.join(r"System32\wsl.exe"));
-  let passed = env::var("WSLENV").ok().filter(|names| !names.is_empty()).map_or_else(|| String::from("SAGA_WINDOW"), |names| format!("{}:SAGA_WINDOW", names));
-  command.current_dir(system).env("WSL_UTF8", "1").env("WSLENV", passed).env("SAGA_WINDOW", "1").creation_flags(CREATE_NO_WINDOW);
+  command.current_dir(system).env("WSL_UTF8", "1").creation_flags(CREATE_NO_WINDOW);
   command
 }
 
