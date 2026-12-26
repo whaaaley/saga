@@ -1,0 +1,87 @@
+name: Trial of the action
+
+on:
+  push:
+    branches:
+      - trial/action
+
+permissions:
+  contents: read
+
+jobs:
+  passes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Write a saga that passes
+        run: |
+          mkdir sagas
+          printf 'version = 1\nname = "Release"\n\n[[step]]\nprompt = "Make the tests pass"\ncheck = { gate = "command_succeed", run = "%s" }\n' true > sagas/release.toml
+      - name: Run it
+        uses: whaaaley/saga@trial/action
+        with:
+          saga: release
+      - name: Read it in a later step
+        run: saga status
+
+  fails:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Write a saga whose check fails, and one that waits for a person
+        run: |
+          mkdir sagas
+          printf 'version = 1\nname = "Broken"\n\n[[step]]\nprompt = "Make the tests pass"\ncheck = { gate = "command_succeed", run = "%s" }\n' false > sagas/broken.toml
+          printf 'version = 1\nname = "Waits"\n\n[[step]]\nprompt = "Look at it"\ncheck = { gate = "user_review" }\n' > sagas/waits.toml
+      - name: Run the saga whose check fails
+        id: broken
+        continue-on-error: true
+        uses: whaaaley/saga@trial/action
+        with:
+          saga: broken
+      - name: End it
+        run: saga end
+      - name: Run the saga that waits
+        id: waits
+        continue-on-error: true
+        uses: whaaaley/saga@trial/action
+        with:
+          saga: waits
+      - name: End it too
+        run: saga end
+      - name: Run a saga that is not there
+        id: missing
+        continue-on-error: true
+        uses: whaaaley/saga@trial/action
+        with:
+          saga: missing
+      - name: All three failed
+        env:
+          OUTCOMES: ${{ steps.broken.outcome }} ${{ steps.waits.outcome }} ${{ steps.missing.outcome }}
+        run: test "$OUTCOMES" = "failure failure failure"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run it on a runner saga has no program for
+        id: run
+        continue-on-error: true
+        uses: whaaaley/saga@trial/action
+        with:
+          saga: release
+      - name: It failed
+        shell: bash
+        run: test "${{ steps.run.outcome }}" = failure

@@ -202,3 +202,26 @@ jobs:
           if [ "$state" = uploaded ]; then exit 0; fi
           if [ -n "$state" ]; then gh release delete-asset "$TAG" saga-window-windows-x86_64.zip --repo "$REPO" --yes; fi
           gh release upload "$TAG" saga-window-windows-x86_64.zip --repo "$REPO"
+
+  # The action a workflow names as whaaaley/saga@v1. The tag moves once both archives it installs are up.
+  action:
+    name: Move the action's tag
+    needs:
+      - archive
+      - archive-mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Point v1 at this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          if gh api "repos/$REPO/git/ref/tags/v1" --silent; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/v1" -f sha="$SHA" -F force=true
+          else
+            gh api "repos/$REPO/git/refs" -f ref=refs/tags/v1 -f sha="$SHA"
+          fi

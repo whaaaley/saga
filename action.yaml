@@ -1,0 +1,33 @@
+name: Run a saga
+description: Install saga and run one of the repository's sagas from its first step to its last.
+
+inputs:
+  saga:
+    description: The saga's name, such as release for sagas/release.toml.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The archive of a release is up a few minutes after the release itself, so a missing one is asked for again.
+    - name: Install saga
+      shell: bash
+      env:
+        ARCHIVE: ${{ runner.os == 'Linux' && runner.arch == 'X64' && 'saga-linux-x86_64' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'saga-macos-aarch64' || '' }}
+      run: |
+        if [ -z "$ARCHIVE" ]; then
+          echo "::error::saga runs on Linux with an x86-64 processor and on a Mac with an Apple processor, so give this job such a runner"
+          exit 1
+        fi
+        mkdir -p "$RUNNER_TEMP/saga"
+        curl -sSfL --retry 20 --retry-delay 30 --retry-all-errors "https://github.com/whaaaley/saga/releases/latest/download/$ARCHIVE.tar.gz" | tar -xz -C "$RUNNER_TEMP/saga" saga
+        echo "$RUNNER_TEMP/saga" >> "$GITHUB_PATH"
+
+    - name: Run the saga
+      shell: bash
+      env:
+        SAGA: ${{ inputs.saga }}
+      run: |
+        saga start "$SAGA"
+        saga go
+        saga status
