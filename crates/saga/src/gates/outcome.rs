@@ -54,6 +54,7 @@ pub(crate) fn attempt(saga: &Saga, state: &State, gate: Gate, id: &str) -> anyho
     reviewer: String::new(),
     started: process::now_millis(),
     runner: None,
+    driver: process::identity(std::process::id()),
     answer: None,
     judged: Judged::default(),
     counted: false,
@@ -66,7 +67,10 @@ pub(crate) fn settle_attempt(name: &str, stored: State, attempt: Attempt, answer
   if !attempt.reviewer.is_empty() && attempt.reviewer != review::reviewer_set() {
     return cancel(name, cleared, &attempt, String::from("the reviewer command changed while the review ran"));
   }
-  let moved = format!("{} changed during the {}", stored.saga, gate_word(attempt.gate));
+  let moved = match &read {
+    Err(problem) => format!("{:#}", problem),
+    Ok(_) => format!("{} changed during the {}", stored.saga, gate_word(attempt.gate)),
+  };
   let Some((saga, settled)) = read.ok().and_then(|saga| {
     let unchanged = pin::step_work(&saga, &attempt.entry, attempt.inner).as_ref() == Some(&attempt.work);
     let settled = machine::settle_for(&saga, stored, Some(&attempt.entry)).ok().filter(|_| unchanged)?;
@@ -156,7 +160,7 @@ pub(crate) fn as_it_stands(name: &str, state: State) -> State {
   let Some(attempt) = state.running() else { return state };
   let gone = match attempt.gate {
     Gate::Review => review::taken_over(name, attempt).is_some(),
-    Gate::Check | Gate::Build | Gate::When => !review::driven(name),
+    Gate::Check | Gate::Build | Gate::When => !review::runs(name, attempt),
   };
   let hash = attempt.hash.clone();
   if gone { machine::without_attempt(state, &hash) } else { state }
@@ -178,7 +182,7 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
       None => return Ok(()),
     },
     Gate::Check | Gate::Build | Gate::When => {
-      if review::driven(name) {
+      if review::runs(name, &attempt) || include::read_saga(&stored.saga).is_err() {
         return Ok(());
       }
       for runner in attempt.runner.iter().filter(|runner| process::alive(runner)) {
@@ -190,12 +194,14 @@ pub(crate) fn recover(name: &str, stored: State) -> anyhow::Result<()> {
   settle_attempt(name, stored, attempt, answer, unshown).map(drop)
 }
 
-pub(crate) fn maintain() {
+pub(crate) fn maintain(recovering: bool) {
   end::finish_ends();
   let Ok(names) = store::started() else { return };
   for name in names {
     let Ok(stored) = store::read_state(&name) else { continue };
     let _ = history::append_events(&name, &stored);
-    recover(&name, stored).unwrap_or_else(|problem| warn::warn(format!("{:#}", problem)));
+    if recovering {
+      recover(&name, stored).unwrap_or_else(|problem| warn::warn(format!("{:#}", problem)));
+    }
   }
 }

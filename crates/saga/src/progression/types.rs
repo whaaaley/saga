@@ -190,6 +190,9 @@ pub(crate) struct Attempt {
   pub(crate) started: u64,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) runner: Option<Identity>,
+  /// The saga process that started this attempt and applies its answer.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) driver: Option<Identity>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) answer: Option<Vote>,
   #[serde(default, skip_serializing_if = "Judged::is_empty")]

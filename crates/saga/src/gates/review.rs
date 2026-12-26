@@ -612,6 +612,11 @@ pub(crate) fn take_driver_lease(name: &str) -> anyhow::Result<fs::File> {
   take_lease(&driver_lease(name)?, name)
 }
 
+/// A lease is seen only by a command with the same state folder, and a pid only in the same PID namespace, so either one will do.
+pub(crate) fn runs(name: &str, attempt: &Attempt) -> bool {
+  attempt.driver.as_ref().is_some_and(lib::process::alive) || driven(name)
+}
+
 fn take_lease(path: &Path, name: &str) -> anyhow::Result<fs::File> {
   let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).with_context(|| format!("cannot open {}", path.display()))?;
   match file.try_lock() {
@@ -628,7 +633,7 @@ fn vote_by_hash(output: &str, hash: &str) -> Option<Vote> {
 pub(crate) const INTERRUPTED: &str = "review interrupted";
 
 pub(crate) fn taken_over(name: &str, attempt: &Attempt) -> Option<(Answer, Judged)> {
-  if driven(name) {
+  if runs(name, attempt) {
     return None;
   }
   let late = lib::process::now_millis() > attempt.started + (REVIEW_TIMEOUT + OUTPUT_GRACE).as_millis() as u64;
@@ -725,6 +730,7 @@ mod tests {
       reviewer: String::from("sh b"),
       started: 0,
       runner: None,
+      driver: None,
       answer,
       judged: Judged::default(),
       counted: true,

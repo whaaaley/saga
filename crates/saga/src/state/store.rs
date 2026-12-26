@@ -74,13 +74,25 @@ pub(crate) fn read_state(name: &str) -> anyhow::Result<State> {
 }
 
 pub(crate) fn lock() -> anyhow::Result<fs::File> {
+  let file = lock_folder()?;
+  outcome::maintain(true);
+  Ok(file)
+}
+
+/// The same lock for a command that only reads a saga: it settles no check or review a dead run left.
+pub(crate) fn lock_to_read() -> anyhow::Result<fs::File> {
+  let file = lock_folder()?;
+  outcome::maintain(false);
+  Ok(file)
+}
+
+fn lock_folder() -> anyhow::Result<fs::File> {
   if !Path::new(STATE_FOLDER).exists() {
     return Err(anyhow::Error::msg(NO_SAGA));
   }
   let opened = fs::OpenOptions::new().create(true).truncate(false).write(true).open(LOCK_FILE);
   let file = opened.with_context(|| format!("cannot open {}", LOCK_FILE))?;
   file.lock().with_context(|| format!("cannot lock {}", LOCK_FILE))?;
-  outcome::maintain();
   Ok(file)
 }
 

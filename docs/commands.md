@@ -194,7 +194,7 @@ An `agent_review` step may hold `on_dirty = "<saga>"`, resolved as an include is
 | `reject`, none of whose findings stand, as [Which findings stand](gates.md#which-findings-stand) states | the same |
 | `reject`, with any left | the run stops for the agent with those, or with the step stuck when it reaches the round cap |
 | `escalate` | the run stops for the agent with the step stuck, the reason the reviewer's |
-| cancelled, because the saga file changed during the review | it counts nothing, and the run decides again |
+| cancelled, because the saga file changed during the review or can no longer be read | it counts nothing, and the run decides again |
 
 ### When the run that started a review dies
 
@@ -203,7 +203,8 @@ A review outlives the run that started it:
 - Each reviewer runs in its own process group and writes its standard output to a file in saga's state folder rather than to a pipe. A `saga go` that is killed, cut off by its harness or replaced by another driver leaves the reviewer running.
 - Each run of a reviewer, a second one asked for an answer included, writes to a new file. What an earlier run left behind neither holds the next one up nor prints into its answer.
 - The run holds a lock on a lease file in saga's state folder for as long as it runs. Each reviewer holds its own lease, inherited by its whole process group.
-- Whether either is alive is read from whether its lease is still locked, never from a pid, which another PID namespace does not share.
+- Whether a reviewer is alive is read from whether its lease is still locked, never from a pid, which another PID namespace does not share.
+- The run is alive while its lease is locked or its process lives. A command with another `XDG_STATE_HOME` can't see the lease, and one in another PID namespace can't see the process, so either is enough.
 
 The next command that takes saga's lock after that run has gone takes the review over:
 
@@ -221,9 +222,10 @@ Timeouts hold without the run too:
 
 ### When a check's run dies
 
-A run holds the same lock on its lease file while it runs a check, a build or a [`when`](sagas.md#when), so a command in another PID namespace, such as an agent's sandbox, sees that it still runs.
+A run is known to be alive the same way while it runs a check, a build or a [`when`](sagas.md#when), so a command in an agent's sandbox, or one with another state folder, sees that it still runs.
 
 - The next command that takes the lock rejects the check with `check interrupted`, counting one failure as any failed check does.
+- While the saga can't be read, the check is left as it is, and the next command that can read it does this.
 - It stops a dead check's process group only while its runner still lives, known by its pid, start time and boot. Processes left behind after the runner exited are not stopped, since their group id may belong to another process.
 
 ### Reading never changes a run

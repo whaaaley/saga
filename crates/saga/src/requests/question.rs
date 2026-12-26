@@ -59,7 +59,7 @@ pub(crate) fn waiting() -> anyhow::Result<Vec<Question>> {
 }
 
 pub(crate) fn file_all_locked() {
-  store::lock().into_iter().for_each(|_lock| file_all());
+  store::lock_to_read().into_iter().for_each(|_lock| file_all());
 }
 
 fn file_all() {

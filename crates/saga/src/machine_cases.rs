@@ -92,6 +92,7 @@ fn working(state: State, counted: bool) -> State {
     reviewer: String::new(),
     started: 0,
     runner: None,
+    driver: None,
     answer: None,
     judged: Judged::default(),
     counted,

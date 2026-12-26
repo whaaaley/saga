@@ -7704,6 +7704,73 @@ mod gates {
       assert!(!project.saga(&["status"]).text.contains("running: "));
     }
 
+    fn two_started() -> Project {
+      let project = started("one", &one_step(PAUSED));
+      project.write("sagas/two.toml", &one_step(PAUSED));
+      project.beside(&["start", "two"]);
+      project
+    }
+
+    #[test]
+    fn a_command_with_other_folders_leaves_a_running_check_alone() {
+      let project = two_started();
+      let advancing = project.spawn(&["go", "--saga", "one"]);
+      assert!(wait_until(|| project.root.join("checking").exists()));
+
+      let elsewhere = project.root.join("elsewhere");
+      let other = project.command(&["stop", "--saga", "two"]).env("XDG_STATE_HOME", &elsewhere).env("XDG_CONFIG_HOME", &elsewhere).output().unwrap();
+      project.write("go", "");
+      let run = Run::from(advancing.wait_with_output().unwrap());
+
+      assert!(other.status.success(), "{}", Run::from(other).text);
+      assert!(run.text.contains("passed step 1\n") && !run.text.contains("cancelled"), "{}", run.text);
+      assert_eq!(project.read("ran.txt"), "x\n");
+    }
+
+    fn left_by_a_dead_run() -> Project {
+      let project = two_started();
+      let mut advancing = project.spawn(&["go", "--saga", "one"]);
+      assert!(wait_until(|| project.root.join("checking").exists()));
+      advancing.kill().unwrap();
+      advancing.wait().unwrap();
+      project
+    }
+
+    #[test]
+    fn reading_a_saga_settles_no_check_a_dead_run_left() {
+      let project = left_by_a_dead_run();
+
+      project.saga(&["status"]);
+
+      assert!(project.read(".saga/state/one.toml").contains("[running]"));
+      project.saga(&["stop", "--saga", "one"]);
+      project.write("go", "");
+      assert!(!project.read(".saga/state/one.toml").contains("[running]"));
+    }
+
+    #[test]
+    fn a_check_a_dead_run_left_waits_while_its_saga_can_t_be_read() {
+      let project = left_by_a_dead_run();
+      let saga = project.read("sagas/one.toml");
+
+      project.write("sagas/one.toml", "not a saga");
+      project.saga(&["stop", "--saga", "two"]);
+      project.write("sagas/one.toml", &saga);
+      project.saga(&["stop", "--saga", "one"]);
+      project.write("go", "");
+
+      assert_eq!(project.read(".saga/history/one.log").matches("check interrupted").count(), 1);
+    }
+
+    #[test]
+    fn a_saga_broken_during_its_check_is_named_with_its_error() {
+      let project = started("one", &one_step(r#"{ gate = "command_succeed", run = "echo broken > sagas/one.toml" }"#));
+
+      let run = project.saga(&["go"]);
+
+      assert!(run.text.contains("cancelled: ") && !run.text.contains("changed during the check"), "{}", run.text);
+    }
+
     #[test]
     fn a_check_cannot_change_a_saga() {
       let saga = env!("CARGO_BIN_EXE_saga");
