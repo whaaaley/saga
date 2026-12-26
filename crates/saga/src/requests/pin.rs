@@ -26,7 +26,7 @@ pub(crate) fn saga_changed(saga: &Saga, state: &State) -> bool {
 }
 
 pub(crate) fn step_work(saga: &Saga, id: &str, inner: usize) -> Option<String> {
-  let entry = saga.entries.iter().find(|entry| entry.id == id).filter(|entry| inner < entry.count)?;
+  let entry = saga.entry(id).filter(|entry| inner < entry.count)?;
   let mut fields = Vec::new();
   chapter_fields(&saga.chapter[entry.first + inner], &mut fields);
   if entry.written {

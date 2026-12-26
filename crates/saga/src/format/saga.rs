@@ -43,6 +43,12 @@ pub(crate) struct Saga {
   pub(crate) entries: Vec<Entry>,
 }
 
+impl Saga {
+  pub(crate) fn entry(&self, id: &str) -> Option<&Entry> {
+    self.entries.iter().find(|entry| entry.id == id)
+  }
+}
+
 pub(crate) struct Chapter {
   pub(crate) title: String,
   pub(crate) prompt: String,

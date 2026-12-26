@@ -2,24 +2,17 @@ use crate::format::saga::Saga;
 use crate::progression::progress;
 use crate::progression::types::{Finding, Refused, State, Stopped};
 
-fn answered(state: State) -> State {
-  let mut state = State {
-    answers: state.answers + 1,
-    refused: None,
-    ..state
-  };
+pub(crate) fn answered(mut state: State) -> State {
+  state.answers += 1;
+  state.refused = None;
   for active in state.active.iter_mut().filter(|active| !matches!(active.stopped, Some(Stopped::Capped { .. }))) {
     active.failures = 0;
   }
   state
 }
 
-fn finding(reason: &str) -> Finding {
-  Finding { text: String::from(reason), answered: false }
-}
-
-pub(crate) fn asking_again(state: State) -> State {
-  let mut state = State { refused: None, ..state };
+pub(crate) fn asking_again(mut state: State) -> State {
+  state.refused = None;
   for active in state.active.iter_mut() {
     active.stopped = None;
     if active.fixing.is_none() {
@@ -38,28 +31,19 @@ pub(crate) fn uncapped(state: State) -> State {
   state
 }
 
-pub(crate) fn accepted(state: State) -> State {
-  answered(state)
-}
-
 pub(crate) fn rejected(saga: &Saga, state: State, about: &str, reason: &str) -> State {
-  let mut state = new_round(progress::keep_findings(answered(state)), reason);
+  let mut state = progress::keep_findings(answered(state));
+  for active in state.active.iter_mut() {
+    active.rejected += 1;
+    active.findings = vec![Finding { text: String::from(reason), answered: false }];
+    active.by_user = true;
+    active.left = Some(String::new());
+  }
   state.refused = Some(Refused {
     about: String::from(about),
     reason: String::from(reason),
   });
   enter_fixes(saga, &mut state);
-  state
-}
-
-fn new_round(state: State, reason: &str) -> State {
-  let mut state = state;
-  for active in state.active.iter_mut() {
-    active.rejected += 1;
-    active.findings = vec![finding(reason)];
-    active.by_user = true;
-    active.left = Some(String::new());
-  }
   state
 }
 

@@ -3,6 +3,7 @@ use crate::progression::editing;
 use crate::progression::types::{Active, Aside, Attempt, Began, Finding, Gate, Judged, Kept, KeptFix, Mark, Passed, Rounds, State};
 use crate::requests::pin;
 use lib::process::Identity;
+use std::mem::take;
 
 pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
   let lines: Vec<String> = reason.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect();
@@ -31,66 +32,51 @@ pub(crate) fn split_findings(reason: &str) -> Vec<Finding> {
     .collect()
 }
 
-pub(crate) fn record_rounds(state: State) -> State {
-  if state.rejected() == 0 {
-    return state;
+pub(crate) fn record_rounds(mut state: State) -> State {
+  if let Some(active) = state.active.as_ref().filter(|active| active.rejected > 0) {
+    state.rounds.push(Rounds {
+      id: active.entry.clone(),
+      inner: active.inner,
+      rounds: active.rejected + 1,
+    });
   }
-  let record = Rounds {
-    id: state.entry().clone().unwrap_or_default(),
-    inner: state.inner().unwrap_or_default(),
-    rounds: state.rejected() + 1,
-  };
-  let rounds = state.rounds.iter().cloned().chain(std::iter::once(record)).collect();
-  State { rounds, ..state }
+  state
 }
 
-pub(crate) fn keep_findings(state: State) -> State {
-  let Some(active) = state.active.as_ref().filter(|active| !active.findings.is_empty()) else {
-    return state;
-  };
-  let ran = active.fixing.unwrap_or(active.fixes.len());
-  let round = Kept {
-    id: active.entry.clone(),
-    inner: active.inner,
-    round: active.rejected.max(1),
-    findings: active.findings.clone(),
-    judged: active.judged.clone(),
-    by_user: active.by_user,
-    fixes: active.fixes.iter().enumerate().map(|(index, title)| KeptFix { title: title.clone(), done: index < ran }).collect(),
-  };
-  let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
-  let mut next = State { kept, ..state };
-  next.active.iter_mut().for_each(|active| {
-    active.findings = Vec::new();
-    active.judged = Judged::default();
-    active.by_user = false;
-    active.fixes = Vec::new();
-  });
-  next
+pub(crate) fn keep_findings(mut state: State) -> State {
+  if let Some(active) = state.active.as_mut().filter(|active| !active.findings.is_empty()) {
+    let ran = active.fixing.unwrap_or(active.fixes.len());
+    state.kept.push(Kept {
+      id: active.entry.clone(),
+      inner: active.inner,
+      round: active.rejected.max(1),
+      findings: take(&mut active.findings),
+      judged: take(&mut active.judged),
+      by_user: take(&mut active.by_user),
+      fixes: take(&mut active.fixes).into_iter().enumerate().map(|(index, title)| KeptFix { title, done: index < ran }).collect(),
+    });
+  }
+  state
 }
 
-pub(crate) fn keep_last_round(state: State) -> State {
-  let Some(active) = state.active.as_ref().filter(|active| active.reviewed) else {
-    return state;
-  };
-  let round = Kept {
-    id: active.entry.clone(),
-    inner: active.inner,
-    round: active.rejected + 1,
-    findings: Vec::new(),
-    judged: active.running.as_ref().map(|attempt| attempt.judged.clone()).unwrap_or_default(),
-    by_user: false,
-    fixes: Vec::new(),
-  };
-  let kept = state.kept.iter().cloned().chain(std::iter::once(round)).collect();
-  State { kept, ..state }
+pub(crate) fn keep_last_round(mut state: State) -> State {
+  if let Some(active) = state.active.as_ref().filter(|active| active.reviewed) {
+    state.kept.push(Kept {
+      id: active.entry.clone(),
+      inner: active.inner,
+      round: active.rejected + 1,
+      judged: active.running.as_ref().map(|attempt| attempt.judged.clone()).unwrap_or_default(),
+      ..Kept::default()
+    });
+  }
+  state
 }
 
-pub(crate) fn with_phase(mut state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
-  let found = state.active.as_mut().and_then(|active| active.running.as_mut()).filter(|attempt| attempt.hash == hash)?;
-  found.gate = gate;
-  found.runner = runner;
-  Some(state)
+pub(crate) fn with_phase(state: State, hash: &str, gate: Gate, runner: Option<Identity>) -> Option<State> {
+  with_attempt(state, hash, |attempt| {
+    attempt.gate = gate;
+    attempt.runner = runner;
+  })
 }
 
 pub(crate) fn with_attempt(mut state: State, hash: &str, change: impl FnOnce(&mut Attempt)) -> Option<State> {
@@ -111,40 +97,37 @@ pub(crate) fn place_of(saga: &Saga, index: usize) -> Option<(String, usize)> {
 }
 
 pub(crate) fn index_of(saga: &Saga, id: &str, inner: usize) -> Option<usize> {
-  saga.entries.iter().find(|entry| entry.id == id).map(|entry| entry.first + inner)
+  saga.entry(id).map(|entry| entry.first + inner)
+}
+
+pub(crate) fn chapter_of<'a>(saga: &'a Saga, active: &Active) -> Option<&'a Chapter> {
+  saga.chapter.get(index_of(saga, &active.entry, active.inner)?)
+}
+
+pub(crate) fn refuse(problem: Option<String>) -> anyhow::Result<()> {
+  problem.map_or(Ok(()), |problem| Err(anyhow::Error::msg(problem)))
 }
 
 pub(crate) fn settle(saga: &Saga, stored: State) -> anyhow::Result<State> {
   settle_for(saga, editing::kept(saga, stored), None)
 }
 
-pub(crate) fn settle_for(saga: &Saga, stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
+pub(crate) fn settle_for(saga: &Saga, mut stored: State, deciding: Option<&str>) -> anyhow::Result<State> {
   let mut appended = None;
   for (position, passed) in stored.passed.iter().enumerate().filter(|_| deciding.is_none()) {
-    let Some(entry) = lengthened(saga, passed) else {
-      continue;
-    };
-    if let Some(problem) = append_break(saga, &stored, entry) {
-      return Err(anyhow::Error::msg(problem));
+    if let Some(entry) = lengthened(saga, passed) {
+      refuse(append_break(saga, &stored, entry))?;
+      appended = Some((position, entry));
     }
-    appended = Some((position, entry));
   }
-
-  if let Some(problem) = order_break(saga, &stored) {
-    return Err(anyhow::Error::msg(problem));
-  }
+  refuse(order_break(saga, &stored))?;
   if let Some((position, entry)) = appended {
-    return Ok(reopen(saga, stored, position, entry));
+    let passed = stored.passed.remove(position);
+    return Ok(place(saga, stored, entry, passed.steps));
   }
-  let deciding_on = |active: &&Active| deciding.is_none_or(|id| id == active.entry);
-  if let Some(problem) = stored.active.iter().chain(aside(&stored)).filter(deciding_on).find_map(|active| active_break(saga, &stored, active)) {
-    return Err(anyhow::Error::msg(problem));
-  }
-
-  if stored.active.is_some() {
-    return Ok(stored);
-  }
-  Ok(open_next(saga, stored))
+  let mut deciding_on = stored.active.iter().chain(aside(&stored)).filter(|active| deciding.is_none_or(|id| id == active.entry));
+  refuse(deciding_on.find_map(|active| active_break(saga, &stored, active)))?;
+  Ok(if stored.complete() { open_next(saga, stored) } else { stored })
 }
 
 pub(crate) fn breaks(saga: &Saga, stored: &State) -> Vec<String> {
@@ -192,41 +175,21 @@ fn append_break(saga: &Saga, stored: &State, entry: usize) -> Option<String> {
   begun.then(|| format!("entry {} has passed: put the new steps in an entry of their own after {}", saga.entries[entry].id, last))
 }
 
-fn reopen(saga: &Saga, stored: State, position: usize, entry: usize) -> State {
-  let mut state = stored;
-  let passed = state.passed.remove(position);
-  place(saga, state, entry, passed.steps)
-}
-
-pub(crate) fn place(saga: &Saga, state: State, entry: usize, inner: usize) -> State {
-  let id = &saga.entries[entry].id;
-  let mut began = state.began.clone();
-  if inner == 0 && !began.iter().any(|found| &found.id == id) {
-    let at = lib::process::now_millis();
-    began.push(Began {
-      id: id.clone(),
-      at,
-      title: title(saga, &saga.entries[entry]),
-      steps: saga.entries[entry].count,
+pub(crate) fn place(saga: &Saga, mut state: State, entry: usize, inner: usize) -> State {
+  let entry = &saga.entries[entry];
+  if inner == 0 && !state.began.iter().any(|began| began.id == entry.id) {
+    state.began.push(Began {
+      id: entry.id.clone(),
+      at: lib::process::now_millis(),
+      title: title(saga, entry),
+      steps: entry.count,
     });
   }
   State {
-    began,
     reply: None,
     active: Some(fresh_active(saga, entry, inner)),
     checkpoint: None,
     ..state
-  }
-}
-
-pub(crate) fn finish(state: State) -> State {
-  State { active: None, ..state }
-}
-
-pub(crate) fn passed_entry(saga: &Saga, entry: usize) -> Passed {
-  Passed {
-    id: saga.entries[entry].id.clone(),
-    steps: saga.entries[entry].count,
   }
 }
 
@@ -264,12 +227,11 @@ fn started(state: &State) -> u64 {
 }
 
 fn needed_since(saga: &Saga, state: &State, id: &str) -> u64 {
-  let entry = saga.entries.iter().find(|entry| entry.id == id);
   let since = |need: &String| {
-    let skipped = saga.entries.iter().any(|entry| &entry.id == need && is_skipped(state, entry));
+    let skipped = saga.entry(need).is_some_and(|entry| is_skipped(state, entry));
     if skipped { Some(needed_since(saga, state, need)) } else { began_at(state, need) }
   };
-  entry.into_iter().flat_map(|entry| &entry.needs).filter_map(since).min().unwrap_or(started(state))
+  saga.entry(id).into_iter().flat_map(|entry| &entry.needs).filter_map(since).min().unwrap_or(started(state))
 }
 
 pub(crate) fn since(saga: &Saga, state: &State) -> u64 {
@@ -280,19 +242,15 @@ pub(crate) fn since(saga: &Saga, state: &State) -> u64 {
   }
 }
 
-pub(crate) fn step(saga: &Saga, state: State) -> State {
-  past(saga, state, 1)
-}
-
-pub(crate) fn past(saga: &Saga, state: State, steps: usize) -> State {
-  let entry = saga.entries.iter().position(|found| Some(&found.id) == state.entry().as_ref()).unwrap_or_default();
+pub(crate) fn past(saga: &Saga, mut state: State, steps: usize) -> State {
+  let at = saga.entries.iter().position(|entry| is_active(&state, &entry.id)).unwrap_or_default();
   let inner = state.inner().unwrap_or_default() + steps;
-  let cleared = cleared(state);
-  if inner < saga.entries[entry].count {
-    return place(saga, cleared, entry, inner);
+  let Entry { id, count, .. } = &saga.entries[at];
+  if inner < *count {
+    return place(saga, state, at, inner);
   }
-  let passed = cleared.passed.iter().cloned().chain(std::iter::once(passed_entry(saga, entry))).collect();
-  open_next(saga, State { passed, ..cleared })
+  state.passed.push(Passed { id: id.clone(), steps: *count });
+  open_next(saga, state)
 }
 
 pub(crate) fn passed_by(saga: &Saga, before: &State, after: &State) -> Option<usize> {
@@ -310,7 +268,7 @@ pub(crate) fn is_active(state: &State, id: &str) -> bool {
 }
 
 pub(crate) fn unmet(saga: &Saga, state: &State) -> Option<String> {
-  let entry = saga.entries.iter().find(|entry| is_active(state, &entry.id))?;
+  let entry = saga.entry(&state.active.as_ref()?.entry)?;
   let need = entry.needs.iter().find(|need| !is_worked_past(state, need))?;
   Some(format!("entry {} needs {}, which has not passed", entry.id, need))
 }
@@ -326,10 +284,9 @@ fn free(saga: &Saga, state: &State, past: &str) -> Option<usize> {
   saga.entries[at + 1..].iter().position(opens).map(|after| at + 1 + after)
 }
 
-fn open_ahead(saga: &Saga, state: State, entry: usize) -> State {
-  let mut state = place(saga, state, entry, 0);
+fn open_ahead(saga: &Saga, mut state: State, entry: usize) -> State {
   state.ahead.push(saga.entries[entry].id.clone());
-  state
+  place(saga, state, entry, 0)
 }
 
 /// Goes on with a free chapter while the question it stopped at stays open for the user.
@@ -344,8 +301,7 @@ pub(crate) fn go_past(saga: &Saga, state: State) -> Option<State> {
   Some(open_ahead(saga, State { aside: Some(aside), ..state }, entry))
 }
 
-pub(crate) fn open_next(saga: &Saga, state: State) -> State {
-  let mut state = state;
+pub(crate) fn open_next(saga: &Saga, mut state: State) -> State {
   if let Some(aside) = state.aside.take() {
     if let Some(entry) = free(saga, &state, &aside.active.entry).filter(|_| aside.reply.is_none()) {
       return open_ahead(saga, State { aside: Some(aside), ..state }, entry);
@@ -359,7 +315,7 @@ pub(crate) fn open_next(saga: &Saga, state: State) -> State {
   }
   match saga.entries.iter().position(|entry| !is_worked_past(&state, &entry.id)) {
     Some(entry) => place(saga, state, entry, 0),
-    None => finish(state),
+    None => State { active: None, ..state },
   }
 }
 
@@ -372,8 +328,7 @@ pub(crate) fn steps<'a>(saga: &'a Saga, entry: &Entry) -> &'a [Chapter] {
 }
 
 pub(crate) fn mark(saga: &Saga, id: &str, inner: usize, fixing: Option<usize>) -> Mark {
-  let entry = saga.entries.iter().find(|entry| entry.id == id);
-  entry.map(|entry| pin::mark(steps(saga, entry), inner, fixing)).unwrap_or_default()
+  saga.entry(id).map(|entry| pin::mark(steps(saga, entry), inner, fixing)).unwrap_or_default()
 }
 
 pub(crate) fn on_fix(saga: &Saga, active: &mut Active, fixing: Option<usize>) {
@@ -403,24 +358,13 @@ pub(crate) fn stands_in(saga: &Saga, state: &State) -> bool {
   unanswered && pending(saga, state).is_none() && saga.chapter.get(state.at(saga)).is_some_and(|chapter| chapter.stand_in)
 }
 
-pub(crate) fn fresh_active(saga: &Saga, entry: usize, inner: usize) -> Active {
-  let id = &saga.entries[entry].id;
-  let asks = saga.chapter.get(saga.entries[entry].first + inner).is_some_and(|chapter| !chapter.whens.is_empty());
+fn fresh_active(saga: &Saga, entry: &Entry, inner: usize) -> Active {
+  let asks = saga.chapter.get(entry.first + inner).is_some_and(|chapter| !chapter.whens.is_empty());
   Active {
-    entry: id.clone(),
+    entry: entry.id.clone(),
     inner,
     ask: asks.then_some(0),
-    mark: mark(saga, id, inner, None),
-    failures: 0,
-    rejected: 0,
-    fixing: None,
-    stopped: None,
-    findings: Vec::new(),
-    judged: Judged::default(),
-    reviewed: false,
-    by_user: false,
-    left: None,
-    fixes: Vec::new(),
-    running: None,
+    mark: mark(saga, &entry.id, inner, None),
+    ..Active::default()
   }
 }

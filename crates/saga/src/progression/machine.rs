@@ -7,7 +7,7 @@ pub(crate) use crate::progression::answers::{asking_again, uncapped};
 pub(crate) use crate::progression::editing::{shared_edit, take, taken};
 use crate::progression::next::{self, Count, Settled, Verdict};
 pub(crate) use crate::progression::next::{Decision, Ready, Stop};
-use crate::progression::passing::{self, Passing};
+use crate::progression::passing;
 use crate::progression::progress;
 pub(crate) use crate::progression::progress::{breaks, index_of, is_skipped, is_worked_past, left_waiting, passed_by, pending, place_of, settle, settle_for, since, why_skipped, with_attempt, with_phase, without_attempt};
 use crate::progression::types::{Active, Aside, Attempt, Reply, State, Stopped};
@@ -55,14 +55,14 @@ impl<'a> Progression<'a> {
     let Progression { saga, state } = self;
     match event {
       Event::Begin => {
-        let state = progress::open_next(saga, answers::accepted(state));
+        let state = progress::open_next(saga, answers::answered(state));
         let (state, events) = asked(saga, state);
         Ok(Applied { events, ..silent(state) })
       }
       Event::Asked { answer, cap } => Ok(answered(saga, state, answer, cap)),
       Event::Checked { answer, cap } => checked(saga, State { refused: None, ..state }, answer, cap),
       Event::Reviewed { answer, cap } => reviewed(saga, State { refused: None, ..state }, answer, cap),
-      Event::Accepted => Ok(user_accepted(saga, state)),
+      Event::Accepted => Ok(moved(saga, passing::pass_answered(saga, answers::answered(state)))),
       Event::Rejected { about, reason } => Ok(user_rejected(saga, state, &about, &reason)),
     }
   }
@@ -76,17 +76,10 @@ fn silent(state: State) -> Applied {
   }
 }
 
-fn moved(saga: &Saga, passing: Passing) -> Applied {
-  let (state, asks) = asked(saga, passing.state);
-  Applied {
-    line: passing.line,
-    events: passing.events.into_iter().chain(asks).collect(),
-    state,
-  }
-}
-
-fn user_accepted(saga: &Saga, state: State) -> Applied {
-  moved(saga, passing::pass_answered(saga, answers::accepted(state)))
+fn moved(saga: &Saga, passed: Applied) -> Applied {
+  let (state, asks) = asked(saga, passed.state);
+  let events = passed.events.into_iter().chain(asks).collect();
+  Applied { state, events, ..passed }
 }
 
 fn user_rejected(saga: &Saga, state: State, about: &str, reason: &str) -> Applied {
@@ -128,19 +121,12 @@ fn counting(state: &State, cap: usize) -> Count {
 
 fn not_yet(saga: &Saga, state: State, why: String, told: &str, count: Count) -> Applied {
   let number = state.at(saga) + 1;
-  let line = format!("not yet: {}", why);
-  let failed = format!("Check failed on step {}: {}", number, told);
-  if next::settle(Verdict::Reject, count, None, 0) == Settled::Cap {
-    return Applied {
-      line,
-      events: vec![failed, stuck(number, &question::failed_times(count.after(), told))],
-      state: stopped(state, count.after(), Stopped::Capped { why }),
-    };
-  }
+  let capped = next::settle(Verdict::Reject, count, None, 0) == Settled::Cap;
+  let waits = capped.then(|| stuck(number, &question::failed_times(count.after(), told)));
   Applied {
-    line,
-    events: vec![failed],
-    state: stopped(state, count.after(), Stopped::Failed { why }),
+    line: format!("not yet: {}", why),
+    events: std::iter::once(format!("Check failed on step {}: {}", number, told)).chain(waits).collect(),
+    state: stopped(state, count.after(), if capped { Stopped::Capped { why } } else { Stopped::Failed { why } }),
   }
 }
 
@@ -162,18 +148,17 @@ fn answered(saga: &Saga, state: State, answer: Answer, cap: usize) -> Applied {
   }
 }
 
-fn checked(saga: &Saga, state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
+fn checked(saga: &Saga, mut state: State, answer: Answer, cap: usize) -> anyhow::Result<Applied> {
   let chapter = &saga.chapter[state.at(saga)];
   let (verdict, why) = next::verdict_of(answer, false)?;
   let count = counting(&state, cap);
   Ok(match next::settle(verdict, count, state.fixing(), chapter.steps.len()) {
     Settled::NextFix(fixing) => {
       let line = format!("passed fix {}", state.fixing().unwrap_or_default() + 1);
-      let mut state = state;
-      state.active.iter_mut().for_each(|active| {
+      for active in state.active.iter_mut() {
         progress::on_fix(saga, active, fixing);
         active.stopped = None;
-      });
+      }
       Applied { state, line, events: Vec::new() }
     }
     Settled::Pass => moved(saga, passing::pass_active(saga, state)),
@@ -247,12 +232,9 @@ pub(crate) fn pause_event(saga: &Saga, state: &State) -> Option<String> {
   pauses.then(|| format!("{} at step {}", words, state.at(saga) + 1))
 }
 
-fn stopped(state: State, failures: usize, stop: Stopped) -> State {
-  let mut state = state;
-  state.active.iter_mut().for_each(|active| {
-    active.failures = failures;
-    active.stopped = Some(stop.clone());
-  });
+fn stopped(mut state: State, failures: usize, stop: Stopped) -> State {
+  let at_stop = |active| Active { failures, stopped: Some(stop), ..active };
+  state.active = state.active.map(at_stop);
   state
 }
 
@@ -338,10 +320,10 @@ pub(crate) fn fresh() -> State {
   State::default()
 }
 
-pub(crate) fn started(state: State, attempt: Attempt) -> State {
-  let mut next = State { attempts: attempt.number, ..state };
-  next.active.iter_mut().for_each(|active| active.running = Some(attempt.clone()));
-  next
+pub(crate) fn started(mut state: State, attempt: Attempt) -> State {
+  state.attempts = attempt.number;
+  state.active = state.active.map(|active| Active { running: Some(attempt), ..active });
+  state
 }
 
 pub(crate) fn paused(state: State, paused: bool) -> State {
@@ -358,8 +340,7 @@ pub(crate) fn resumed(state: State) -> State {
   }
 }
 
-pub(crate) fn review_begun(state: State) -> State {
-  let mut state = state;
+pub(crate) fn review_begun(mut state: State) -> State {
   for active in state.active.iter_mut() {
     active.stopped = None;
     active.reviewed = true;

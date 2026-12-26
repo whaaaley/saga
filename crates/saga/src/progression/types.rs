@@ -60,8 +60,6 @@ pub(crate) struct State {
   pub(crate) events: Vec<Event>,
 }
 
-static NO_FINDINGS: Vec<Finding> = Vec::new();
-
 static NOT_RUNNING: Option<Attempt> = None;
 
 impl State {
@@ -97,8 +95,8 @@ impl State {
     self.active.as_ref().and_then(|active| active.fixing)
   }
 
-  pub(crate) fn findings(&self) -> &Vec<Finding> {
-    self.active.as_ref().map_or(&NO_FINDINGS, |active| &active.findings)
+  pub(crate) fn findings(&self) -> &[Finding] {
+    self.active.as_ref().map_or(&[], |active| &active.findings)
   }
 
   pub(crate) fn running(&self) -> &Option<Attempt> {
@@ -106,12 +104,11 @@ impl State {
   }
 
   pub(crate) fn at(&self, saga: &crate::format::saga::Saga) -> usize {
-    let entry = self.active.as_ref().map(|active| (active.entry.as_str(), active.inner));
-    entry.and_then(|(id, inner)| crate::progression::machine::index_of(saga, id, inner)).unwrap_or(0)
+    self.active.as_ref().and_then(|active| crate::progression::machine::index_of(saga, &active.entry, active.inner)).unwrap_or(0)
   }
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Default)]
 pub(crate) struct Active {
   pub(crate) entry: String,
   pub(crate) inner: usize,
@@ -341,7 +338,7 @@ pub(crate) struct Finding {
   pub(crate) answered: bool,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Clone)]
+#[derive(Serialize, Deserialize, PartialEq, Clone, Default)]
 pub(crate) struct Kept {
   pub(crate) id: String,
   pub(crate) inner: usize,
