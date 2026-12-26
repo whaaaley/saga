@@ -47,8 +47,9 @@ jobs:
 
       - name: Set up the GNU tools the tests call
         run: |
-          brew install coreutils util-linux
+          brew install coreutils gnu-sed util-linux
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix util-linux)/bin" >> "$GITHUB_PATH"
 
       - name: Test

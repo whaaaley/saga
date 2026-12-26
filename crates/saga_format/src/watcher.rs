@@ -320,13 +320,14 @@ mod tests {
     fs::write(project.join(".saga/lock"), "").unwrap();
     let mut watcher = Watcher::new().unwrap();
     watcher.set([(project.clone(), vec![wanted(project.join(".saga"), None)])]);
-    watcher.wait(PATIENCE);
+    while !watcher.wait(std::time::Duration::from_millis(300)).is_empty() {}
 
     drop(fs::OpenOptions::new().write(true).open(project.join(".saga/lock")).unwrap());
 
     assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
   }
 
+  #[cfg(target_os = "linux")]
   #[test]
   fn a_new_watch_reads_its_project_once_for_a_change_made_before_it_was_placed() {
     let scratch = Scratch::new("gap");

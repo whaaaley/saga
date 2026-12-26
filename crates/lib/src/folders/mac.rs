@@ -67,7 +67,7 @@ struct Told {
   folder: PathBuf,
   heard: Arc<Mutex<Vec<Event>>>,
   wake: RawFd,
-  /// The newest change when the watch was placed. A stream still tells some from before it.
+  /// The newest change when the watch was placed. A stream still tells some from before it, and numbers the loss of its folder 0.
   since: u64,
 }
 
@@ -196,7 +196,7 @@ extern "C" fn settled(_: Ref) {}
 extern "C" fn tell(_: Ref, told: Ref, count: usize, paths: *const *const c_char, flags: *const u32, ids: *const u64) {
   let told = unsafe { &*told.cast::<Told>() };
   let events: Vec<Event> = (0..count)
-    .filter(|at| unsafe { *ids.add(*at) } > told.since)
+    .filter(|at| unsafe { *ids.add(*at) > told.since || *flags.add(*at) & ROOT_CHANGED != 0 })
     .filter_map(|at| {
       let (path, flags) = unsafe { (CStr::from_ptr(*paths.add(at)), *flags.add(at)) };
       event(told, Path::new(OsStr::from_bytes(path.to_bytes())), flags)
