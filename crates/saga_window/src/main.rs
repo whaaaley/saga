@@ -13,7 +13,7 @@ use crate::components::switcher::SwitcherRow;
 use crate::components::tabs::{Picked, SidebarToggle, Tab, TabBarInput, TabState};
 use crate::components::toasts::{Dismissed, ToastCard};
 use crate::components::viewer::Viewer;
-use crate::components::{agent_output, agent_sidebar, band, chapter_row, header, issues_sidebar, log_view, message, moving, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
+use crate::components::{agent_output, agent_sidebar, band, chapter_row, day_grid, header, issues_sidebar, log_view, message, moving, pill, raw_view, requests, saga_view, scroll_fade, shortcuts, status_bar, switcher, viewer};
 use crate::focus::Ringed;
 use crate::go_to::{Toward, centered_index, placement, row_of};
 use crate::icons::{Assets, INTER_REGULAR, INTER_SEMIBOLD, JETBRAINS_MONO_REGULAR, SEARCH_PATH};
@@ -35,11 +35,14 @@ use gpui::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Render, W
 
 mod animation;
 mod columns;
+mod days;
 #[cfg(test)]
 mod fixtures;
 mod focus;
 mod glance;
 mod go_to;
+#[cfg(test)]
+mod grid_window;
 mod hold;
 mod icons;
 mod issues;
@@ -86,6 +89,7 @@ mod components {
   pub mod band;
   pub mod chapter_row;
   pub mod close_button;
+  pub mod day_grid;
   pub mod dialog;
   pub mod diff;
   pub mod diff_block;
@@ -204,6 +208,8 @@ struct SagaWindow {
   on_log: bool,
   log: log::Log,
   log_list: std::cell::RefCell<log::LogList>,
+  days: days::Days,
+  grid: days::Shown,
   busy: Busy,
   polls_started: u64,
   sagas: Vec<PathBuf>,
@@ -373,6 +379,8 @@ impl SagaWindow {
       on_log: true,
       log: log::Log::default(),
       log_list: std::cell::RefCell::new(log::LogList::new()),
+      days: days::Days::default(),
+      grid: days::Shown::default(),
       busy: Busy::new(),
       polls_started: 0,
       notices: Notices::default(),
@@ -1309,11 +1317,7 @@ impl SagaWindow {
     self.toasts.expire(std::time::Instant::now());
     let mut toasts = (!self.toasts.showing.is_empty()).then(|| self.toast_stack(TOAST_TOP, cx));
     let window_width = f32::from(window.viewport_size().width);
-    let shown = if self.on_log {
-      self.log_body(window_width < columns::NARROW_WINDOW, cx)
-    } else {
-      self.body(window_width, &mut strip, &mut toasts, cx)
-    };
+    let shown = if self.on_log { self.log_body(window_width, cx) } else { self.body(window_width, &mut strip, &mut toasts, cx) };
     let shown = saga_view::plain_view(shown, strip.take(), toasts.take());
     let fade = self.toasts.next_fade();
     if let Some(at) = fade.filter(|at| self.toast_wake != Some(*at)) {
@@ -1353,6 +1357,37 @@ impl SagaWindow {
       })
       .detach();
     }
+  }
+
+  fn read_days(&mut self, news: &HashSet<PathBuf>, cx: &mut Context<Self>) {
+    self.days.keep(&self.watching);
+    for project in self.watching.clone() {
+      let Some(turn) = self.days.ask(&project, news.contains(&project)) else { continue };
+      let (sagas, asked) = (self.sagas.clone(), project.clone());
+      cx.spawn(async move |this, cx| {
+        let read = cx.background_executor().spawn(async move {
+          match parse::run(&sagas, &asked, &days::DAYS_COMMAND.map(String::from)) {
+            parse::Run::Exited { code: 0, stdout, .. } => Some(days::parsed(&stdout)),
+            _ => None,
+          }
+        });
+        let Some(done) = read.await else { return };
+        let _ = this.update(cx, |this, cx| {
+          if this.days.landed(project, turn, done) && this.on_log {
+            cx.notify();
+          }
+        });
+      })
+      .detach();
+    }
+  }
+
+  fn press_grid(&mut self, press: days::Press, cx: &mut Context<Self>) {
+    if let days::Press::Hour(day, hour) = press {
+      self.log_list.borrow().go_to(day, hour);
+    }
+    self.grid = self.grid.after(press);
+    cx.notify();
   }
 
   fn tick_tabs(&self, cx: &mut Context<Self>) {
@@ -1742,16 +1777,28 @@ impl SagaWindow {
     Some(requests::requests_strip(rows.collect(), self.others_failure.clone()))
   }
 
-  fn log_body(&mut self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+  fn log_body(&mut self, window_width: f32, cx: &mut Context<Self>) -> AnyElement {
     if self.log.is_empty() || self.trouble.is_some() {
       return self.nothing_drawn();
     }
-    self.log_list.borrow_mut().sync(&mut self.log, lib::local_time::Moment::now().day);
+    let now = lib::local_time::Moment::now();
+    self.log_list.borrow_mut().sync(&mut self.log, now.day);
     let started: HashSet<notices::RunKey> = self.listing.iter().filter_map(|(tab, _)| Some(notices::RunKey { tab: tab.clone(), run: *self.runs.get(tab)? })).collect();
     let glances: HashMap<(notices::RunKey, u64), String> = started.iter().filter_map(|key| Some(((key.clone(), self.log.newest(key)?), self.glance_line(&key.tab)?))).collect();
     let window = cx.entity();
+    let narrow = window_width < columns::NARROW_WINDOW;
+    let (hours, pressing) = (self.log_list.borrow().hours(), window.clone());
+    let grid = day_grid::GridInput {
+      tally: self.days.tally(),
+      shown: self.grid,
+      now,
+      width: window_width - 2. * log_view::margin(narrow),
+      in_log: Rc::new(move |day, hour| hours.contains(&(day, hour))),
+      on_press: Rc::new(move |press, _, cx| pressing.update(cx, |this, cx| this.press_grid(press, cx))),
+    };
     let input = log_view::LogInput {
       narrow,
+      grid,
       live: Rc::new(move |entry| started.contains(&entry.key)),
       glanced: Rc::new(move |entry| glances.get(&(entry.key.clone(), entry.seq)).cloned()),
       on_pick: Rc::new(move |entry, _, cx| window.update(cx, |this, cx| this.open_entry(entry, cx))),
@@ -1766,7 +1813,7 @@ impl SagaWindow {
         let text = self.first_read.loading().unwrap_or_default();
         message::loading(text, tabs::bar_share(self.first_read.read, self.first_read.total))
       }
-      View::NotFound => message::centered(SEARCH_PATH, MUTED, String::from("saga not found")),
+      View::NotFound => message::centered(SEARCH_PATH, MUTED, String::from("Saga not found")),
       View::NoSaga | View::Saga { .. } => message::centered(SEARCH_PATH, MUTED, String::from("nothing has happened yet")),
     }
   }
@@ -1780,7 +1827,7 @@ impl SagaWindow {
     let view = self.trouble.clone().map_or(view, View::Refused);
     let asked = self.sign_off_buttons(cx);
     let (status, current, state) = match view {
-      View::NotFound | View::NoSaga => return message::centered(SEARCH_PATH, MUTED, String::from("saga not found")),
+      View::NotFound | View::NoSaga => return message::centered(SEARCH_PATH, MUTED, String::from("Saga not found")),
       View::Refused(_) if self.raw && self.shown_preview().is_some() => {
         return self.shown_preview().map(|read| raw_view::raw_shown(&read.raw, &mut self.shown_pane.borrow_mut())).unwrap_or_else(|| div().into_any_element());
       }
@@ -2249,7 +2296,8 @@ impl SagaWindow {
     }
   }
 
-  fn hear(&mut self, results: &[Polled], heard: &[HeardPoll]) {
+  /// The projects whose sagas did something new.
+  fn hear(&mut self, results: &[Polled], heard: &[HeardPoll]) -> HashSet<PathBuf> {
     let names: HashMap<(&Path, &str), &str> = results
       .iter()
       .flat_map(|(project, listed)| listed.iter().flatten().map(move |(saga, view, _)| (project, saga, view)))
@@ -2258,10 +2306,14 @@ impl SagaWindow {
         _ => None,
       })
       .collect();
+    let mut news = HashSet::new();
     for (key, events) in heard.iter().filter_map(|(_, reads)| reads.as_ref()).flatten() {
       let name = names.get(&(key.tab.project.as_path(), key.tab.saga.as_str())).copied().filter(|name| !name.is_empty());
-      self.log.hear(key, name.unwrap_or(&key.tab.saga), events.as_deref().unwrap_or_default());
+      if self.log.hear(key, name.unwrap_or(&key.tab.saga), events.as_deref().unwrap_or_default()) {
+        news.insert(key.tab.project.clone());
+      }
     }
+    news
   }
 
   fn polled(&mut self, (results, heard): (Vec<Polled>, Vec<HeardPoll>), open: Vec<PathBuf>, started: u64, cx: &mut Context<Self>) {
@@ -2269,7 +2321,8 @@ impl SagaWindow {
     let added_read = self.adding.iter().all(|added| results.iter().any(|(project, _)| project == added));
     self.watching = open;
     let notice_polls = notices::notice_polls(&results);
-    self.hear(&results, &heard);
+    let news = self.hear(&results, &heard);
+    self.read_days(&news, cx);
     let mut views = Vec::new();
     let mut listing = Vec::new();
     let mut empty = View::NoSaga;
@@ -2479,7 +2532,7 @@ fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launchi
   let tab = tabs::launched_tab(&projects.iter().map(list).collect::<Vec<_>>(), &launching.saga)?;
   let Some(row) = launching.show else { return Ok(tab) };
   let asked = ["status", "--steps", "--saga", &tab.saga].map(String::from);
-  let refusal = |view| if let View::Refused(reason) = view { reason } else { String::from("saga not found") };
+  let refusal = |view| if let View::Refused(reason) = view { reason } else { String::from("Saga not found") };
   let (_, status) = parse::output(parse::run(sagas, &tab.project, &asked)).map_err(refusal)?;
   tabs::listed_row(&status, row).map_err(|refused| format!("{} {}", tab.saga, refused))?;
   Ok(tab)

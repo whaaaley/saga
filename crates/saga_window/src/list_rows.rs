@@ -4,7 +4,7 @@ use crate::components::long_text::TextAt;
 use crate::components::scroll::Scroll;
 use crate::components::scroll_fade::fade_height;
 use crate::parse;
-use crate::parse::{ChapterLine, Label, Status, Step, StepLabel};
+use crate::parse::{ChapterLine, Label, Ran, Status, Step, StepLabel};
 use crate::screens::Screen;
 use crate::style::LINE;
 use crate::tabs::Row;
@@ -22,7 +22,7 @@ pub(crate) enum ListRow {
   Buttons(usize),
   Screens(usize, Vec<crate::screens::Screen>),
   Detail(Step),
-  Round(Step, Option<(u64, u64)>),
+  Round(Step, Option<Ran>),
   Skipped(Skips),
 }
 
@@ -310,7 +310,18 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
   };
   let numbered = |step: &Step| step.title.strip_prefix("round ").and_then(|round| round.split(' ').next()?.parse::<usize>().ok());
   let headed: Vec<usize> = chapter.steps.iter().filter(|step| step.label == StepLabel::Round).filter_map(numbered).collect();
-  let mut unheaded = chapter.tokens.iter().filter(|(round, _)| !headed.contains(round)).peekable();
+  let mut unheaded = chapter.runs.iter().filter(|ran| !headed.contains(&ran.round)).peekable();
+  let ran_row = |ran: &Ran| {
+    let step = if ran.second() {
+      Step {
+        title: String::from("second opinion"),
+        ..heading(ran.round)
+      }
+    } else {
+      heading(ran.round)
+    };
+    ListRow::Round(step, Some(ran.clone()))
+  };
   let clean = clean_rounds(&chapter.steps);
   let mut rows = Vec::new();
   let mut round = 0;
@@ -331,11 +342,12 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     }
     round = numbered(step).unwrap_or(usize::MAX);
     counted = false;
-    while let Some((earlier, counts)) = unheaded.next_if(|(earlier, _)| *earlier < round) {
-      rows.push(ListRow::Round(heading(*earlier), Some(*counts)));
+    while let Some(earlier) = unheaded.next_if(|ran| ran.round < round) {
+      rows.push(ran_row(earlier));
     }
-    let tokens = parse::round_tokens(chapter, &step.title);
-    rows.push(ListRow::Round(step.clone(), tokens));
+    let (second, first): (Vec<&Ran>, Vec<&Ran>) = chapter.runs.iter().filter(|ran| ran.round == round).partition(|ran| ran.second());
+    rows.push(ListRow::Round(step.clone(), first.first().map(|ran| Ran::clone(ran))));
+    rows.extend(second.into_iter().map(ran_row));
     let clean_row = || {
       ListRow::Detail(Step {
         label: StepLabel::Answered,
@@ -344,7 +356,7 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     };
     rows.extend(clean.contains(&step.title).then(clean_row));
   }
-  rows.extend(unheaded.map(|(round, counts)| ListRow::Round(heading(*round), Some(*counts))));
+  rows.extend(unheaded.map(ran_row));
   rows
 }
 
@@ -438,6 +450,7 @@ pub(crate) fn rows_list(state: &ListState, rows: Rc<Vec<ListRow>>, draw: impl Fn
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
+  use crate::fixtures::ran;
 
   const WIDTHS: Widths = Widths { window: 1280., list: 1280. };
 
@@ -581,7 +594,7 @@ pub(crate) mod tests {
       steps: (1..=findings).map(finding).collect(),
       mark: None,
       running: false,
-      tokens: Vec::new(),
+      runs: Vec::new(),
       milestone: None,
     }
   }
@@ -749,27 +762,28 @@ pub(crate) mod tests {
   }
 
   #[test]
-  fn a_round_that_reported_tokens_but_kept_no_findings_gets_its_own_heading() {
+  fn a_round_names_its_reviewer_and_its_second_one_under_a_heading_of_its_own() {
     let mut clean = parse::chapter_line(Label::Passed, "1", String::from("Review it"), 1).expect("a line");
-    clean.tokens = vec![(1, (6_000, 1_200_000))];
+    clean.runs = vec![ran(1, "reviewer", (6_000, 1_200_000), Some("one"))];
     let mut later = parse::chapter_line(Label::Passed, "2", String::from("Review again"), 3).expect("a line");
     later.steps = vec![Step {
       label: StepLabel::Round,
       title: String::from("round 2"),
     }];
-    later.tokens = vec![(1, (1, 2)), (2, (3, 4)), (3, (5, 6))];
+    let two = ["reviewer", "second-opinion"].map(|agent| ran(2, agent, (3, 4), Some("two")));
+    later.runs = [&[ran(1, "reviewer", (1, 2), None)], two.as_slice(), &[ran(3, "reviewer", (5, 6), Some("one"))]].concat();
 
-    let rounds = |chapter: &ChapterLine| -> Vec<(String, Option<(u64, u64)>)> {
+    let rounds = |chapter: &ChapterLine| -> Vec<(String, Option<Ran>)> {
       let round = |row: ListRow| match row {
-        ListRow::Round(step, tokens) => Some((step.title, tokens)),
+        ListRow::Round(step, ran) => Some((step.title, ran)),
         _ => None,
       };
       details(chapter).into_iter().filter_map(round).collect()
     };
 
-    assert_eq!(rounds(&clean), vec![(String::from("round 1"), Some((6_000, 1_200_000)))]);
-    let expected = vec![(String::from("round 1"), Some((1, 2))), (String::from("round 2"), Some((3, 4))), (String::from("round 3"), Some((5, 6)))];
-    assert_eq!(rounds(&later), expected);
+    let headed = |titles: &[&str], runs: &[Ran]| -> Vec<(String, Option<Ran>)> { titles.iter().map(|title| String::from(*title)).zip(runs.iter().cloned().map(Some)).collect() };
+    assert_eq!(rounds(&clean), headed(&["round 1"], &clean.runs));
+    assert_eq!(rounds(&later), headed(&["round 1", "round 2", "second opinion", "round 3"], &later.runs));
   }
 
   #[test]

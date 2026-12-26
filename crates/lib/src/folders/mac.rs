@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// FSEvents tells of every change alike, and never that a file was closed.
 pub const ANY: u32 = 0;
@@ -62,6 +62,21 @@ unsafe extern "C" {
   fn dispatch_release(queue: Ref);
 }
 
+/// A Core Foundation value of ours, released once it is dropped.
+struct Held(Ref);
+
+impl Held {
+  fn try_new(value: Ref) -> io::Result<Held> {
+    made(value).map(Held)
+  }
+}
+
+impl Drop for Held {
+  fn drop(&mut self) {
+    unsafe { CFRelease(self.0) };
+  }
+}
+
 struct Told {
   watch: i32,
   folder: PathBuf,
@@ -75,6 +90,7 @@ struct Stream {
   stream: Ref,
   told: *mut Told,
 }
+
 /// Whether `CLOSED` tells of a file that was closed. Where it does not, look again more often.
 pub const TELLS_CLOSED: bool = false;
 
@@ -97,21 +113,19 @@ impl AsRawFd for Folders {
 }
 
 impl Folders {
-  pub fn new() -> io::Result<Folders> {
+  pub fn try_new() -> io::Result<Folders> {
     let mut ends = [0; 2];
-    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
-      return Err(io::Error::last_os_error());
+    done(unsafe { libc::pipe(ends.as_mut_ptr()) })?;
+    let [woken, wake] = ends.map(|end| unsafe { OwnedFd::from_raw_fd(end) });
+    for end in [&woken, &wake] {
+      done(unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) })?;
+      done(unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) })?;
     }
-    let [woken, wake] = ends.map(|end| unsafe {
-      libc::fcntl(end, libc::F_SETFD, libc::FD_CLOEXEC);
-      libc::fcntl(end, libc::F_SETFL, libc::O_NONBLOCK);
-      OwnedFd::from_raw_fd(end)
-    });
     Ok(Folders {
       woken,
       wake,
       heard: Arc::default(),
-      queue: unsafe { dispatch_queue_create(c"saga.folders".as_ptr(), null_mut()) },
+      queue: made(unsafe { dispatch_queue_create(c"saga.folders".as_ptr(), null_mut()) })?,
       streams: HashMap::new(),
       next: 0,
     })
@@ -134,34 +148,25 @@ impl Folders {
       wake: self.wake.as_raw_fd(),
       since: unsafe { FSEventsGetCurrentEventId() },
     }));
-    let context = Context {
-      version: 0,
-      info: told.cast(),
-      retain: null(),
-      release: null(),
-      describe: null(),
-    };
-    let (stream, started) = unsafe {
-      let name = CFStringCreateWithFileSystemRepresentation(null_mut(), path.as_ptr());
-      let paths = CFArrayCreate(null_mut(), &name, 1, &raw const kCFTypeArrayCallBacks);
-      let stream = FSEventStreamCreate(null_mut(), tell, &context, paths, SINCE_NOW, LATENCY, CREATE);
-      CFRelease(paths);
-      CFRelease(name);
-      FSEventStreamSetDispatchQueue(stream, self.queue);
-      (stream, FSEventStreamStart(stream) != 0)
-    };
-    self.streams.insert(self.next, Stream { stream, told });
-    if started {
-      return Ok(self.next);
+    let stream = stream(&path, told).inspect_err(|_| drop(unsafe { Box::from_raw(told) }))?;
+    unsafe { FSEventStreamSetDispatchQueue(stream, self.queue) };
+    let placed = Stream { stream, told };
+    if unsafe { FSEventStreamStart(stream) } == 0 {
+      self.free(placed);
+      return Err(io::Error::other("FSEvents did not start"));
     }
-    self.remove(self.next);
-    Err(io::Error::other("FSEvents did not start"))
+    self.streams.insert(self.next, placed);
+    Ok(self.next)
   }
 
   pub fn remove(&mut self, watch: i32) {
-    let Some(Stream { stream, told }) = self.streams.remove(&watch) else { return };
+    let Some(placed) = self.streams.remove(&watch) else { return };
+    unsafe { FSEventStreamStop(placed.stream) };
+    self.free(placed);
+  }
+
+  fn free(&self, Stream { stream, told }: Stream) {
     unsafe {
-      FSEventStreamStop(stream);
       FSEventStreamInvalidate(stream);
       FSEventStreamRelease(stream);
       dispatch_sync_f(self.queue, null_mut(), settled);
@@ -171,7 +176,7 @@ impl Folders {
 
   pub fn drain(&mut self) -> Vec<Event> {
     while read(self.as_raw_fd(), &mut [0; 256]).is_some() {}
-    let heard = std::mem::take(&mut *self.heard.lock().unwrap_or_else(PoisonError::into_inner));
+    let heard = std::mem::take(&mut *self.heard.lock().expect("a change was only half told"));
     for event in &heard {
       if let Event::Lost(watch) = event {
         self.remove(*watch);
@@ -183,11 +188,34 @@ impl Folders {
 
 impl Drop for Folders {
   fn drop(&mut self) {
-    for watch in self.streams.keys().copied().collect::<Vec<i32>>() {
+    let watches: Vec<i32> = self.streams.keys().copied().collect();
+    for watch in watches {
       self.remove(watch);
     }
     unsafe { dispatch_release(self.queue) };
   }
+}
+
+/// What a call of the system's made, or an error when it made nothing.
+fn made(value: Ref) -> io::Result<Ref> {
+  Some(value).filter(|value| !value.is_null()).ok_or_else(|| io::Error::other("macOS could not make what a watch needs"))
+}
+
+fn done(answer: i32) -> io::Result<()> {
+  Some(()).filter(|()| answer != -1).ok_or_else(io::Error::last_os_error)
+}
+
+fn stream(path: &CStr, told: *mut Told) -> io::Result<Ref> {
+  let context = Context {
+    version: 0,
+    info: told.cast(),
+    retain: null(),
+    release: null(),
+    describe: null(),
+  };
+  let name = Held::try_new(unsafe { CFStringCreateWithFileSystemRepresentation(null_mut(), path.as_ptr()) })?;
+  let paths = Held::try_new(unsafe { CFArrayCreate(null_mut(), &name.0, 1, &raw const kCFTypeArrayCallBacks) })?;
+  made(unsafe { FSEventStreamCreate(null_mut(), tell, &context, paths.0, SINCE_NOW, LATENCY, CREATE) })
 }
 
 /// Runs last on the queue, so a stream's own call has ended before what it reads is freed.
@@ -205,7 +233,8 @@ extern "C" fn tell(_: Ref, told: Ref, count: usize, paths: *const *const c_char,
   if events.is_empty() {
     return;
   }
-  told.heard.lock().unwrap_or_else(PoisonError::into_inner).extend(events);
+  let Ok(mut heard) = told.heard.lock() else { return };
+  heard.extend(events);
   unsafe { libc::write(told.wake, [1u8].as_ptr().cast(), 1) };
 }
 

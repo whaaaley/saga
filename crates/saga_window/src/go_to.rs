@@ -10,7 +10,7 @@ pub(crate) enum Toward {
 }
 
 pub(crate) fn centered_index(chapters: &[ChapterLine]) -> Option<usize> {
-  let active = chapters.iter().position(|chapter| matches!(chapter.label, Label::Active | Label::Waiting));
+  let active = parse::active_place(chapters);
   let unreached = chapters.iter().position(|chapter| chapter.label == Label::Locked);
   active.or(unreached).or(chapters.len().checked_sub(1))
 }

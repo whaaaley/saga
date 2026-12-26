@@ -80,7 +80,7 @@ These go in the global `config.toml`, under `[saga-window]`. The window reads th
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `sound_command` | `["paplay"]` | the program that plays the window's sounds |
+| `sound_command` | `["paplay"]`, on a Mac `["afplay"]` | the program that plays the window's sounds |
 | `subpixel_text` | `true` | `false` draws text in grayscale |
 | `shortcuts_on_start` | `false` | `true` opens the window with the list of shortcuts shown |
 
@@ -104,7 +104,10 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 ### One window for the same projects
 
 - After checking every project, `saga-window` resolves each to an absolute path and sends them to the window already listening on its socket, then exits 0 without opening another. They go all at once, each ended by a NUL byte, which no path can hold.
-- The `--all` window listens on `$XDG_RUNTIME_DIR/saga-window.sock`. Any other listens on `$XDG_RUNTIME_DIR/saga-window-<hash>.sock`.
+- The sockets are in the folder `$XDG_RUNTIME_DIR` names.
+  A Mac sets no such variable, so there `$TMPDIR` names the folder when it is unset: macOS gives each user one that nobody else can read.
+- The `--all` window listens on `saga-window.sock` in that folder.
+  Any other listens on `saga-window-<hash>.sock`.
 - `<hash>` is sixteen hex digits of FNV-1a over the sorted absolute project paths, each ended by a NUL byte. The same projects in any order reach the same window, while another repository's window opens beside it.
 - The window answers each request with one byte once its projects joined the list, and `saga-window` exits 0 only on that answer.
 - A request closed unanswered or refused, as by a window restarting onto a new build, is sent again until `RESEND_FOR`, in `crates/saga_format/src/sockets.rs`, passes. No project sent during a restart is lost.
@@ -112,7 +115,8 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - `saga-window` opens a window only when none answers, and that window then listens on the socket.
 - A socket left by a crashed window refuses the connection, so the new window removes it and listens in its place. It holds the lock file `saga-window.lock` beside the socket meanwhile, so two windows starting together never both listen.
 - Any other file at the socket's path is left alone, and `saga-window` prints why and exits 2.
-- Sharing holds within one `$XDG_RUNTIME_DIR`, so each user's session has its own window. With it unset, every run opens its own window and listens on nothing, since no other folder holds the socket safely.
+- Sharing holds within one such folder, so each user's session has its own window.
+  With no folder named, by `$XDG_RUNTIME_DIR` or on a Mac by `$TMPDIR` either, every run opens its own window and listens on nothing, since no other folder holds the socket safely.
 
 ### Adding to the window used last
 
@@ -121,7 +125,8 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - The window is not brought to the front: a program on Wayland can't raise another program's window.
 - A project the window already watches is not added twice.
 - An added project stays until the window closes, also when the window restarts onto a new build. It then listens on the socket it had before, passed to the new build as `--socket <path>`, so `saga window` in the project it was opened on still finds it.
-- Every window dates the lock file beside its socket when it starts to listen and each time it gets the focus. `-a` tries the sockets in `$XDG_RUNTIME_DIR` from the newest date to the oldest, and one a closed window left refuses at once.
+- Every window dates the lock file beside its socket when it starts to listen and each time it gets the focus.
+  `-a` tries the sockets in that folder from the newest date to the oldest, and one a closed window left refuses at once.
 - With no window to answer, `-a` opens one on its projects, as `saga window` does without it.
 - `-C <dir>` names a project beside `-a` as it does without it.
 - `-a` beside `--all`, `--tab`, `--show` or `--preview` exits 2 with the usage.
@@ -145,7 +150,7 @@ A picture named `.saga/design/<name>.png` is the design that part was built to.
 - A read runs `saga status --list` in the project, then `saga status --steps --saga <name>` and `saga status --saga <name>` for each saga listed. It runs off the window's own thread, and the window draws what they print.
 - Several projects are each read on a thread of their own at once. Each project's tabs are drawn as soon as its own read ends, so a slow project never holds back another's.
 
-It watches, through one inotify descriptor read by one thread:
+It watches through one inotify descriptor, or on a Mac through one FSEvents stream for each folder, all of them read by one thread:
 
 - for each project, `.saga/`, `.saga/state/`, `.saga/history/` and `.saga/agents/`;
 - for each project, its unlock folder, where saga and other tools put their requests to the user, as [Requests](sagas.md#requests) states;
@@ -171,6 +176,7 @@ It parses only these lines:
 - `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused`, `held` or `complete`, a space, and `run <id>`.
 - `saga status --worked`: a line for each saga at `agent` or `held`, as [`--worked`](commands.md#--worked) states.
 - `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
+- `saga status --days`: what the project's sagas have done and when, as [`--days`](commands.md#--days) states.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
   - Each step is two spaces, its label `passed`, `active`, `locked` or `skipped` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
   - The fix, `stop` and `asks` lines come under the active step, and `    reason   <reason>` under a skipped one.
@@ -201,7 +207,7 @@ These flags of `saga status` print what the window draws from.
 
 - It prints nothing for a step with no kept run, as one that ran before saga kept each step's runs.
 - An `<n>` that names no step of the saga exits 2 with `no step <n> in <saga>`.
-- saga keeps each step's runs apart in `.saga/agents/<saga>/<entry>-<place>.log`, the step's entry id and its place in that entry. A further run of the step is appended, as the saga's log appends one.
+- Saga keeps each step's runs apart in `.saga/agents/<saga>/<entry>-<place>.log`, the step's entry id and its place in that entry. A further run of the step is appended, as the saga's log appends one.
 - A step's runs therefore outlive the next step's run and a restart, and follow the step when steps are added or moved. `end` removes them with the saga's state.
 
 `saga status --saga <name> --events-after <run>:<seq>` prints each event of run `<run>` numbered above `<seq>`:
@@ -231,6 +237,8 @@ Each command records the events it causes in `.saga/history/<name>.log`, one lin
 | `Paused at step <n>` | `saga stop`, once the pause takes hold |
 | `Stopped by the user at step <n>` | `saga stop --hold`, once the stop takes hold |
 | `Resumed at step <n>` | the `saga go` that lifts the pause, or a `saga resume` |
+| `Went on to step <m> while step <n> waits for the user` | a run [going on past a question](sagas.md#going-on-past-a-question) |
+| `Answered by the user: accepted step <n>` or `rejected step <n>: <reason>` | an answer to such a question, kept until the entry that went on has ended |
 | `Saga complete` | any command that completes the saga |
 | `Saga restarted: <name>` | any `start` that replaces a started saga of that name: `--force` over one not complete, or a plain `start` over a complete one |
 
@@ -292,6 +300,8 @@ How a line reads:
 - The top reads `Log`, and at its right `today: <n> chapters, <m> steps done`. Milestones are not counted. One is written `1 chapter` or `1 step`.
 - New lines come in on top. A log scrolled down keeps the lines it shows where they are.
 
+The list begins with [the grid of days](#the-grid-of-days), which scrolls away with it.
+
 A click on a line:
 
 - It shows that saga's tab, opening it again when it was closed, with the line's step in view. A chapter's or milestone's line goes to its last step, and `Saga complete` to the saga's last step.
@@ -299,13 +309,34 @@ A click on a line:
 
 In a window under 720 pixels wide each entry takes two lines, with the time, mark and saga's name on the first and the text at full width on the second. The side margins shrink too.
 
+### The grid of days
+
+At the top of the log, under its heading, stands one square for each day, as `.saga/design/grid-year-wide.png` draws. It shows at a glance when work got done.
+
+- Each column is a week, from Sunday at the top to Saturday, with the months' names above. A wide window shows 53 weeks, and a small one about half a year.
+- A day's square has one of four shades of blue, each a quarter of the busiest day there ever was. A day with nothing done has the gray of a track, and a day still to come has no square.
+- Four buttons pick what is counted, each with its total: `Steps passed`, `Chapters passed`, `Commits` and `Sagas completed`. The window opens on steps.
+- It counts every project the window reads, ended sagas included, by the computer's own time zone. The window reads a project with [`saga status --days`](commands.md#--days) on its first read, and again each time one of its sagas gets a line in the log.
+- Commits are counted in each repository `.saga/repos` names, or without that list in the project's own. A commit in several folders of one repository counts once.
+
+`Year` and `Week`, at the end of the buttons' row, switch between the days and the hours. A window opens on `Year`.
+
+- `Week` shows this week, one row for each day and one square for each hour, as `.saga/design/grid-week-wide.png` draws. The squares keep their size, and the log below stays where it is. The dates of the week stand beside the switch.
+- A click on a day in the year opens that day's week.
+- An hour's shade is a quarter of the busiest hour there ever was, so two weeks compare.
+- A click on an hour moves the log to that hour's newest line. An hour the log has no line for takes no click, as when its saga has ended.
+
+Pointing at a square shows its day, or its day and hour, with its count and the four projects that did the most. `3 more` and a number sum the rest. For commits it also says that those made by hand count, since saga cannot tell who made one.
+
+In a small window the buttons wrap onto a second line, the switch goes below them, and the squares shrink until a day's 24 hours fit.
+
 ### Who works on a saga
 
 The saga's tab under its name, its newest line in the log at the right, and the status bar at the left all say the same words for where it stands:
 
 | Words | The tab's icon | When |
 | --- | --- | --- |
-| `Checking step <n>`, `Reviewing step <n>` or `Building step <n>` | a spinner | saga runs that gate. With no `running:` line, or `running: when`, it reads `On step <n>` |
+| `Checking step <n>`, `Reviewing step <n>` or `Building step <n>` | a spinner | Saga runs that gate. With no `running:` line, or `running: when`, it reads `On step <n>` |
 | `Working on step <n>, 2m ago` | a robot in blue, still | the step is the agent's and its `<until>` in `saga status --worked` is still ahead. The time is since its `<at>`, and reads `just now` under a minute |
 | `Quiet for 3h` | a robot, muted | that `<until>` has passed. The time is since its `<at>` |
 | `On step <n>` | a robot, muted | the step is the agent's and no time for it has been read |
@@ -314,6 +345,7 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 | `Stopped by you, 5m ago` | two upright bars, muted | you stopped it. Nothing about it is amber or red, since it neither asks nor is stuck |
 
 - The words are muted at all three places and in every state. The icon and the tab's fill carry the color.
+- While a saga goes on past a question, its tab reads `Waits for you` and pulses, and its question can be answered as at any other time. The step stays amber in the list, and the active step is the one the agent works on. The band's last row, `meanwhile`, names the question. Once you have answered, it reads `step <n> was accepted, taken up once this chapter ends`, or `was rejected`, and the tab tells of the agent again.
 - A log line that already begins with those words doesn't end in them too.
 - A complete saga, a preview and one the window can't read have no such words. A tab with a bell keeps its bell.
 - The words are looked at once a second. The tab bar is drawn again for them only when a tab's own words changed, so most seconds draw no tab.
@@ -362,7 +394,7 @@ Beside the state stands one button, which stops the saga or lets it go on:
 | Button | When | A press |
 | --- | --- | --- |
 | `Stop` | the saga goes and no gate runs | stops it at once |
-| `Stop after this check`, `review` or `build` | saga runs that gate | lets the gate finish, then stops |
+| `Stop after this check`, `review` or `build` | Saga runs that gate | lets the gate finish, then stops |
 | `Stopping after this check`, `review` or `build` | you pressed that | takes the stop back |
 | `Resume` | you stopped it, or `saga stop` paused it | lets it go on, and wakes its agent |
 
@@ -526,7 +558,7 @@ What it shows:
 - A review's JSON answer is never shown as printed. A reject lists the findings the reviewer gave, the worst harm first and numbered in that order: the place, then the problem ending `(harm: <harm>)`. A finding the answer gives no harm, which saga refuses, shows its problem alone.
 - The newest line stays in view as lines arrive. Scrolling up holds the user's place, and scrolling back to the bottom follows the newest line again.
 - Once the run ends its lines stay until the next builder or reviewer run of that saga replaces them. A footer reads `Run ended: <outcome>. Kept until the next agent run.`, or `Run ended. Kept until the next agent run.` when the output names no outcome. It sits above the status bar and is as tall, both `FOOT_HEIGHT` in `crates/saga_window/src/style.rs`.
-- The footer's right end reads `Reviewer <model>`, as `.saga/design/reviewer-model.png` draws. It is the model of the newest review in the log that [named one](gates.md#the-model), the runs of the chapter's earlier steps included, so it stays while a check or the next review runs. When none has, the footer holds only its text.
+- The footer's right end reads `Reviewer <model>`, as `.saga/design/reviewer-model.png` draws. It is the model of the newest review in the log, as that review [named it](gates.md#the-model), or `unknown` once it has ended and named none. The runs of the chapter's earlier steps count too, so the name stays while a check runs, or the next review until that names its own. With no review in the log the footer holds only its text.
   - A builder's model and a second opinion's are never shown there.
   - The name takes at most two thirds of the footer. The text at its left gives way first, and each fades out where it is cut.
 - A line that names a model is never drawn, whichever agent printed it.
@@ -633,7 +665,7 @@ The issues sidebar at the window's left shows the shown project's backlog, as `.
 - It lists in-progress issues under `ACTIVE` and open ones under `NEXT`, and leaves closed ones out, as `.saga/design/issues-states.png` draws. Each group is sorted by priority, an issue with none after those with one, then by id. A group with no issue is left out.
 - Each issue shows its state icon at the step icons' size: a blue spinner for `in_progress`, a muted open circle for `open`, or a muted lock for an open issue any of whose `deps` is not closed.
 - Its title follows, in the text color or muted when locked. Under it come its id, `P<n>` when it has a priority, and its labels joined by `, ` when it has any, muted and joined by a muted ` / `.
-- A click on an issue with a `link` opens it with `xdg-open`, its arguments passed directly, never through a shell.
+- A click on an issue with a `link` opens it with `xdg-open`, on a Mac with `open`, its arguments passed directly, never through a shell.
 - When `saga issues` prints `issues off`, the sidebar lists no issue for that project, its button and Ctrl+B working as on any project.
 - A read that exits 2 keeps the backlog last read and shows the command's first line of stderr above it.
 
@@ -657,7 +689,7 @@ Other tools can ask for an Accept or Reject in the same window, as [Requests](sa
 - Accept and Reject run that tool's `accept` or `reject`. The tool's first output line shows when it exits non-zero.
 - Each strip line, stopped row and sign-off dialog is bound to the tool, project and request id it shows. Its buttons answer that request alone, and a dialog stays bound to its request while the strip below it changes.
 
-saga's own sign-off never shows there, only on its step's row.
+Saga's own sign-off never shows there, only on its step's row.
 
 Several requests of one kind, as `.saga/design/accept-all-strip.png` draws:
 
@@ -762,7 +794,7 @@ A user gate step in a labeled chapter opens the dialog as that chapter's sign-of
 | `Screenshot`, `Design` | the newest file in `.saga/screens/` and in `.saga/design/` written since the project's last commit |
 | `On accept` | the title of the step after it, or `the saga is complete` after the last |
 
-Each `Screenshot` or `Design` file is a PNG or JPEG of at most 64 MiB. A click opens a checked copy of it in the temporary folder with `xdg-open`, once the file is still a regular file starting with that format's bytes.
+Each `Screenshot` or `Design` file is a PNG or JPEG of at most 64 MiB. A click opens a checked copy of it in the temporary folder with `xdg-open`, on a Mac with `open`, once the file is still a regular file starting with that format's bytes.
 
 ### Every dialog
 
@@ -816,13 +848,13 @@ A `RAW` toggle at the status bar's right swaps the step list and band for the pl
 - In a window too narrow for a sidebar its button is muted too. A press on it, or its key, then opens the sidebar once the window is wide enough.
 - A project with its run log off, and a preview, show no run log button.
 - It shows the last line of the shown saga's history, so it shows events from while the window was closed. After it comes `just now`, `<n>m ago`, `<n>h ago` or `<n>d ago` from its time. In a narrow window the line fades out where it is cut, and the time and the buttons stay whole. A saga with no history shows `No events yet`.
-- The last event stays while a project shows stderr or `saga not found`.
+- The last event stays while a project shows stderr or `Saga not found`.
 
 ### When something is missing
 
-- The window shows a command's stderr whenever that command exits 2, and `saga not found` when neither the `saga` beside its own executable nor one on the PATH runs.
+- The window shows a command's stderr whenever that command exits 2, and `Saga not found` when neither the `saga` beside its own executable nor one on the PATH runs.
 - Each is centered in place of the header, list and band. The tab bar and status bar stay.
-- On the log, a project that can't be read keeps the lines the log has, and its tab shows its icon for a problem. With no line at all, the log shows the refusal or `saga not found` itself, centered the same way. What keeps the window from running `saga` at all, as on Windows with no WSL, shows in place of the log.
+- On the log, a project that can't be read keeps the lines the log has, and its tab shows its icon for a problem. With no line at all, the log shows the refusal or `Saga not found` itself, centered the same way. What keeps the window from running `saga` at all, as on Windows with no WSL, shows in place of the log.
 - A stderr of more than one line shows its first line centered as the message. The lines after it are one block beneath, left-aligned as the command printed them in the bundled JetBrains Mono, so a parse error's pointer stays under the column it marks.
 
 ### What it remembers
@@ -846,7 +878,7 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 
 | Sound | Plays for | File |
 | --- | --- | --- |
-| saga | `Saga complete` | `saga.wav`, 0.8 seconds, a pickup G into a held C, then E, G and a high C that rings |
+| Saga | `Saga complete` | `saga.wav`, 0.8 seconds, a pickup G into a held C, then E, G and a high C that rings |
 | waiting | `Step <n> waits for the user` | `waiting.wav`, 0.4 seconds, two notes falling E to C played twice, a call for the user |
 | chapter | `Chapter <k> passed` | `chapter.wav`, 0.4 seconds, three quick notes rising C, E and G |
 | step | `Step <n> passed`, `Review rejected on step <n>` or `Findings answered on step <n>` | `step.wav`, 0.2 seconds, one low G |
@@ -854,13 +886,17 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 - A poll plays at most one sound across every run in every project it read, the first of the table's order that applies. Two cues never overlap however many runs or events arrived at once.
 - The sounds are bundled inside `saga-window` from `crates/saga_window/assets/sounds/`. All are soft sine notes from C major played one after another, never two at once, which `scripts/dev/sounds` writes with sox.
 - Each plays by running the `sound_command` of the global `config.toml`'s top-level `[saga-window]` table, with the sound's WAV bytes on its standard input, writing no file, off the window's thread.
-- `sound_command` is a list of strings as `sound_command = ["paplay"]`, the player first and its arguments after, run directly, never through a shell. [Recommended config](config.md#recommended-config) shows players for other systems.
+  Only `["afplay"]` on a Mac is different, since it reads no input: each sound is written to a new file in the temporary folder, passed as the last argument and removed once it has played.
+- `sound_command` is a list of strings, as `sound_command = ["paplay"]`, the player first and its arguments after, run directly, never through a shell.
+  [Recommended config](config.md#recommended-config) shows players for other systems.
 - A player that is missing or fails plays nothing and changes nothing else.
 
 ### Settings, exactly
 
 - The window reads `sound_command`, `subpixel_text` and `shortcuts_on_start` itself from the top-level `[saga-window]` of the global `config.toml`, once as it opens and before any project is read. A change shows at its next start.
-- With no file or no `sound_command` it runs `paplay`. One that is not a nonempty list of nonempty strings runs `paplay` too, and adds one line to stderr starting `warning: ` naming the file. A `config.toml` that is not valid TOML plays through `paplay` as well.
+- With no file or no `sound_command` it runs `paplay`, on a Mac `afplay`.
+  One that is not a nonempty list of nonempty strings runs that player too, and adds one line to stderr starting `warning: ` naming the file.
+  A `config.toml` that is not valid TOML plays through it as well.
 - A `subpixel_text` other than `true` or `false` keeps the platform's smoothing and adds one line to stderr: `warning: subpixel_text in <path> is not true or false; text keeps the platform's smoothing`.
 - A `shortcuts_on_start` other than `true` or `false` opens the window without the dialog and prints `warning: shortcuts_on_start in <path> is not true or false; the window opens without the shortcuts` on stderr.
 - So a typo never stops the window, while every saga command reading the config refuses it, as [Features](config.md#features) states.

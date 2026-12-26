@@ -15,7 +15,7 @@ container=${CONTAINER:-docker}
   apt-get install -qq -y build-essential ca-certificates curl pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev > /dev/null
   curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
   . "$HOME/.cargo/env"
-  scripts/ci/build-archive.sh'
+  scripts/ci/build-archive.sh saga-linux-x86_64'
 
 for release in debian:12-slim debian:stable-slim; do
   "$container" run --rm --env SAGA_VERSION --volume "$PWD/saga-linux-x86_64.tar.gz:/saga.tar.gz:ro" "$release" bash -euc '

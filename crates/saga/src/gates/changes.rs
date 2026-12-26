@@ -57,6 +57,13 @@ pub(crate) fn last_edit(folder: &Path) -> anyhow::Result<Option<SystemTime>> {
   Ok(times.max())
 }
 
+/// A line for each commit since `since`, in epoch seconds: when its author made it, who, and its subject.
+pub(crate) fn authored(folder: &Path, since: u64) -> anyhow::Result<String> {
+  let since = format!("--since=@{}", since);
+  let found = git(folder, &["log", "--exclude=refs/stash", "--all", "--no-merges", &since, "--format=%at %ae %s"], &[], None)?;
+  Ok(String::from_utf8_lossy(&found).into_owned())
+}
+
 fn parse(text: &str) -> Vec<Repo> {
   let lines = text.lines().filter_map(|line| {
     let mut words = line.split_whitespace();

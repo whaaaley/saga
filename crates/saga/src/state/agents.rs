@@ -58,6 +58,18 @@ struct Session {
   begun: bool,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelLine {
+  model: String,
+}
+
+fn model_line(text: &str) -> Option<String> {
+  let named = serde_json::from_str::<ModelLine>(text).ok()?.model;
+  let words: Vec<&str> = named.split_whitespace().collect();
+  (!words.is_empty()).then(|| words.join(" "))
+}
+
 fn session_line(text: &str) -> Option<Session> {
   let words: Vec<&str> = text.trim_end().strip_prefix("session: ")?.split(' ').collect();
   let (id, turn) = match words[..] {
@@ -121,16 +133,74 @@ fn spent_since(session: &Session, total: Counts) -> std::io::Result<Option<Count
   Ok(last.and_then(since))
 }
 
-pub(crate) type Count = (String, usize, usize, u64, u64);
+pub(crate) const REVIEWER: &str = "reviewer";
 
-pub(crate) fn tokens(name: &str) -> Vec<Count> {
-  let text = fs::read_to_string(tokens_path(name)).unwrap_or_default();
-  let read = |line: &str| {
-    let mut parts = line.split(' ');
-    let entry = String::from(parts.next()?);
-    Some((entry, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+pub(crate) const SECOND_OPINION: &str = "second-opinion";
+
+#[derive(Clone, PartialEq)]
+struct Run {
+  entry: String,
+  inner: usize,
+  round: usize,
+  agent: String,
+}
+
+/// What an agent's runs in one round of a step spent, and the model it said it is.
+pub(crate) struct Spent {
+  run: Run,
+  pub(crate) new: u64,
+  pub(crate) cached: u64,
+  pub(crate) model: Option<String>,
+}
+
+impl Spent {
+  pub(crate) fn place(&self) -> (&str, usize) {
+    (&self.run.entry, self.run.inner)
+  }
+
+  pub(crate) fn round(&self) -> usize {
+    self.run.round
+  }
+
+  pub(crate) fn agent(&self) -> &str {
+    &self.run.agent
+  }
+
+  pub(crate) fn said_nothing(&self) -> bool {
+    self.model.is_none() && self.new + self.cached == 0
+  }
+
+  fn line(&self) -> String {
+    let Run { entry, inner, round, agent } = &self.run;
+    let model = self.model.as_ref().map_or_else(String::new, |model| format!(" {}", model));
+    format!("{} {} {} {} {} {}{}\n", entry, inner, round, agent, self.new, self.cached, model)
+  }
+}
+
+fn spent(line: &str) -> Option<Spent> {
+  let words: Vec<&str> = line.splitn(7, ' ').collect();
+  let (place, agent, counts, model) = match words[..] {
+    [entry, inner, round, new, cached] => ((entry, inner, round), REVIEWER, [new, cached], None),
+    [entry, inner, round, agent, new, cached] => ((entry, inner, round), agent, [new, cached], None),
+    [entry, inner, round, agent, new, cached, model] => ((entry, inner, round), agent, [new, cached], Some(String::from(model))),
+    _ => return None,
   };
-  text.lines().filter_map(read).collect()
+  let run = Run {
+    entry: String::from(place.0),
+    inner: place.1.parse().ok()?,
+    round: place.2.parse().ok()?,
+    agent: String::from(agent),
+  };
+  Some(Spent {
+    run,
+    new: counts[0].parse().ok()?,
+    cached: counts[1].parse().ok()?,
+    model,
+  })
+}
+
+pub(crate) fn runs(name: &str) -> Vec<Spent> {
+  fs::read_to_string(tokens_path(name)).unwrap_or_default().lines().filter_map(spent).collect()
 }
 
 fn locked(path: &Path) -> std::io::Result<fs::File> {
@@ -139,22 +209,33 @@ fn locked(path: &Path) -> std::io::Result<fs::File> {
   Ok(file)
 }
 
-fn add_tokens(name: &str, (entry, inner): &(String, usize), round: usize, new: u64, cached: u64) -> std::io::Result<()> {
+fn add_run(name: &str, run: &Run, tokens: Counts, model: Option<String>) -> std::io::Result<()> {
   let _held = locked(&tokens_path(name).with_extension("tokens.lock"))?;
-  let mut counts = tokens(name);
-  match counts.iter_mut().find(|count| &count.0 == entry && count.1 == *inner && count.2 == round) {
-    Some(count) => {
-      count.3 += new;
-      count.4 += cached;
+  let mut runs = runs(name);
+  match runs.iter_mut().find(|had| had.run == *run) {
+    Some(had) => {
+      had.new += tokens.new;
+      had.cached += tokens.cached;
+      had.model = model.or(had.model.take());
     }
-    None => counts.push((entry.clone(), *inner, round, new, cached)),
+    None => runs.push(Spent {
+      run: run.clone(),
+      new: tokens.new,
+      cached: tokens.cached,
+      model,
+    }),
   }
-  let lines: Vec<String> = counts.iter().map(|(entry, inner, round, new, cached)| format!("{} {} {} {} {}\n", entry, inner, round, new, cached)).collect();
-  fs::write(tokens_path(name), lines.concat())
+  fs::write(tokens_path(name), runs.iter().map(Spent::line).collect::<String>())
 }
 
 pub(crate) fn now_millis() -> u64 {
   std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
+}
+
+fn uncounted(kept: std::io::Result<()>) {
+  if let Err(error) = kept {
+    warn::warn(format!("cannot write the token counts in {}: {}", FOLDER, error));
+  }
 }
 
 #[derive(Default)]
@@ -171,7 +252,7 @@ pub(crate) struct Log {
   file: Arc<Mutex<Option<fs::File>>>,
   mask: Option<String>,
   warned: Arc<AtomicBool>,
-  counted: Option<(String, (String, usize), usize)>,
+  counted: Option<(String, Run)>,
   told: Arc<Mutex<Told>>,
   kept: Option<(PathBuf, PathBuf)>,
   started: Option<u64>,
@@ -216,7 +297,13 @@ impl Log {
     };
     let mut log = Log::over(log_path(name), Some(run_path(name)), file, mask);
     log.kept = place.as_ref().map(|(entry, inner)| (kept_path(name, entry, *inner, "log"), kept_path(name, entry, *inner, "run")));
-    log.counted = place.map(|place| (String::from(name), place, round));
+    log.counted = place.map(|(entry, inner)| {
+      let agent = String::from(agent);
+      (String::from(name), Run { entry, inner, round, agent })
+    });
+    if let Some((name, run)) = log.counted.as_ref().filter(|_| [REVIEWER, SECOND_OPINION].contains(&agent)) {
+      uncounted(add_run(name, run, Counts::default(), None));
+    }
     log.started = Some(started);
     log.scored = Arc::new(Mutex::new(Some((String::from(agent), step))));
     log
@@ -256,17 +343,18 @@ impl Log {
     };
     let Ok(mut file) = self.file.lock() else { return None };
     let file = file.as_mut()?;
-    if let Some(counted) = &self.counted
-      && let Err(error) = self.count(counted, &text)
-    {
-      warn::warn(format!("cannot write the token counts in {}: {}", FOLDER, error));
+    if let Some(counted) = &self.counted {
+      uncounted(self.count(counted, &text));
     }
     let error = writeln!(file, "{}", text.trim_end_matches('\r')).err()?;
     let first = !self.warned.swap(true, Ordering::SeqCst);
     first.then(|| format!("cannot write {}: {}", self.path.display(), error))
   }
 
-  fn count(&self, (name, place, round): &(String, (String, usize), usize), text: &str) -> std::io::Result<()> {
+  fn count(&self, (name, run): &(String, Run), text: &str) -> std::io::Result<()> {
+    if let Some(model) = model_line(text) {
+      return add_run(name, run, Counts::default(), Some(model));
+    }
     let Ok(mut told) = self.told.lock() else { return Ok(()) };
     if let Some(session) = session_line(text) {
       told.session = Some(session);
@@ -284,7 +372,7 @@ impl Log {
       output: sum.output + spent.output,
       calls: sum.calls + spent.calls,
     };
-    add_tokens(name, place, *round, spent.new, spent.cached)
+    add_run(name, run, spent, None)
   }
 
   pub(crate) fn follow<R: std::io::Read + Send + 'static>(&self, mut stream: R, into: Option<Arc<Mutex<Vec<u8>>>>) -> std::thread::JoinHandle<()> {
@@ -434,7 +522,7 @@ fn state_line(record_path: &Path, log: &Path) -> String {
     let outcome = field(&record, "outcome").unwrap_or_default();
     return format!("ended {} {} {}", started, ended, outcome).trim_end().to_string();
   }
-  let alive = field(&record, "pid").and_then(|pid| pid.parse().ok()).is_some_and(|pid| lib::process::start_time(pid).is_some());
+  let alive = field(&record, "pid").and_then(|pid| pid.parse().ok()).is_some_and(lib::process::exists);
   if alive {
     return format!("running {}", started);
   }

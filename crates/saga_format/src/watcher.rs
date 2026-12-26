@@ -39,7 +39,7 @@ impl std::os::fd::AsRawFd for Watcher {
 impl Watcher {
   pub fn new() -> std::io::Result<Watcher> {
     Ok(Watcher {
-      folders: Folders::new()?,
+      folders: Folders::try_new()?,
       wanted: Vec::new(),
       watches: HashMap::new(),
       pending: Vec::new(),
@@ -327,6 +327,7 @@ mod tests {
     assert_eq!(watcher.wait(std::time::Duration::from_millis(300)), Vec::<PathBuf>::new());
   }
 
+  /// Only inotify tells of nothing from before the watch. FSEvents may still tell of the change made just before it, so a second read may follow.
   #[cfg(target_os = "linux")]
   #[test]
   fn a_new_watch_reads_its_project_once_for_a_change_made_before_it_was_placed() {
@@ -382,6 +383,7 @@ mod tests {
     assert_eq!(armed_at(Path::new("/a/b/c"), &|path| path == Path::new("/a")), PathBuf::from("/a"));
   }
 
+  /// Only Linux says how many changes its queue holds, so no test on a Mac can overrun one for certain.
   #[cfg(target_os = "linux")]
   #[test]
   fn more_changes_than_the_queue_holds_read_every_project() {

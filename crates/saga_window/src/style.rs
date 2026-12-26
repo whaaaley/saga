@@ -34,6 +34,11 @@ pub(crate) const DING: u32 = mix(BLUE, 40);
 
 pub(crate) const WAITING: u32 = mix(AMBER, 40);
 
+pub(crate) const DAY_FEW: u32 = mix(BLUE, 30);
+pub(crate) const DAY_SOME: u32 = mix(BLUE, 55);
+pub(crate) const DAY_MANY: u32 = mix(BLUE, 85);
+pub(crate) const DAY_MOST: u32 = 0x5cc6f7;
+
 pub(crate) const GREEN: u32 = 0x34d399;
 
 pub(crate) const RED: u32 = 0xf87171;

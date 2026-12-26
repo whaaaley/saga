@@ -3168,7 +3168,11 @@ by = "user"
       let run = hold_by_failing(&project);
 
       assert_eq!(run.code, 2);
-      assert!(run.text.starts_with("Stuck: stopped at step 1 of 2, for the agent\nstop: stuck: failed 5 times: fixed.txt is not a file\n"), "{}", run.text);
+      assert!(
+        run.text.starts_with("Stuck: stopped at step 1 of 2, for the agent\nstop: stuck: failed 5 times, the last: fixed.txt is not a file\n"),
+        "{}",
+        run.text
+      );
       assert!(status_line(&project, "stuck", 2).starts_with("  locked "));
       assert!(status_line(&project, "stuck", 1).starts_with("  active "));
     }
@@ -3183,7 +3187,7 @@ by = "user"
       let run = hold_by_failing(&project);
 
       assert_eq!(run.code, 2);
-      assert!(run.text.contains("stop: stuck: failed 5 times: exit status: 1, expected 0"), "{}", run.text);
+      assert!(run.text.contains("stop: stuck: failed 5 times, the last: exit status: 1, expected 0"), "{}", run.text);
       assert!(status_line(&project, "stuck", 2).starts_with("  locked "));
     }
 
@@ -3216,7 +3220,7 @@ by = "user"
 
       hold_by_failing(&project);
 
-      let line = format!("\n    stop     stuck: failed {} times: exit status: 1, expected 0", HOLD_AFTER);
+      let line = format!("\n    stop     stuck: failed {} times, the last: exit status: 1, expected 0", HOLD_AFTER);
       assert!(project.saga(&["status", "--steps"]).text.contains(&line), "{}", project.saga(&["status", "--steps"]).text);
     }
 
@@ -3238,7 +3242,11 @@ by = "user"
       let run = project.advance(&[]);
 
       assert_eq!(run.code, 2);
-      assert!(run.text.contains("stop: stuck: failed 5 times: review rejected: quoted.txt:1: the last round (harm: high, rule: it works)\n"), "{}", run.text);
+      assert!(
+        run.text.contains("stop: stuck: failed 5 times, the last: review rejected: quoted.txt:1: the last round (harm: high, rule: it works)\n"),
+        "{}",
+        run.text
+      );
       assert!(status_line(&project, "reviews", 2).starts_with("  locked "));
     }
 
@@ -3590,7 +3598,7 @@ check = { gate = "file_exists", path = "last.txt" }
 
       let run = project.saga(&["status"]);
 
-      assert!(run.text.contains("stop: stuck: failed 5 times: repro.txt is not a file\n"), "{}", run.text);
+      assert!(run.text.contains("stop: stuck: failed 5 times, the last: repro.txt is not a file\n"), "{}", run.text);
     }
 
     #[test]
@@ -5313,7 +5321,7 @@ mod history {
     project.advance(&[]);
 
     let failed = std::iter::repeat_n("Check failed on step 1: done.txt is not a file", HOLD_AFTER + 1);
-    let expected: Vec<_> = failed.chain(["Step 1 is stuck: failed 5 times: done.txt is not a file", "Step 1 passed: Write it"]).collect();
+    let expected: Vec<_> = failed.chain(["Step 1 is stuck: failed 5 times, the last: done.txt is not a file", "Step 1 passed: Write it"]).collect();
     assert_eq!(events(&project, "shown")[..expected.len()], expected);
   }
 
@@ -8462,6 +8470,45 @@ mod lint {
   }
 
   #[test]
+  fn a_chapter_that_goes_on_past_a_question_before_the_commit_is_named() {
+    let step = |id: &str, more: &str, check: &str| format!("\n[[step]]\nid = \"{id}\"\n{more}prompt = \"Work {id}\"\ncheck = {{ {check} }}\n");
+    let commit = r#"gate = "command_succeed", run = 'test -z "$(git status --porcelain)"'"#;
+    let (work, ask) = ("gate = \"command_succeed\", run = \"true\"", "gate = \"user_review\"");
+    let linted = |steps: &[String]| {
+      let project = Project::new();
+      project.write("sagas/plan.toml", &format!("version = 1\nname = \"Plan\"\n{}", steps.concat()));
+      lint(&project, &["plan"])
+    };
+    let before = linted(&[step("a", "", work), step("ask", "", ask), step("land", "", commit), step("docs", "needs = []\n", work)]);
+    let after = linted(&[step("a", "", work), step("early", "", commit), step("ask", "", ask), step("land", "", commit), step("docs", "needs = []\n", work)]);
+    let behind = linted(&[step("a", "", work), step("ask", "", ask), step("land", "", commit), step("docs", "needs = [\"land\"]\n", work)]);
+
+    let warning = "warning: step 4: it goes on while step 2 waits for the user, before the commit at step 3; commit the work before step 2\n";
+    assert_eq!(before.stdout, format!("{}{}", warning, HINT));
+    assert_eq!([after.stdout, behind.stdout], [HINT, HINT]);
+  }
+
+  #[test]
+  fn the_first_question_still_open_with_its_work_uncommitted_is_the_one_named() {
+    let step = |more: &str, check: &str| format!("\n[[step]]\n{more}prompt = \"Work\"\ncheck = {{ {check} }}\n");
+    let commit = r#"gate = "command_succeed", run = 'test -z "$(git status --porcelain)"'"#;
+    let (work, ask) = ("gate = \"command_succeed\", run = \"true\"", "gate = \"user_review\"");
+    let of = |steps: &[String]| format!("version = 1\nname = \"Plan\"\n{}", steps.concat());
+    let (safe, answered) = (Project::new(), Project::new());
+
+    safe.write("sagas/plan.toml", &of(&[step("", commit), step("", ask), step("", work), step("", ask), step("", commit), step("needs = []\n", work)]));
+    let safe = lint(&safe, &["plan"]);
+    answered.write("sagas/plan.toml", &of(&[step("", ask), step("", commit)]));
+    let ran = [&["start", "plan"][..], &["go"], &["accept"]].map(|args| answered.saga(args).code);
+    let longer = answered.read("sagas/plan.toml") + &step("needs = []\n", work);
+    answered.write("sagas/plan.toml", &longer);
+    let answered = lint(&answered, &["plan"]);
+
+    let warning = "warning: step 6: it goes on while step 4 waits for the user, before the commit at step 5; commit the work before step 4\n";
+    assert_eq!([safe.stdout, answered.stdout], [format!("{warning}{HINT}"), String::from(HINT)], "{ran:?}");
+  }
+
+  #[test]
   fn a_held_step_is_still_linted() {
     let project = Project::new();
     project.write("sagas/one.toml", &one_step(r#"{ gate = "file_exists", path = "PLAN.md" }"#));
@@ -9408,7 +9455,7 @@ mod token_counts {
     project.advance(&[]);
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
-    assert_eq!(run.text, "2 1 1500 20000\n2 2 2500 80000\n");
+    assert_eq!(run.text, "2 1 reviewer 1500 20000 unknown\n2 2 reviewer 2500 80000 unknown\n");
   }
 
   fn run_ends(project: &Project) -> Vec<String> {
@@ -9424,7 +9471,7 @@ mod token_counts {
 
     let spent = rounds_spent(&project, &[String::from(first), so_far("a1", 1571, 9472), so_far("a1", 1590, 20512)]);
 
-    assert_eq!(spent, "2 1 1000 20000\n2 3 19 11040\n");
+    assert_eq!(spent, "2 1 reviewer 1000 20000 unknown\n2 2 reviewer 0 0 unknown\n2 3 reviewer 19 11040 unknown\n");
     assert_eq!(run_ends(&project), ["1000 20000 300 4", "0 0 0 0", "19 11040 0 0"]);
   }
 
@@ -9518,7 +9565,7 @@ mod token_counts {
 
     let spent = rounds_spent(&project, &[so_far("a1", 1571, 9472), so_far("a1", 1590, 20512), so_far("a1", 1609, 31568)]);
 
-    assert_eq!(spent, "2 2 19 11040\n2 3 19 11056\n");
+    assert_eq!(spent, "2 1 reviewer 0 0 unknown\n2 2 reviewer 19 11040 unknown\n2 3 reviewer 19 11056 unknown\n");
   }
 
   #[test]
@@ -9528,7 +9575,7 @@ mod token_counts {
     assert_eq!(project.end_yes("plan").code, 0);
     assert_eq!(project.saga(&["start", "plan"]).code, 0);
 
-    assert_eq!(rounds_spent(&project, &[so_far("a1", 1590, 20512)]), "2 1 19 11040\n");
+    assert_eq!(rounds_spent(&project, &[so_far("a1", 1590, 20512)]), "2 1 reviewer 19 11040 unknown\n");
   }
 
   #[test]
@@ -9537,7 +9584,7 @@ mod token_counts {
 
     let spent = rounds_spent(&project, &[so_far("a1", 1571, 9472), so_far("b2", 1600, 9500), so_far("a1", 1590, 20512)]);
 
-    assert_eq!(spent, "2 3 19 11040\n");
+    assert_eq!(spent, "2 1 reviewer 0 0 unknown\n2 2 reviewer 0 0 unknown\n2 3 reviewer 19 11040 unknown\n");
   }
 
   #[test]
@@ -9546,7 +9593,7 @@ mod token_counts {
 
     let spent = rounds_spent(&project, &[so_far("a1", 1571, 9472), so_far("a1", 1560, 9000), so_far("a1", 1579, 20040)]);
 
-    assert_eq!(spent, "2 3 19 11040\n");
+    assert_eq!(spent, "2 1 reviewer 0 0 unknown\n2 2 reviewer 0 0 unknown\n2 3 reviewer 19 11040 unknown\n");
   }
 
   #[test]
@@ -9567,7 +9614,7 @@ mod token_counts {
     let project = reviewing();
     let unnamed = String::from("echo 'tokens so far in this session: 1571 new, 9472 cached'");
 
-    assert_eq!(rounds_spent(&project, &[unnamed]), "");
+    assert_eq!(rounds_spent(&project, &[unnamed]), "2 1 reviewer 0 0 unknown\n");
   }
 
   #[test]
@@ -9579,7 +9626,7 @@ mod token_counts {
 
     assert_eq!(project.advance(&[]).code, 0);
 
-    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 15 150\n");
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 reviewer 15 150 unknown\n");
   }
 
   #[test]
@@ -9590,7 +9637,46 @@ mod token_counts {
     project.write(".answer", "approve");
     project.advance(&[]);
 
-    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 2 7 70\n");
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 reviewer 0 0 unknown\n2 2 reviewer 7 70 unknown\n");
+  }
+
+  #[test]
+  fn each_round_keeps_the_model_its_own_reviewer_named() {
+    let project = reviewing();
+    project.write(".during", r#"echo '{"model": "one  small model"}'"#);
+    project.review("reject\n1. a.rs:1 is wrong");
+    project.write(".during", r#"echo '{"model": " "}'"#);
+    project.review("reject\n1. a.rs:1 is wrong");
+    project.write(".during", r#"echo '{"model": "two"}'; echo '{"tokens": {"new": 7, "cached": 70}}'"#);
+    project.write(".answer", "approve");
+    project.advance(&[]);
+
+    let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
+    assert_eq!(run.text, "2 1 reviewer 0 0 one small model\n2 2 reviewer 0 0 unknown\n2 3 reviewer 7 70 two\n");
+  }
+
+  #[test]
+  fn a_round_kept_before_saga_kept_its_reviewer_names_none() {
+    let project = reviewing();
+    project.write(".during", r#"echo '{"model": "two"}'"#);
+    project.review("reject\n1. a.rs:1 is wrong");
+    let kept = project.read(".saga/agents/plan.tokens");
+    let entry = kept.split(' ').next().unwrap();
+    project.write(".saga/agents/plan.tokens", &format!("{} 0 1 30 40\nno count\n", entry));
+
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 reviewer 30 40 unknown\n");
+  }
+
+  #[test]
+  fn a_round_under_way_is_left_out_until_its_reviewer_has_said_something() {
+    let project = reviewing();
+    let asks = |file: &str| format!("'{}' status --saga plan --tokens > {}", env!("CARGO_BIN_EXE_saga"), file);
+    let names = r#"echo '{"model": "two"}'; i=0; until grep -q ' two$' .saga/agents/plan.tokens || [ $i -gt 100 ]; do sleep 0.05; i=$((i+1)); done"#;
+    project.write(".during", &format!("{}; {}; {}", asks("before"), names, asks("after")));
+
+    project.review("approve");
+
+    assert_eq!((project.read("before").as_str(), project.read("after").as_str()), ("", "2 1 reviewer 0 0 two\n"));
   }
 
   #[test]
@@ -9611,7 +9697,7 @@ mod token_counts {
     project.review("approve");
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
-    assert_eq!((run.code, run.text.as_str()), (0, ""));
+    assert_eq!((run.code, run.text.as_str()), (0, "2 1 reviewer 0 0 unknown\n"));
     let log = project.saga(&["status", "--saga", "plan", "--agent-output"]);
     assert!(malformed.iter().all(|line| log.text.contains(line)), "{}", log.text);
   }
@@ -9641,7 +9727,7 @@ mod token_counts {
     project.review("approve");
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
-    assert_eq!(run.text, "1 1 30 40\n2 1 1 2\n");
+    assert_eq!(run.text, "1 1 reviewer 30 40 unknown\n2 1 reviewer 1 2 unknown\n");
   }
 
   #[test]
@@ -9656,7 +9742,7 @@ mod token_counts {
 
     project.review("approve");
 
-    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 1 4 5\n", "{}", project.read("added.txt"));
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 1 reviewer 4 5 unknown\n", "{}", project.read("added.txt"));
   }
 
   #[test]
@@ -10553,7 +10639,7 @@ mod building {
 
     project.advance(&[]);
 
-    assert_eq!(project.saga(&["status", "--saga", "built", "--tokens"]).text, "1 1 600 7000\n");
+    assert_eq!(project.saga(&["status", "--saga", "built", "--tokens"]).text, "1 1 builder 600 7000 unknown\n2 1 reviewer 0 0 unknown\n");
   }
 
   #[test]
@@ -15305,7 +15391,7 @@ mod editing {
       project.review("reject\n1. a.rs:1 is wrong");
       keep(&project, &[1]);
 
-      assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 1 8 9\n");
+      assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "1 1 reviewer 8 9 unknown\n");
     }
 
     #[test]
@@ -15858,5 +15944,86 @@ mod worked {
     complete.saga(&["go"]);
 
     assert_eq!(complete.saga(&["status", "--worked"]).text, "");
+  }
+}
+
+mod days {
+  use super::*;
+
+  const AT: u64 = 1_766_500_000_000;
+
+  fn git(project: &Project, args: &[&str]) {
+    let mut command = Command::new("git");
+    command.args(["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "init.defaultBranch=main", "-c", "core.hooksPath=none"]);
+    command.args(args).current_dir(&project.root).env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE").env_remove("GIT_WORK_TREE");
+    let run = command.output().unwrap();
+    assert!(run.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&run.stderr));
+  }
+
+  fn commit(project: &Project, subject: &str, seconds: u64) {
+    let author = format!("--date=@{seconds} +0000");
+    git(project, &["commit", "--quiet", "--allow-empty", "-m", subject, &author]);
+  }
+
+  fn logged_each_second(run: u64, at: u64, events: &[&str]) -> String {
+    events.iter().zip(0..).map(|(event, index)| format!("{run} {} {} {event}\n", index + 1, at + index * 1000)).collect()
+  }
+
+  fn days(project: &Project) -> String {
+    let run = project.saga(&["status", "--days"]);
+    assert_eq!(run.code, 0, "{}", run.text);
+    run.text
+  }
+
+  #[test]
+  fn what_started_and_ended_sagas_did_is_listed_by_time() {
+    let project = Project::new();
+    let events = [
+      "Step 1 passed: Write it",
+      "Check failed on step 2: no",
+      "Chapter 1 passed: Export",
+      "Milestone 1 passed: First",
+      "Step 2 waits for the user: sign-off: Show it",
+    ];
+    project.write(".saga/history/plan.log", &logged_each_second(7, AT, &events));
+    project.write(".saga/completed/old-3/history.log", &logged_each_second(3, AT - 60_000, &["Step 9 passed: Ship it (approved for the user)", "Saga complete"]));
+
+    assert_eq!(days(&project), format!("{} step\n{} saga\n{} step\n{} chapter\n", AT - 60_000, AT - 59_000, AT, AT + 2_000));
+  }
+
+  #[test]
+  fn an_event_two_logs_hold_counts_once() {
+    let project = Project::new();
+    let log = logged_each_second(7, AT, &["Step 1 passed: Write it"]);
+    project.write(".saga/history/plan.log", &log);
+    project.write(".saga/completed/plan-7/history.log", &log);
+
+    assert_eq!(days(&project), format!("{AT} step\n"));
+  }
+
+  #[test]
+  fn a_commit_made_while_a_run_passed_steps_is_listed_once_also_after_a_rebase() {
+    let project = Project::new();
+    let steps = ["Step 1 passed: Write it", "Review rejected on step 2: 1. no", "Step 2 passed: Review it", "Check failed on step 3: no"];
+    let spread: String = steps.iter().zip(0..).map(|(event, index)| format!("7 {} {} {event}\n", index + 1, AT + index * 100_000)).collect();
+    project.write(".saga/history/plan.log", &spread);
+    git(&project, &["init", "--quiet"]);
+    let start = AT / 1000;
+    commit(&project, "before the first step", start - 10);
+    commit(&project, "fix: the export", start + 50);
+    git(&project, &["branch", "copy"]);
+    git(&project, &["commit", "--quiet", "--amend", "--no-edit", "--allow-empty"]);
+    commit(&project, "after the last pass", start + 250);
+
+    let commits: Vec<String> = days(&project).lines().filter(|line| line.contains(" commit ")).map(String::from).collect();
+
+    assert_eq!(commits, [format!("{} commit a@example.com fix: the export", (start + 50) * 1000)]);
+  }
+
+  #[test]
+  fn a_project_with_no_history_lists_nothing() {
+    let project = Project::new();
+
+    assert_eq!(days(&project), "");
   }
 }

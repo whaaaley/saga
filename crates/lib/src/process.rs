@@ -27,6 +27,11 @@ pub fn start_time(pid: u32) -> Option<u64> {
   system::start_time(pid)
 }
 
+/// Whether a process has this pid, also one that has ended and is not reaped yet.
+pub fn exists(pid: u32) -> bool {
+  system::exists(pid)
+}
+
 /// The running program, by a path that on Linux holds even once an update has replaced its file.
 pub fn this_program() -> std::io::Result<std::path::PathBuf> {
   system::this_program()
@@ -131,6 +136,18 @@ mod tests {
   }
 
   #[test]
+  fn a_process_exists_until_it_is_reaped() {
+    let mut child = started("sleep 60");
+    child.kill().unwrap();
+    let id = child.id();
+    let ended = (0..500).any(|_| (std::thread::sleep(std::time::Duration::from_millis(10)), exited_unreaped(id)).1);
+
+    assert!(ended && exists(id));
+    child.wait().unwrap();
+    assert!(!exists(id));
+  }
+
+  #[test]
   fn another_process_under_the_same_pid_is_not_the_one_known() {
     let known = identity(std::process::id()).unwrap();
 
@@ -140,12 +157,9 @@ mod tests {
   #[test]
   fn a_process_is_found_below_the_one_that_started_it() {
     let mut child = started("sleep 60 & wait");
-    let ends = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while started_by(child.id()).is_empty() && std::time::Instant::now() < ends {
-      std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let looked = std::iter::repeat_with(|| (std::thread::sleep(std::time::Duration::from_millis(10)), started_by(child.id())).1);
 
-    let below = started_by(child.id());
+    let below = looked.take(500).find(|below| !below.is_empty()).unwrap_or_default();
     stop_tree(child.id());
     let (status, _) = reap(child.id()).unwrap();
     let _ = child.wait();

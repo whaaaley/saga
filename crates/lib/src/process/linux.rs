@@ -22,6 +22,10 @@ pub(super) fn start_time(pid: u32) -> Option<u64> {
   stat(pid, 19)
 }
 
+pub(super) fn exists(pid: u32) -> bool {
+  PathBuf::from("/proc").join(pid.to_string()).exists()
+}
+
 /// Every process with the one that started it.
 pub(super) fn parents() -> Vec<(u32, u32)> {
   let numbered = |entry: std::io::Result<fs::DirEntry>| entry.ok()?.file_name().to_str()?.parse().ok();

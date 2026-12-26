@@ -24,6 +24,7 @@ pub(crate) struct Block {
   pub(crate) unlogged: bool,
   pub(crate) id: Option<String>,
   pub(crate) detail: Vec<String>,
+  pub(crate) meanwhile: Option<String>,
   pub(crate) prompt: Option<String>,
   pub(crate) check: Option<String>,
   pub(crate) findings: Vec<(usize, String)>,
@@ -184,6 +185,7 @@ fn block(shown: &Block) -> Vec<String> {
   }
   lines.extend(shown.id.iter().map(|id| format!("id: {}", id)));
   lines.extend(shown.detail.iter().map(|line| format!("  {}", line)));
+  lines.extend(shown.meanwhile.iter().map(|question| format!("meanwhile: {}", question)));
   lines.extend(
     shown
       .prompt

@@ -19,7 +19,7 @@ impl AsRawFd for Folders {
 }
 
 impl Folders {
-  pub fn new() -> io::Result<Folders> {
+  pub fn try_new() -> io::Result<Folders> {
     let made = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
     let raw = Some(made).filter(|made| *made >= 0).ok_or_else(io::Error::last_os_error)?;
     Ok(Folders(unsafe { OwnedFd::from_raw_fd(raw) }))

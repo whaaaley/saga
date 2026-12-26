@@ -12,6 +12,8 @@ pub(crate) fn kept(saga: &Saga, stored: State) -> State {
   let mut state = stored;
   let here = |id: &str| count_of(saga, id).is_some();
   state.active = state.active.filter(|active| here(&active.entry));
+  state.aside = state.aside.filter(|aside| here(&aside.active.entry));
+  state.ahead.retain(|id| here(id));
   state.passed.retain(|passed| here(&passed.id));
   state.skipped.retain(|skip| here(&skip.id));
   state.rounds.retain(|record| here(&record.id));
@@ -27,7 +29,7 @@ fn known(stored: &State) -> Vec<String> {
 
 fn worked(stored: &State, id: &str) -> Option<&'static str> {
   let asks = |active: &Active| matches!(active.stopped, Some(Stopped::SignOff | Stopped::Escalated { .. } | Stopped::Capped { .. }));
-  if stored.active.iter().any(|active| active.entry == id && asks(active)) {
+  if stored.active.iter().chain(progress::aside(stored)).any(|active| active.entry == id && asks(active)) {
     Some("waiting on you")
   } else if progress::is_active(stored, id) {
     Some("in progress")
@@ -69,7 +71,7 @@ pub(crate) fn disturbed(saga: &Saga, stored: &State) -> Vec<String> {
     let moved = now.before != *before;
     moved.then(|| format!("step {} is being worked: put back the steps before it in {}", entry.first + active.inner + 1, title))
   };
-  stored.active.iter().filter_map(refusal).collect()
+  stored.active.iter().chain(progress::aside(stored)).filter_map(refusal).collect()
 }
 
 pub(crate) fn shared_edit(stored: &State) -> anyhow::Result<Option<String>> {
@@ -124,7 +126,7 @@ fn recorded(saga: &Saga, state: State) -> State {
     began.title = progress::title(saga, found);
     began.steps = found.count;
   }
-  for active in state.active.iter_mut() {
+  for active in state.active.iter_mut().chain(state.aside.iter_mut().map(|aside| &mut aside.active)) {
     active.mark = progress::mark(saga, &active.entry, active.inner, active.fixing);
     if active.ask.is_some_and(|ask| ask >= whens(saga, active)) {
       (active.ask, active.stopped, active.failures) = (None, None, 0);

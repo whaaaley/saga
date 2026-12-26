@@ -51,6 +51,7 @@ pub struct Round {
   pub started: u64,
   pub ended: Option<(u64, String)>,
   pub tokens: Option<(u64, u64)>,
+  pub model: Option<String>,
   pub items: Vec<Item>,
   pub result: Vec<String>,
   pub verdict: Option<Verdict>,
@@ -78,6 +79,7 @@ fn opened(number: usize, started: u64) -> Round {
     started,
     ended: None,
     tokens: None,
+    model: None,
     items: Vec::new(),
     result: Vec::new(),
     verdict: None,
@@ -143,7 +145,9 @@ pub fn rounds(lines: &[String]) -> Vec<Round> {
       round.tokens = Some((had_new + new, had_cached + cached));
     } else if let Some(answer) = verdict(line) {
       round.verdict = Some(answer);
-    } else if judged(line) || model(line).is_some() {
+    } else if let Some(model) = model(line) {
+      round.model = Some(model);
+    } else if judged(line) {
       continue;
     } else if let Some(said) = line.strip_prefix("saga: ") {
       round.result.push(String::from(said));
@@ -233,17 +237,17 @@ fn model(line: &str) -> Option<String> {
   serde_json::from_str::<ModelLine>(line).ok().map(|line| line.model).filter(|model| !model.trim().is_empty())
 }
 
+const UNKNOWN: &str = "unknown";
+
+/// The model of the newest review that has said or ended, `unknown` when it ended without a word of it.
 pub fn reviewer_model(lines: &[String]) -> Option<String> {
-  let mut reviewing = false;
-  let mut named = None;
-  for line in lines {
-    if let Some(started) = line.strip_prefix("run: started ") {
-      reviewing = started.split(' ').nth(1) == Some("reviewer");
-    } else if reviewing && let Some(model) = model(line) {
-      named = Some(model);
-    }
-  }
-  named
+  let rounds = rounds(lines);
+  let mut reviews = rounds.iter().rev().filter(|round| first_word(round) == Some("reviewer"));
+  reviews.find_map(|round| round.model.clone().or(round.ended.as_ref().map(|_| String::from(UNKNOWN))))
+}
+
+pub fn reviewed_by(round: &Round) -> Option<String> {
+  reviews(round).then(|| format!("by {}", round.model.as_deref().unwrap_or("an unknown reviewer")))
 }
 
 pub fn parse(output: &str) -> Option<AgentRun> {
@@ -679,6 +683,19 @@ mod tests {
     let rounds = rounds(&two_rounds());
 
     assert_eq!(rounds[1].items, vec![Item::Agent(String::from("Checking again."))]);
+  }
+
+  #[test]
+  fn a_review_and_a_second_opinion_each_say_who_gave_them() {
+    let said = |agent: &str, lines: &[&str]| {
+      let started = format!("run: started 1 {} round 1", agent);
+      let lines: Vec<String> = [&[started.as_str()], lines].concat().into_iter().map(String::from).collect();
+      reviewed_by(&rounds(&lines)[0])
+    };
+
+    let named = ["reviewer", "second-opinion", "builder"].map(|agent| said(agent, &[r#"{"model": "one"}"#]));
+    assert_eq!(named, [Some(String::from("by one")), Some(String::from("by one")), None]);
+    assert_eq!(said("reviewer", &["Reading."]), Some(String::from("by an unknown reviewer")));
   }
 
   #[test]

@@ -493,7 +493,7 @@ pub(crate) fn agent_read(run: Run, past: bool, project: &std::path::Path) -> Res
     }),
     Run::Exited { stderr, .. } => Err(stderr.lines().next().unwrap_or_default().to_string()),
     Run::Failed(reason) => Err(reason),
-    Run::NotFound => Err(String::from("saga not found")),
+    Run::NotFound => Err(String::from("Saga not found")),
   }
 }
 

@@ -7,7 +7,7 @@ use crate::output::texts::NO_SAGA;
 use crate::progression::machine::{self, Decision, Stop};
 use crate::progression::types::{Finding, Judged, State};
 use crate::requests::question;
-use crate::state::agents::Count;
+use crate::state::agents::Spent;
 use crate::state::{agents, history, owners, signed, store};
 use crate::{Outcome, usage};
 use anyhow::Context;
@@ -71,19 +71,25 @@ fn view_words(names: &[String], view: View) -> anyhow::Result<Vec<&'static str>>
       View::Blocks => print::print_block(shown.block(&seen)?),
       View::Steps => print_steps(&shown, &seen)?,
       View::Marks => print_marks(&saga, name)?,
-      View::Tokens => print_tokens(&saga, name),
+      View::Tokens => print_tokens(&shown),
     }
     words.push(word(&seen.decision));
   }
   Ok(words)
 }
 
-fn print_tokens(saga: &Saga, name: &str) {
-  let numbering = |(entry, inner, round, new, cached): Count| Some((machine::index_of(saga, &entry, inner)? + 1, round, new, cached));
-  let mut numbered: Vec<(usize, usize, u64, u64)> = agents::tokens(name).into_iter().filter_map(numbering).collect();
-  numbered.sort_unstable();
-  for (step, round, new, cached) in numbered {
-    println!("{} {} {} {}", step, round, new, cached);
+fn print_tokens(shown: &Shown) {
+  let (saga, state) = (shown.saga, shown.state);
+  let under_way = state.running().as_ref().map(|_| (state.at(saga) + 1, state.rejected() + 1));
+  let runs = agents::runs(shown.name);
+  let numbered = runs.iter().filter_map(|run| {
+    let (entry, inner) = run.place();
+    Some((machine::index_of(saga, entry, inner)? + 1, run))
+  });
+  let mut numbered: Vec<(usize, &Spent)> = numbered.filter(|(step, run)| under_way != Some((*step, run.round())) || !run.said_nothing()).collect();
+  numbered.sort_by_key(|(step, run)| (*step, run.round(), run.agent()));
+  for (step, run) in numbered {
+    println!("{} {} {} {} {} {}", step, run.round(), run.agent(), run.new, run.cached, run.model.as_deref().unwrap_or("unknown"));
   }
 }
 
@@ -194,7 +200,12 @@ pub(crate) fn print_marks(saga: &Saga, name: &str) -> anyhow::Result<()> {
 pub(crate) fn passed_places(saga: &Saga, state: &State) -> Vec<usize> {
   let mut passed = Vec::new();
   for entry in &saga.entries {
-    let reached = state.active.iter().find(|active| active.entry == entry.id).map_or(0, |active| active.inner);
+    let reached = state
+      .active
+      .iter()
+      .chain(state.aside.iter().map(|aside| &aside.active))
+      .find(|active| active.entry == entry.id)
+      .map_or(0, |active| active.inner);
     let count = if machine::is_worked_past(state, &entry.id) { entry.count } else { reached };
     passed.extend(entry.first..entry.first + count);
   }
@@ -300,6 +311,7 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
     .collect();
   for entry in &saga.entries {
     let active = state.active.as_ref().filter(|active| active.entry == entry.id);
+    let aside = state.aside.as_ref().filter(|aside| aside.active.entry == entry.id && aside.reply.is_none());
     if let Some(label) = &entry.milestone {
       milestones += 1;
       println!("milestone {}: {}", milestones, label);
@@ -332,6 +344,7 @@ pub(crate) fn print_listing(saga: &Saga, state: &State, stop: &[String]) {
         _ if why.is_some() => "skipped",
         _ if passed.contains(&index) => "passed",
         Some(found) if inner == found.inner => "active",
+        _ if aside.is_some_and(|aside| aside.active.inner == inner) => "waiting",
         _ => "locked",
       };
       println!("  {:<7} {}. {}{}", label, index + 1, chapter.title, round_suffix(saga, state, index, label));

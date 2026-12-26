@@ -45,7 +45,6 @@ mod tests {
   use super::*;
   use std::fs;
   use std::path::PathBuf;
-  use std::time::Instant;
 
   struct Scratch(PathBuf);
 
@@ -64,16 +63,8 @@ mod tests {
     }
   }
 
-  const PATIENCE: Duration = Duration::from_secs(5);
-
   fn until(folders: &mut Folders, wanted: &Event) -> bool {
-    let ends = Instant::now() + PATIENCE;
-    while Instant::now() < ends {
-      if folders.ready(Duration::from_millis(100)) && folders.drain().contains(wanted) {
-        return true;
-      }
-    }
-    false
+    (0..50).any(|_| folders.ready(Duration::from_millis(100)) && folders.drain().contains(wanted))
   }
 
   fn quiet(folders: &mut Folders) {
@@ -86,7 +77,7 @@ mod tests {
   fn a_file_made_written_and_removed_is_told_by_its_name() {
     let scratch = Scratch::new("named");
     let watched = scratch.0.join("watched");
-    let mut folders = Folders::new().unwrap();
+    let mut folders = Folders::try_new().unwrap();
     let watch = folders.add(&watched, ANY).unwrap();
     let changed = Event::Changed { watch, name: String::from("one") };
 
@@ -103,7 +94,7 @@ mod tests {
   #[test]
   fn a_folder_that_is_gone_is_lost() {
     let scratch = Scratch::new("lost");
-    let mut folders = Folders::new().unwrap();
+    let mut folders = Folders::try_new().unwrap();
     let watch = folders.add(&scratch.0.join("watched"), ANY).unwrap();
 
     fs::remove_dir_all(scratch.0.join("watched")).unwrap();
@@ -115,7 +106,7 @@ mod tests {
   fn nothing_is_told_of_a_folder_below_or_of_one_no_longer_watched() {
     let scratch = Scratch::new("quiet");
     let watched = scratch.0.join("watched");
-    let mut folders = Folders::new().unwrap();
+    let mut folders = Folders::try_new().unwrap();
     let watch = folders.add(&watched, ANY).unwrap();
     quiet(&mut folders);
 
@@ -132,6 +123,6 @@ mod tests {
   fn a_folder_that_is_not_there_is_refused() {
     let scratch = Scratch::new("missing");
 
-    assert!(Folders::new().unwrap().add(&scratch.0.join("missing"), ANY).is_err());
+    assert!(Folders::try_new().unwrap().add(&scratch.0.join("missing"), ANY).is_err());
   }
 }

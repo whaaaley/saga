@@ -198,7 +198,7 @@ fn a_step_stuck_on_a_silent_check_is_logged_with_the_command() {
 
   let capped = check(&saga, once, true, fail("exit status: 1, expected 0"), 2);
 
-  assert_eq!(capped.events[1], "Step 1 is stuck: failed 2 times: `true` (exit status: 1, expected 0)");
+  assert_eq!(capped.events[1], "Step 1 is stuck: failed 2 times, the last: `true` (exit status: 1, expected 0)");
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn a_counted_failure_at_the_cap_asks_the_user() {
   let capped = check(&saga, once, true, fail("boom"), 2);
 
   assert_eq!(decided(&saga, &capped.state), Decision::Stop(Stop::Stuck(String::from("boom"))));
-  assert_eq!(capped.events, ["Check failed on step 1: boom", "Step 1 is stuck: failed 2 times: boom"]);
+  assert_eq!(capped.events, ["Check failed on step 1: boom", "Step 1 is stuck: failed 2 times, the last: boom"]);
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn a_reviewer_s_rejection_of_a_user_step_goes_to_the_agent_until_the_cap_leaves_
   let second = review(&saga, machine::review_begun(first.state), fail("1. still too wide"), 2);
   assert_eq!(decided(&saga, &second.state), Decision::Stop(Stop::Asks));
   assert_eq!(second.events, ["Review rejected on step 3: 1. still too wide", "Step 3 waits for the user: sign-off: Sign a off"]);
-  assert_eq!(serde_json::to_value(&second.state).unwrap()["left"], "failed 2 times: review rejected: still too wide");
+  assert_eq!(serde_json::to_value(&second.state).unwrap()["left"], "failed 2 times, the last: review rejected: still too wide");
   assert!(second.state.findings().is_empty());
   assert_eq!(second.state.kept.len(), 2);
 }

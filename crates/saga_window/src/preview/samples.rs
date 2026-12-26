@@ -52,7 +52,13 @@ const MARKS: &str = "\
 10 command_succeed
 ";
 
-const TOKENS: &str = "3 1 48210 912400\n6 1 90197 1403377\n6 2 31650 2210048\n";
+const TOKENS: &str = "\
+3 1 reviewer 48210 912400 gemini-4-carbon-medium
+3 1 second-opinion 9120 104300 claude-sonnet-5-6
+3 2 reviewer 0 0 unknown
+6 1 reviewer 90197 1403377 gemini-4-carbon-medium
+6 2 reviewer 31650 2210048 claude-fable-5-2
+";
 
 pub(super) const RUNNING: &str = "\
 CSV export
@@ -202,7 +208,7 @@ pub(super) const ROW_LOCKED: &str = "S\n  locked  7. Implement the export until 
 pub(super) const ROW_SKIPPED: &str = "S\n  skipped 8. Run the benchmarks\n    reason   nothing from: git diff --name-only HEAD~1 -- src\n";
 pub(super) const ROW_LONG: &str = "S\n  active  6. Review the implementation with the reviewer agent against the project's style guide too, fixing each finding it returns until it comes back clean (2 rounds)\n";
 pub(super) const ROW_SIGN_OFF: &str = "S\n  active  9. Show the user the running window\n    stop     sign-off: Show the user the running window\n    asks     sign-off 91b7\n";
-pub(super) const ROW_STUCK: &str = "S\n  active  5. Make every test pass\n    stop     stuck: failed 5 times: scripts/check test exited 101\n";
+pub(super) const ROW_STUCK: &str = "S\n  active  5. Make every test pass\n    stop     stuck: failed 5 times, the last: scripts/check test exited 101\n";
 pub(super) const ROW_UNSETTLED: &str = "S\n  active  6. Review the tests with the reviewer agent\n    stop     stuck: the contract names two column orders, and only the user can choose\n";
 pub(super) const ROW_REJECTED: &str = "S\n  active  9. Show the user the running window (round 2)\n    round 1 / user\n      open     1. the button overlaps the table's title at 720 wide\n";
 pub(super) const ROW_MARKS: &str = "S\n  locked  5. A command gate\n  locked  6. An agent review gate\n  locked  4. An agent builder gate\n  locked  9. A user gate\n  locked  11. No gate read yet\n";
@@ -363,7 +369,7 @@ mod tests {
 
   #[test]
   fn only_a_step_that_was_worked_has_spent_tokens() {
-    assert_eq!(spent(COMPLETE), "3 1 48210 912400\n");
+    assert!(!spent(COMPLETE).is_empty() && spent(COMPLETE).lines().all(|line| line.starts_with("3 ")), "{}", spent(COMPLETE));
     assert_eq!(spent(RUNNING), TOKENS);
   }
 }

@@ -1,7 +1,7 @@
 use crate::components::tabs::TabState;
 use crate::parse::{Run, View};
 use crate::tabs::{FirstRead, Launching, Lifecycle, Row};
-use crate::{Project, SagaWindow, fixtures, parse};
+use crate::{Project, SagaWindow, fixtures, parse, sign_off};
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualContext, VisualTestContext, px, size};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,6 +20,12 @@ fn waiting() -> View {
   parse::view(exited(steps), exited(current), exited(String::from("Process 1 command_succeed\nProcess 2 user_review\nProcess 3 command_succeed\n")))
 }
 
+fn went_on(label: &str, said: &str) -> View {
+  let steps = format!("Process\n  passed  1. Write it\n  {label:<7} 2. Show it\n  active  3. Write the docs\n");
+  let current = format!("Process: stopped at step 3 of 3, for the agent\nstop: check failed: exit status: 1, expected 0\nmeanwhile: {said}\nprompt: Write the docs\ncheck: file a.txt\nnext: fix it\n");
+  parse::view(exited(steps), exited(current), exited(String::from("Process 1 command_succeed\nProcess 2 user_review\nProcess 3 file_exists\n")))
+}
+
 fn rejected() -> View {
   let steps = format!("Process\nchapter 1: Publish\n  passed  1. Write it\n  active  2. {LONG} (round 2)\n  locked  3. Ship it\n");
   let finding = "finding: 1. src/export.rs:12: the second export overwrites the first one when both end within the same second, so one of them is lost";
@@ -32,7 +38,8 @@ fn shown(view: View, width: f32, cx: &mut TestAppContext) -> &mut VisualTestCont
 }
 
 fn opened(view: View, width: f32, cx: &mut TestAppContext) -> (Entity<SagaWindow>, &mut VisualTestContext) {
-  let sign_off = matches!(&view, View::Saga { state: Lifecycle::User, .. }).then(fixtures::review_sign_off);
+  let asks = matches!(&view, View::Saga { state: Lifecycle::User, .. }).then(fixtures::review_sign_off);
+  let sign_off = asks.or_else(|| sign_off::sign_off("plan", &view, &[]));
   let (opened, cx) = cx.add_window_view(|_, cx| {
     let tab = fixtures::tab("/p", "plan");
     let mut window = SagaWindow {
@@ -424,6 +431,19 @@ fn a_waiting_tab_pulses_on_every_frame_with_or_without_the_focus(cx: &mut TestAp
   cx.deactivate_window();
 
   assert_eq!([(); 6].map(|()| asks_for_a_frame(cx)), [true; 6]);
+}
+
+#[gpui::test]
+fn a_question_the_saga_went_on_past_keeps_its_tab_waiting_until_it_is_answered(cx: &mut TestAppContext) {
+  let asks = shown(went_on("waiting", "step 2 waits for the user: Show it (91b7)"), 640., cx);
+  drawn(asks, "tab-glance-0 Waits for you");
+  drawn(asks, "band-meanwhile");
+  assert_eq!([(); 6].map(|()| asks_for_a_frame(asks)), [true; 6]);
+
+  let answered = shown(went_on("locked", "step 2 was accepted, taken up once this chapter ends"), 640., cx);
+  drawn(answered, "tab-glance-0 On step 3");
+  drawn(answered, "band-meanwhile");
+  assert!([(); 6].map(|()| asks_for_a_frame(answered)).contains(&false));
 }
 
 #[gpui::test]

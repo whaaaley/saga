@@ -1,12 +1,21 @@
 use crate::notices;
 use crate::notices::{Notices, ProjectPoll, RunKey, Seen};
-use crate::parse::{ChapterLine, Label, Run, Status, Step, StepLabel, View};
+use crate::parse::{ChapterLine, Label, Ran, Run, Status, Step, StepLabel, View};
 use crate::sign_off::{Busy, Pressing, SignOff, Standing};
 use crate::sound::Ding;
 use crate::tabs::{Lifecycle, Listed, SagaTab, SagaTabs};
 use crate::{parse, sound};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
+
+pub(crate) fn ran(round: usize, agent: &str, tokens: (u64, u64), model: Option<&str>) -> Ran {
+  Ran {
+    round,
+    agent: String::from(agent),
+    tokens,
+    model: model.map(String::from),
+  }
+}
 
 pub(crate) fn tab(project: &str, saga: &str) -> SagaTab {
   SagaTab {
@@ -199,7 +208,7 @@ pub(crate) fn chapter(label: Label, steps: usize) -> ChapterLine {
     steps: vec![step; steps],
     mark: None,
     running: false,
-    tokens: Vec::new(),
+    runs: Vec::new(),
     milestone: None,
   }
 }

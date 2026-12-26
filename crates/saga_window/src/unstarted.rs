@@ -61,7 +61,7 @@ pub(crate) fn raw_text(show: &Run) -> String {
     Run::Exited { code: 0, stdout, .. } => stdout.clone(),
     Run::Exited { stderr, .. } => stderr.clone(),
     Run::Failed(reason) => reason.clone(),
-    Run::NotFound => String::from("saga not found"),
+    Run::NotFound => String::from("Saga not found"),
   }
 }
 
@@ -347,7 +347,7 @@ mod tests {
     assert_eq!(raw_text(&exited(0, SHOWN, "")), SHOWN);
     assert_eq!(raw_text(&exited(2, "", REFUSED)), REFUSED);
     assert_eq!(raw_text(&Run::Failed(String::from("cannot run saga"))), "cannot run saga");
-    assert_eq!(raw_text(&Run::NotFound), "saga not found");
+    assert_eq!(raw_text(&Run::NotFound), "Saga not found");
   }
 
   #[test]

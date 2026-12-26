@@ -19,6 +19,12 @@ pub(crate) struct State {
   pub(crate) shared: Option<String>,
   #[serde(flatten)]
   pub(crate) active: Option<Active>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) aside: Option<Aside>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) reply: Option<Reply>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub(crate) ahead: Vec<String>,
   #[serde(default, skip_serializing_if = "crate::progression::types::is_zero")]
   pub(crate) attempts: usize,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +140,22 @@ pub(crate) struct Active {
   pub(crate) fixes: Vec<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub(crate) running: Option<Attempt>,
+}
+
+/// A question to the user the saga went on past. It is taken up again, with its reply, once the chapter that went on has ended.
+#[derive(Serialize, Deserialize, PartialEq, Clone)]
+pub(crate) struct Aside {
+  pub(crate) active: Active,
+  pub(crate) answers: usize,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub(crate) reply: Option<Reply>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Clone, Debug)]
+#[serde(rename_all = "kebab-case", tag = "reply")]
+pub(crate) enum Reply {
+  Accepted,
+  Rejected { about: String, reason: String },
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone, Default, Debug)]

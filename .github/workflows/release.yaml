@@ -98,6 +98,53 @@ jobs:
           if [ -n "$state" ]; then gh release delete-asset "$TAG" saga-linux-x86_64.tar.gz --repo "$REPO" --yes; fi
           gh release upload "$TAG" saga-linux-x86_64.tar.gz --repo "$REPO"
 
+  archive-mac:
+    name: Archive (macos-aarch64)
+    needs: release
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # What the last release compiled stays, so this one compiles only what changed since. The compiler is part of the key, as its files fit no other.
+      - name: Read the compiler's version
+        id: rust
+        run: |
+          rustup update stable
+          rustup default stable
+          echo "version=$(rustc -vV | sed -n 's/^commit-hash: //p')" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: archive-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            archive-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Build the archive
+        env:
+          SAGA_VERSION: ${{ needs.release.outputs.tag }}
+        run: scripts/ci/build-archive.sh saga-macos-aarch64
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+          REPO: ${{ github.repository }}
+        # A rerun skips an archive the release already holds, and replaces one whose upload never finished.
+        run: |
+          state=$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[] | select(.name == "saga-macos-aarch64.tar.gz") | .state')
+          if [ "$state" = uploaded ]; then exit 0; fi
+          if [ -n "$state" ]; then gh release delete-asset "$TAG" saga-macos-aarch64.tar.gz --repo "$REPO" --yes; fi
+          gh release upload "$TAG" saga-macos-aarch64.tar.gz --repo "$REPO"
+
   archive-windows:
     name: Archive (windows-x86_64)
     needs: release

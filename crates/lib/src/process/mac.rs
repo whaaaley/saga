@@ -29,6 +29,12 @@ pub(super) fn start_time(pid: u32) -> Option<u64> {
   facts(pid).map(|facts| facts.pbi_start_tvsec * 1_000_000 + facts.pbi_start_tvusec)
 }
 
+/// A process of another user refuses the signal, and is there all the same.
+pub(super) fn exists(pid: u32) -> bool {
+  let Some(id) = i32::try_from(pid).ok().filter(|id| *id > 0) else { return false };
+  unsafe { libc::kill(id, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+}
+
 /// Every process with the one that started it.
 pub(super) fn parents() -> Vec<(u32, u32)> {
   let room = unsafe { libc::proc_listallpids(null_mut(), 0) }.max(0) as usize + 64;

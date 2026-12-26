@@ -151,7 +151,7 @@ next: tell the user why it is stuck, then stop; run saga go once you have their 
 At the round cap the line reads:
 
 ```text
-stop: stuck: failed 5 times: exit status: 101, expected 0
+stop: stuck: failed 5 times, the last: exit status: 101, expected 0
 ```
 
 ### 6. The user answers in the window (wake through `saga go --session`)
@@ -260,6 +260,7 @@ stop: <what>
   <the last 40 lines of a failing check>
 id: <id>
   <each line of the question's detail>
+meanwhile: step <k> waits for the user: <title> (<id>)
 prompt: <prompt>
 check: <check>
 finding: <k>. <text>
@@ -276,6 +277,7 @@ next: <the stop's answer>
 - The `since your last answer:` list is capped at 10 gates, with `and <k> more` after that.
 - A step's [`when`](sagas.md#when) that fails stops the run before the step begins. The stop is `when failed: <why>` with the lines it printed, its hint `the step has not begun: saga asks its when again when you go`, and its `next:` line `fix what failed, then run saga go`.
 - A failing check shows its last 40 lines. The full output stays in the agent log and the window's sidebar.
+- `meanwhile:` names a question the run [went on past](sagas.md#going-on-past-a-question). Once the user has answered it reads `step <k> was accepted, taken up once this chapter ends`, or `was rejected`. The agent has nothing to do about it until the run comes back to that step.
 - `id:` and the detail belong to a sign-off, and `finding:`, `skipped:` and `second opinion failed:` to a stop for the agent. The agent has nothing to do about the last two.
 
 ## Hooks
@@ -481,11 +483,11 @@ Needs `--saga`. Prints the absolute path of each `.png` in `.saga/design/` or `.
 
 #### `saga status --saga <name> --tokens`
 
-One line per review round that reported tokens: step, round, new tokens, cached tokens. Exit as `status`.
+One line for each agent in each round: step, round, agent, new tokens, cached tokens, and the model it named or `unknown`. Exit as `status`.
 
 ```text
-2 1 127364 5358362
-2 2 130186 5777624
+2 1 reviewer 127364 5358362 claude-fable-5-2
+2 2 reviewer 130186 5777624 claude-fable-5-2
 ```
 
 #### `saga status --saga <name> --costs`

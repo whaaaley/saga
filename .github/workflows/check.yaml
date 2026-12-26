@@ -101,6 +101,50 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/check test
 
+  mac:
+    name: Mac
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        id: rust
+        run: |
+          rustup update stable
+          rustup default stable
+          echo "version=$(rustc -vV | sed -n 's/^commit-hash: //p')" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # The tests' own scripts call these. Saga itself needs none of them.
+      - name: Install the GNU tools the tests call
+        run: |
+          brew install coreutils gnu-sed util-linux
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix util-linux)/bin" >> "$GITHUB_PATH"
+
+      # A socket's path holds at most 103 letters on a Mac, and its own temporary folder takes up half of them.
+      - name: Test
+        env:
+          TMPDIR: /private/tmp
+        run: cargo test --locked --no-fail-fast --workspace
+
   # The window on Windows, which no Linux runner can open: it builds saga-window.exe and a saga for Linux, then opens the window with that saga inside WSL.
   # Its screenshots are kept with the run, since only a person can judge how the window looks there.
   windows:

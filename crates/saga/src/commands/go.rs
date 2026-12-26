@@ -490,7 +490,7 @@ impl Owned {
 fn take_session(state: &Path, session: &str) -> anyhow::Result<Option<Owned>> {
   let folder = state.join("waits");
   fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-  let own = process::identity(std::process::id()).context("cannot read this process's start time from /proc")?;
+  let own = process::identity(std::process::id()).context("cannot read when this process started")?;
   let mine = format!("{} {} {}", own.pid, own.start, own.boot);
   let owner = folder.join(format!("{}.owner", session));
   let partial = folder.join(format!("{}.owner.{}.partial", session, own.pid));
@@ -535,7 +535,7 @@ impl Waiter for Watch {
 impl Watch {
   fn empty() -> anyhow::Result<Watch> {
     Ok(Watch {
-      folders: Folders::new().map_err(|_| anyhow::Error::msg("cannot watch any folder"))?,
+      folders: Folders::try_new().map_err(|_| anyhow::Error::msg("cannot watch any folder"))?,
       project: false,
     })
   }

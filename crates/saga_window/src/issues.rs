@@ -130,7 +130,7 @@ pub(crate) fn backlog_after(last: Option<&Backlog>, run: Run) -> Backlog {
     },
     Run::Exited { stderr, .. } => failed(stderr.lines().next().unwrap_or_default().to_string()),
     Run::Failed(reason) => failed(reason),
-    Run::NotFound => failed(String::from("saga not found")),
+    Run::NotFound => failed(String::from("Saga not found")),
   }
 }
 
@@ -206,6 +206,13 @@ mod tests {
     let made = |backlog: &Backlog| backlog.issues.clone().expect("a backlog");
     assert!(Arc::ptr_eq(&made(&first), &made(&same)));
     assert_eq!(made(&changed).issue(0).title, "Two");
+  }
+
+  #[test]
+  fn a_backlog_with_no_saga_to_read_it_says_so() {
+    let after = backlog_after(None, Run::NotFound);
+
+    assert_eq!(after.failure.as_deref(), Some("Saga not found"));
   }
 
   #[test]

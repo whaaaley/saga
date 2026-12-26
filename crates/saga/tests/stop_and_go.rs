@@ -1350,7 +1350,7 @@ mod editing {
 
     let go = project.saga(&["go"]);
 
-    has(&go.text, "stop: stuck: failed 2 times: ");
+    has(&go.text, "stop: stuck: failed 2 times, the last: ");
   }
 
   #[test]
@@ -1617,6 +1617,157 @@ mod stopped_by_the_user {
   }
 }
 
+mod past_a_question {
+  use super::*;
+
+  const RAN: &str = r#"{ gate = "command_succeed", run = "echo $SAGA_CHECK >> runs.txt" }"#;
+
+  fn entry(id: &str, needs: Option<&str>, check: &str) -> String {
+    let needs = needs.map_or(String::new(), |needs| format!("needs = [{}]\n", needs));
+    format!("\n[[step]]\nid = \"{}\"\n{}prompt = \"Work {}\"\ncheck = {}\n", id, needs, id, check)
+  }
+
+  fn started(entries: &[String]) -> Project {
+    let project = Project::new();
+    project.start("ship", &format!("version = 1\nname = \"Ship\"\n{}", entries.concat()));
+    project
+  }
+
+  fn asked(project: &Project) -> String {
+    let text = project.status("ship");
+    let line = text.lines().find(|line| line.starts_with("meanwhile: ")).unwrap_or_else(|| panic!("no question in {}", text));
+    String::from(line.rsplit_once('(').unwrap().1.trim_end_matches(')'))
+  }
+
+  #[test]
+  fn a_chapter_that_writes_no_needs_waits_behind_the_question() {
+    let project = started(&[entry("show", None, USER), entry("next", None, RAN), entry("told", Some("\"next\""), RAN)]);
+
+    let go = project.saga(&["go"]);
+
+    assert_eq!((go.code, project.state("ship").as_str(), project.lines("runs.txt")), (0, "user", 0), "{}", go.text);
+    has(&go.text, "Ship: stopped at step 1 of 3, for the user\n");
+  }
+
+  #[test]
+  fn a_chapter_whose_needs_have_passed_goes_on_and_the_question_stays_open() {
+    let project = started(&[entry("show", None, USER), entry("next", None, RAN), entry("docs", Some(""), NEEDS_OK)]);
+
+    let go = project.saga(&["go"]);
+    let asked = asked(&project);
+    let steps = project.saga(&["status", "--steps"]);
+
+    has(&go.text, "Ship: stopped at step 3 of 3, for the agent\n");
+    has(&go.text, &format!("meanwhile: step 1 waits for the user: Work show ({})\n", asked));
+    assert_eq!(project.state("ship"), "agent");
+    has(&steps.text, "  waiting 1. Work show\n  locked  2. Work next\n");
+    has(&steps.text, "  active  3. Work docs\n");
+    let history = fs::read_to_string(project.root.join(".saga/history/ship.log")).unwrap();
+    has(&history, "Went on to step 3 while step 1 waits for the user");
+  }
+
+  #[test]
+  fn an_accept_is_taken_up_once_the_chapter_that_went_on_ends() {
+    let project = started(&[entry("show", None, USER), entry("next", None, RAN), entry("docs", Some(""), NEEDS_OK)]);
+    project.saga(&["go"]);
+
+    let accept = project.saga(&["accept", "--id", &asked(&project)]);
+    let during = project.status("ship");
+    let again = project.saga(&["accept"]);
+    project.write("ok", "");
+    let go = project.saga(&["go"]);
+
+    has(&accept.text, "accepted step 1, taken up once this chapter ends\n");
+    has(&during, "stopped at step 3 of 3, for the agent\n");
+    has(&during, "meanwhile: step 1 was accepted, taken up once this chapter ends\n");
+    assert_eq!(again.code, 2, "{}", again.text);
+    has(&go.text, "Ship: complete\n");
+    assert_eq!((project.state("ship").as_str(), project.lines("runs.txt")), ("complete", 1));
+  }
+
+  #[test]
+  fn a_reject_is_handed_to_the_agent_once_the_chapter_that_went_on_ends() {
+    let project = started(&[entry("show", None, USER), entry("next", None, RAN), entry("docs", Some(""), NEEDS_OK)]);
+    project.saga(&["go"]);
+
+    let reject = project.saga(&["reject", "--id", &asked(&project), "make it blue"]);
+    project.write("ok", "");
+    let go = project.saga(&["go"]);
+
+    has(&reject.text, "rejected step 1: make it blue, taken up once this chapter ends\n");
+    has(&go.text, "Ship: stopped at step 1 of 3, round 2, for the agent\n");
+    has(&go.text, "make it blue");
+    assert_eq!(project.lines("runs.txt"), 0);
+  }
+
+  #[test]
+  fn an_unanswered_question_is_asked_again_once_nothing_else_may_go_on() {
+    let project = started(&[entry("show", None, USER), entry("docs", Some(""), RAN), entry("more", Some("\"docs\""), RAN), entry("last", Some("\"show\""), RAN)]);
+
+    let go = project.saga(&["go"]);
+    let accept = project.saga(&["accept"]);
+    let after = project.saga(&["go"]);
+
+    has(&go.text, "Ship: stopped at step 1 of 4, for the user\n");
+    assert_eq!((project.lines("runs.txt"), accept.code), (3, 0), "{} {} {}", go.text, accept.text, after.text);
+    assert_eq!(project.state("ship"), "complete");
+  }
+
+  #[test]
+  fn a_second_question_met_on_the_way_stops_the_run() {
+    let project = started(&[entry("show", None, USER), entry("ask", Some(""), USER), entry("docs", Some(""), RAN)]);
+
+    let go = project.saga(&["go"]);
+
+    has(&go.text, "Ship: stopped at step 2 of 3, for the user\n");
+    has(&go.text, "meanwhile: step 1 waits for the user: ");
+    assert_eq!(project.lines("runs.txt"), 0);
+  }
+
+  #[test]
+  fn a_failed_check_and_a_rejected_review_are_never_gone_on_past() {
+    for (check, stop) in [(NEEDS_OK, "stop: check failed: "), (REVIEW, "stop: review rejected\n")] {
+      let first = started(&[entry("work", None, check), entry("docs", Some(""), RAN)]);
+      let ahead = started(&[entry("show", None, USER), entry("work", Some(""), check), entry("docs", Some(""), RAN)]);
+      for (project, step) in [(first, "Ship: stopped at step 1 of 2, "), (ahead, "Ship: stopped at step 2 of 3, ")] {
+        project.rejects(&["wrong"]);
+
+        let go = project.saga(&["go"]);
+
+        has(&go.text, step);
+        has(&go.text, stop);
+        assert_eq!((project.state("ship").as_str(), project.lines("runs.txt")), ("agent", 0), "{}", go.text);
+      }
+    }
+  }
+
+  #[test]
+  fn a_stop_by_the_user_holds_the_chapter_that_went_on_too() {
+    let project = started(&[entry("show", None, USER), entry("docs", Some(""), NEEDS_OK)]);
+    project.saga(&["go"]);
+    project.saga(&["stop", "--hold"]);
+    project.write("ok", "");
+
+    let go = project.saga(&["go"]);
+
+    has(&go.text, "Ship: stopped by the user at step 2 of 2\n");
+  }
+
+  #[test]
+  fn an_edit_that_drops_the_question_leaves_the_chapter_that_went_on() {
+    let entries = [entry("show", None, USER), entry("docs", Some(""), NEEDS_OK)];
+    let project = started(&entries);
+    project.saga(&["go"]);
+    project.write("sagas/ship.toml", &format!("version = 1\nname = \"Ship\"\n{}", entries[1]));
+    project.write("ok", "");
+
+    let go = project.saga(&["go"]);
+
+    assert!(!go.text.contains("meanwhile: "), "{}", go.text);
+    assert_eq!(project.state("ship"), "complete", "{}", go.text);
+  }
+}
+
 // A Mac starts the program at the path it ran from, so there an update has to leave one.
 #[cfg(not(target_os = "macos"))]
 mod updating {
@@ -1806,20 +1957,6 @@ mod reading {
       project.id("ship")
     );
     assert_eq!(steps.text, wanted);
-  }
-
-  #[test]
-  fn a_later_entry_never_runs_ahead_of_one_that_has_not_passed() {
-    let project = Project::new();
-    let text =
-      "version = 1\nname = \"Ship\"\n\n[[step]]\nid = \"a\"\nprompt = \"Show it\"\ncheck = { gate = \"user_review\" }\n\n[[step]]\nid = \"b\"\nneeds = []\nprompt = \"Free\"\ncheck = { gate = \"command_succeed\", run = \"touch ran\" }\n";
-    project.start("ship", text);
-
-    let go = project.saga(&["go"]);
-
-    assert_eq!(go.code, 0, "{}", go.text);
-    assert_eq!(project.state("ship"), "user");
-    assert!(!project.root.join("ran").exists());
   }
 
   #[test]
@@ -2190,6 +2327,8 @@ mod evidence {
     has(&log, " second-opinion round 1\n");
     has(&log, "\nsaga: skipped: quoted.txt:1: one (harm: high, rule: it works): the second reviewer: line 4 checks it\nrun: ended ");
     has(&log, " 2 of 3 stand\n");
+    let runs = project.saga(&["status", "--saga", "ship", "--tokens"]);
+    assert_eq!(runs.text, "1 1 reviewer 0 0 unknown\n1 1 second-opinion 0 0 unknown\n");
   }
 
   #[test]
@@ -2247,6 +2386,83 @@ mod evidence {
 
     has(&run, "finding: 1. quoted.txt:1: one (harm: high, rule: it works)\nsecond opinion failed: could not start\n");
     assert_eq!(project.lines("opinions.txt"), 0);
+  }
+
+  fn with_a_second(project: &Project, script: &str) {
+    project.write("second.sh", script);
+    project.write(".saga/config.toml", "[saga]\nhooks.read = \"sh reviewer.sh\"\nhooks.second = \"sh second.sh {review_dir}\"\n");
+  }
+
+  const SECOND: &str = r#"brief=$(cat)
+echo '{"model": "two"}'
+ls "$SAGA_REVIEW_DIR" > second-folder.txt
+touch "$1/mine"
+id=$(printf '%s\n' "$brief" | tail -n 1 | sed -n 's/^unlock id: //p')
+sed "s/ID/$id/" opinion
+"#;
+
+  #[test]
+  fn a_second_reviewer_set_judges_what_the_first_was_unsure_of_and_keeps_its_folder() {
+    let project = reviewed(&[finding("one", FOUND, "likely"), finding("two", FOUND, "certain")]);
+    with_a_second(&project, SECOND);
+    judged(&project, r#"{"finding": 1, "stands": false, "reason": "line 4 checks it"}"#);
+
+    let run = go(&project);
+    let folder = read(&project, "second-folder.txt");
+    go(&project);
+
+    has(&run, "finding: 1. quoted.txt:1: two (harm: high, rule: it works)\nskipped: 1 finding, ");
+    assert_eq!((project.lines("reviews.txt"), project.lines("opinions.txt")), (2, 0));
+    assert_eq!((folder.as_str(), read(&project, "second-folder.txt").as_str()), ("", "mine\n"));
+    let runs = project.saga(&["status", "--saga", "ship", "--tokens"]).text;
+    has(&runs, "1 1 reviewer 0 0 unknown\n1 1 second-opinion 0 0 two\n");
+  }
+
+  #[test]
+  fn a_second_reviewer_that_fails_leaves_the_judging_to_the_first_and_the_log_says_so() {
+    for script in ["echo 'usage limit reached'; exit 1\n", "cat > /dev/null\n"] {
+      let project = reviewed(&[finding("one", FOUND, "likely"), finding("two", FOUND, "certain")]);
+      with_a_second(&project, script);
+      judged(&project, r#"{"finding": 1, "stands": false, "reason": "line 4 checks it"}"#);
+
+      let run = go(&project);
+
+      has(&run, "finding: 1. quoted.txt:1: two (harm: high, rule: it works)\nskipped: 1 finding, ");
+      assert!(!run.contains("second opinion failed"), "{}", run);
+      has(&log(&project), "\nsaga: second opinion failed: it gave no answer, so the first reviewer judges\nrun: ended ");
+      assert_eq!(project.lines("opinions.txt"), 1);
+    }
+  }
+
+  #[test]
+  fn a_second_hook_is_refused_for_what_a_read_hook_is() {
+    let project = reviewed(&[finding("one", FOUND, "certain")]);
+    let refused = [
+      ("5", "is not a command"),
+      ("[\"sh second.sh\"]", "is not a command"),
+      ("\"sh second.sh {build_dir}\"", "uses {build_dir}, which is not review_dir"),
+    ];
+    for (value, why) in refused {
+      for hook in ["read", "second"] {
+        let read = if hook == "second" { "hooks.read = \"sh reviewer.sh\"\n" } else { "" };
+        project.write(".saga/config.toml", &format!("[saga]\n{}hooks.{} = {}\n", read, hook, value));
+
+        let run = project.saga(&["go"]);
+
+        assert_eq!(run.code, 2, "{}", run.text);
+        has(&run.text, &format!("saga.hooks.{} {}", hook, why));
+      }
+    }
+  }
+
+  #[test]
+  fn a_second_reviewer_with_nothing_unsure_to_judge_never_runs() {
+    let project = reviewed(&[finding("one", FOUND, "certain")]);
+    with_a_second(&project, SECOND);
+
+    go(&project);
+
+    assert!(!project.root.join("second-folder.txt").exists());
   }
 
   #[test]
@@ -2443,7 +2659,7 @@ mod a_when {
     go(&project);
     let capped = go(&project);
 
-    has(&capped.text, "stop: stuck: failed 2 times: `exit 3` exited with exit status: 3, expected 0\n");
+    has(&capped.text, "stop: stuck: failed 2 times, the last: `exit 3` exited with exit status: 3, expected 0\n");
   }
 
   #[test]

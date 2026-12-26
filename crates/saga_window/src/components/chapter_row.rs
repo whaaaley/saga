@@ -12,7 +12,7 @@ use crate::components::tabs::TabState;
 use crate::icons::{ARROW_DOWN_PATH, ARROW_UP_PATH, CHECKED_PATH, GATE_PATH, PERSON_PATH, ROBOT_PATH, SKIPPED_PATH, SPINNER_PATH, TRIANGLE_PATH, UNCHECKED_PATH, WARNING_PATH};
 use crate::list_rows::{Header, ListRow, Need, NeedState, Skips};
 use crate::parse;
-use crate::parse::{ChapterLine, Label, Mark, Step, StepLabel};
+use crate::parse::{ChapterLine, Label, Mark, Ran, Step, StepLabel};
 use crate::style;
 use crate::style::{AMBER, BLUE, COLUMN_GAP, EDGE, FAINT, GLYPH_SIZE, GREEN, HEADING_GAP, ICON_SIZE, LINE, LINE_RATIO, LIT, MARK_SIZE, MUTED, PANEL, RED, TEXT};
 use crate::tabs::Row;
@@ -219,13 +219,13 @@ pub fn mark_meaning(mark: Mark) -> &'static str {
 
 const STEP_LINE: f32 = 13. * LINE_RATIO;
 
-fn round_label(step: &Step, tokens: Option<(u64, u64)>, inset: f32) -> AnyElement {
-  let label = div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(MUTED)).child(step.title.clone());
-  let counts = tokens.map(|(new, cached)| {
-    let written = format!("{} new, {} cached", parse::compact(new), parse::compact(cached));
-    div().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(FAINT)).child(written)
-  });
-  div().pl(px(inset)).pr(px(EDGE)).py_1().flex().items_center().gap_3().child(label).children(counts).into_any_element()
+fn round_label(step: &Step, ran: Option<&Ran>, inset: f32) -> AnyElement {
+  let part = |text: String, color: u32| div().max_w_full().text_size(px(13.)).line_height(px(STEP_LINE)).text_color(rgb(color)).child(text);
+  let who = ran.and_then(Ran::who).map(|who| part(String::from(who), MUTED).debug_selector(|| format!("round-reviewer {}", who)));
+  let spent = ran.map(|ran| ran.tokens).filter(|(new, cached)| new + cached > 0);
+  let spent = spent.map(|(new, cached)| part(format!("{} new, {} cached", parse::compact(new), parse::compact(cached)), FAINT));
+  let row = div().pl(px(inset)).pr(px(EDGE)).py_1().flex().flex_wrap().items_center().gap_x_3();
+  row.child(part(step.title.clone(), MUTED)).children(who).children(spent).into_any_element()
 }
 
 pub(crate) fn fix_mark(label: &StepLabel) -> Option<&'static str> {
@@ -480,7 +480,7 @@ pub fn list_row(row: &ListRow, drawing: &Drawn, pick: &Pick) -> AnyElement {
         .into_any_element()
     }
     ListRow::Detail(step) => step_row(step, content_inset(row, chaptered, columns), drawing.going),
-    ListRow::Round(step, tokens) => round_label(step, *tokens, content_inset(row, chaptered, columns)),
+    ListRow::Round(step, ran) => round_label(step, ran.as_ref(), content_inset(row, chaptered, columns)),
     ListRow::Skipped(skips) => skipped_row(skips, content_inset(row, chaptered, columns), &drawing.fold),
     ListRow::Buttons(number) => {
       let inline = div().pl(px(content_inset(row, chaptered, columns))).pr(px(EDGE)).pt(px(4.)).pb(px(8.));
@@ -526,6 +526,7 @@ fn highlighted(label: &Label) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::fixtures::ran;
 
   fn unglided() -> Glide {
     Rc::new(|_: Row, _: &mut gpui::Window, _: &mut gpui::App| {})
@@ -612,6 +613,21 @@ mod tests {
   }
 
   #[gpui::test]
+  fn a_round_names_its_reviewer_beside_its_label_and_under_it_where_the_window_is_narrow(cx: &mut gpui::TestAppContext) {
+    let cx = cx.add_empty_window();
+    let mut place = |width: f32, model: Option<&str>, tokens: (u64, u64)| {
+      let round = ran(1, "reviewer", tokens, model);
+      cx.draw(point(px(0.), px(0.)), size(px(width), px(200.)), move |_, _| div().w(px(width)).child(round_label(&line(StepLabel::Round), Some(&round), 20.)));
+      cx.debug_bounds(format!("round-reviewer {}", model.unwrap_or("unknown reviewer")).leak()).unwrap()
+    };
+
+    let (wide, narrow) = (place(600., Some("gemini-4-neon-medium"), (84_000, 1_200_000)), place(160., Some("gemini-4-neon-medium"), (84_000, 1_200_000)));
+
+    assert!(narrow.top() > wide.top() && narrow.right() <= px(160.), "{:?} {:?}", wide, narrow);
+    assert!(place(600., None, (0, 0)).size.width > px(0.));
+  }
+
+  #[gpui::test]
   fn a_locked_step_a_round_with_tokens_and_both_headings_draw_as_list_rows(cx: &mut gpui::TestAppContext) {
     let cx = cx.add_empty_window();
     let drawn: Rc<RefCell<usize>> = Rc::new(RefCell::new(0));
@@ -637,7 +653,7 @@ mod tests {
           steps: Vec::new(),
           mark: Some(parse::Mark::Check),
           running: false,
-          tokens: Vec::new(),
+          runs: Vec::new(),
           milestone: None,
         };
         let labeled = |label: Label| parse::ChapterLine { label, ..locked.clone() };
@@ -648,7 +664,7 @@ mod tests {
           ListRow::Step(labeled(Label::Waiting)),
           ListRow::Step(labeled(Label::Active)),
           ListRow::Step(locked),
-          ListRow::Round(line(StepLabel::Round), Some((84_000, 1_200_000))),
+          ListRow::Round(line(StepLabel::Round), Some(ran(1, "reviewer", (84_000, 1_200_000), Some("one")))),
         ];
         let drawing = Drawn {
           opens: HashMap::new(),
@@ -672,6 +688,37 @@ mod tests {
     cx.draw(point(px(0.), px(0.)), size(px(900.), px(2_000.)), move |_, cx| cx.new(|_| Shown(view)).into_any_element());
 
     assert_eq!(*drawn.borrow(), 7);
+  }
+
+  #[gpui::test]
+  fn each_round_in_the_step_list_names_its_own_reviewer_or_an_unknown_one(cx: &mut gpui::TestAppContext) {
+    let counts = "1 1 reviewer 6000 120000 one\n1 1 second-opinion 900 4000 two\n1 2 reviewer 0 0 unknown\n1 3 reviewer 800 7000 three\n";
+    let status = crate::fixtures::polled("Saga\n  active  1. Review it (round 3)\n", crate::fixtures::CURRENT);
+    let view = parse::with_tokens(status, crate::fixtures::exited(0, counts));
+    let parse::View::Saga { status, .. } = view else { panic!("no saga view") };
+    let rows: Vec<ListRow> = crate::list_rows::list_rows(&status.chapters, None);
+    let drawing = Drawn {
+      opens: HashMap::new(),
+      buttons: HashMap::new(),
+      pulses: HashMap::new(),
+      chaptered: false,
+      selected: None,
+      columns: COLUMNS,
+      going: TabState::Running,
+      glide: unglided(),
+      fold: Rc::new(|_: (usize, usize), _: &mut gpui::Window, _: &mut gpui::App| {}),
+      opened: HashSet::new(),
+      open: Rc::new(|_: TextAt, _: &mut gpui::Window, _: &mut gpui::App| {}),
+    };
+    let pick: Pick = Rc::new(|_, _, _, _| {});
+    let cx = cx.add_empty_window();
+    cx.draw(point(px(0.), px(0.)), size(px(900.), px(2_000.)), move |_, _| {
+      div().flex().flex_col().children(rows.iter().map(|row| list_row(row, &drawing, &pick)))
+    });
+
+    let tops = ["one", "two", "unknown reviewer", "three"].map(|who| cx.debug_bounds(format!("round-reviewer {}", who).leak()).map(|bounds| bounds.top()));
+
+    assert!(tops.iter().all(Option::is_some) && tops.is_sorted_by(|above, below| above < below), "{:?}", tops);
   }
 
   #[gpui::test]

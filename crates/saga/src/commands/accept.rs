@@ -3,6 +3,7 @@ use crate::commands::edit;
 use crate::output::message::{self, Message};
 use crate::output::print;
 use crate::progression::machine::{self, Event, Progression};
+use crate::progression::types::Reply;
 use crate::requests::question::{self, Question};
 use crate::state::{history, signed, store};
 
@@ -30,16 +31,19 @@ fn asked(id: Option<&str>) -> anyhow::Result<Question> {
 pub(crate) fn accept(id: Option<&str>) -> Outcome {
   let guard = store::lock()?;
   let question = asked(id)?;
-  answer(&question, Event::Accepted)?;
+  answer(&question, Reply::Accepted)?;
   drop(guard);
   Ok(0)
 }
 
-fn answer(question: &Question, event: Event) -> anyhow::Result<()> {
+fn answer(question: &Question, reply: Reply) -> anyhow::Result<()> {
   let name = question.name.as_str();
   edit::keep(name)?;
   let (saga, before) = store::load(name)?;
-  let applied = Progression::new(&saga, before.clone()).apply(event)?;
+  let applied = match question.aside {
+    true => machine::replied(&saga, before.clone(), reply),
+    false => Progression::new(&saga, before.clone()).apply(Event::from(reply))?,
+  };
   if let Some(index) = machine::passed_by(&saga, &before, &applied.state) {
     signed::keep(name, &saga, &applied.state, index);
   }
@@ -61,10 +65,10 @@ pub(crate) fn reject(id: Option<&str>, reason: &str) -> Outcome {
   let reason = reason.trim();
   let _lock = store::lock()?;
   let question = asked(id)?;
-  let event = Event::Rejected {
+  let reply = Reply::Rejected {
     about: question.about.clone(),
     reason: String::from(reason),
   };
-  answer(&question, event)?;
+  answer(&question, reply)?;
   Ok(0)
 }

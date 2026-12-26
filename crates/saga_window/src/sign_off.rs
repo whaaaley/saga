@@ -35,7 +35,22 @@ pub(crate) fn band(current: Option<&Current>, chapters: &[ChapterLine], mark: Op
   let mut rows = vec![row(mark.map_or("gate", parse::mark_word), gate_text(current, mark))];
   rows.extend(current.open.iter().map(|finding| row("finding", finding.clone())));
   rows.push(row("next", current.next.clone()));
+  rows.extend(current.meanwhile.as_deref().map(|said| {
+    let shown = aside(said).map_or_else(|| String::from(said), |asked| format!("step {} waits for the user: {}", asked.number, asked.title));
+    row("meanwhile", shown)
+  }));
   rows
+}
+
+/// The question a `meanwhile:` line holds, which the saga went on past.
+fn aside(said: &str) -> Option<SignOff> {
+  let (step, asked) = said.strip_prefix("step ")?.split_once(" waits for the user: ")?;
+  let (title, id) = asked.strip_suffix(')')?.rsplit_once(" (")?;
+  Some(SignOff {
+    number: step.parse().ok()?,
+    title: String::from(title),
+    id: String::from(id),
+  })
 }
 
 fn gate_text(current: &Current, mark: Option<Mark>) -> String {
@@ -111,11 +126,14 @@ pub(crate) fn answer_command(id: &str, answer: &Answer) -> Vec<String> {
 
 pub(crate) fn sign_off(name: &str, view: &View, requests: &[Filed]) -> Option<SignOff> {
   match view {
-    View::Saga { current: Some(current), .. } => Some(SignOff {
-      number: current.number?,
-      title: current.prompt.split_whitespace().collect::<Vec<&str>>().join(" "),
-      id: current.question.clone()?,
-    }),
+    View::Saga { current: Some(current), .. } => match current.question.clone() {
+      Some(id) => Some(SignOff {
+        number: current.number?,
+        title: current.prompt.split_whitespace().collect::<Vec<&str>>().join(" "),
+        id,
+      }),
+      None => current.meanwhile.as_deref().and_then(aside),
+    },
     View::Refused(_) => requests.iter().filter(|filed| filed.tool == "saga" && filed.saga == name).find_map(filed_step),
     _ => None,
   }
@@ -143,7 +161,7 @@ pub(crate) fn button_failure(run: &Run) -> Option<String> {
       Some(failure.unwrap_or_default().to_string())
     }
     Run::Failed(reason) => Some(reason.clone()),
-    Run::NotFound => Some(String::from("saga not found")),
+    Run::NotFound => Some(String::from("Saga not found")),
   }
 }
 

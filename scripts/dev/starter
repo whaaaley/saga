@@ -75,7 +75,7 @@ cat > "$work/bin/claude" << EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$work/args"
 cat > "$work/brief"
-case "\$*" in *"--output-format json"*) echo '{"session_id":"$id","result":"reply"}' ;; *) echo reply ;; esac
+echo '{"session_id":"$id","modelUsage":{"small":{"outputTokens":3},"claude-model":{"outputTokens":9}},"result":"reply"}'
 exit "\${agent_exit:-0}"
 EOF
 cat > "$work/bin/codex" << EOF
@@ -91,7 +91,9 @@ cat > "$work/bin/agy" << EOF
 #!/bin/sh
 printf '%s\n' "\$*" > "$work/args"
 cat > "$work/brief"
-echo '{"conversation_id":"$id","status":"SUCCESS","num_turns":2,"usage":{"input_tokens":30,"output_tokens":5,"cache_read_tokens":20},"response":"reply"}'
+echo '{"event":"init","conversation_id":"$id","init":{"model":"agy-model"}}'
+echo '{"event":"step_update","step_update":{"conversation_id":"$id","step_index":1,"state":"DONE"}}'
+echo '{"event":"result","result":{"conversation_id":"$id","status":"SUCCESS","num_turns":2,"usage":{"input_tokens":30,"output_tokens":5,"cache_read_tokens":20},"response":"reply"}}'
 exit "\${agent_exit:-0}"
 EOF
 chmod +x "$work/bin/claude" "$work/bin/codex" "$work/bin/agy"
@@ -100,15 +102,22 @@ run() { PATH="$work/bin:$PATH" via "$@" <<< "the brief" 2> "$work/said"; }
 given() { grep -qF -- "$1" "$work/args" || fail "$agent is not given $1: $(cat "$work/args")"; }
 targets=$(grep -oE '^\[target\.[^]]+' "$root/library/via.toml" | cut -d. -f2 | xargs)
 [ "$targets" = "agy claude codex" ] || fail "via.toml maps $targets, where only agy, claude and codex belong"
-for agent in $targets; do
+# What each agent's reply looks like once via has filtered it, and the flags it is given for each job.
+expect_agy() {
+  said='{"model":"agy-model"}'$'\n'"session: $id turn 2"$'\n'"tokens so far in this session: 35 new, 20 cached, 5 output"$'\n'reply
+  read_only='"deny":["command(*)","write_file(*)"' write="--mode accept-edits" resumed="--conversation $id"
+}
+expect_claude() {
+  said='{"model":"claude-model"}'$'\n'reply
+  read_only="--restricted --tools Read,Grep,Glob,Bash" write="--permission-mode auto" resumed="--resume $id"
+}
+expect_codex() {
   said=reply
-  case $agent in
-    agy) said="session: $id turn 2"$'\n'"tokens so far in this session: 35 new, 20 cached, 5 output"$'\n'reply
-      read_only='"deny":["command(*)","write_file(*)"' write="--mode accept-edits" resumed="--conversation $id" ;;
-    claude) read_only="--restricted --tools Read,Grep,Glob,Bash" write="--permission-mode auto" resumed="--resume $id" ;;
-    codex) read_only='sandbox_mode="read-only"' write='sandbox_mode="workspace-write"' resumed="resume $id" ;;
-  esac
-  [ "$(run "$agent" --read-only --model other --effort low --add-dir "$work")" = "$said" ] || fail "$agent does not print its reply, after its session and tokens where it gives them: $(cat "$work/said")"
+  read_only='sandbox_mode="read-only"' write='sandbox_mode="workspace-write"' resumed="resume $id"
+}
+for agent in $targets; do
+  "expect_$agent"
+  [ "$(run "$agent" --read-only --model other --effort low --add-dir "$work")" = "$said" ] || fail "$agent does not print its reply, after its model, session and tokens where it gives them: $(cat "$work/said")"
   [ "$(cat "$work/brief")" = "the brief" ] || fail "$agent does not hand on the brief"
   given "--model other"
   given "$read_only"

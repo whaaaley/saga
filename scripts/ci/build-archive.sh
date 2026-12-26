@@ -4,6 +4,8 @@ cd "$(dirname "$0")/../.."
 
 # Builds both binaries and packs them with every license they carry, since the window embeds Inter and Phosphor's
 # icons, whose licenses must travel with each copy.
+# usage: scripts/ci/build-archive.sh <name>, which writes <name>.tar.gz
+name=${1:?the archive needs a name}
 
 # SAGA_VERSION is the tag the release made, which both binaries print for --version; a build without it is no release.
 : "${SAGA_VERSION:?SAGA_VERSION must name the release tag}"
@@ -23,4 +25,4 @@ cp LICENSE "$staging/LICENSE"
 cp assets/fonts/OFL.txt "$staging/OFL.txt"
 cp assets/fonts/JetBrainsMono-OFL.txt "$staging/JetBrainsMono-OFL.txt"
 cp assets/icons/LICENSE "$staging/PHOSPHOR-LICENSE"
-tar -czf saga-linux-x86_64.tar.gz -C "$staging" saga saga-window LICENSE OFL.txt JetBrainsMono-OFL.txt PHOSPHOR-LICENSE
+tar -czf "$name.tar.gz" -C "$staging" saga saga-window LICENSE OFL.txt JetBrainsMono-OFL.txt PHOSPHOR-LICENSE

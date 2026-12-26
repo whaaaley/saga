@@ -1,17 +1,25 @@
 # Recommended setup
 
-saga starts your reviewer and your builder, but it does not limit what they can do on your machine. That is up to the setup around it.
-This page is the setup we run on Linux, one section per tool. Each says what the tool does for saga, how we set it up, and what it does not cover. Copy what fits.
+Saga starts your reviewer and your builder, but it does not limit what they can do on your machine. That is up to the setup around it.
+`saga` runs on Linux, on a Mac with an Apple processor, and on Windows inside WSL.
+`saga-window` runs on Linux, on a Mac with an Apple processor, and on Windows itself, where it uses the `saga` inside WSL.
+This page is the setup we run on Linux, one section per tool.
+Inside WSL it is the same.
+On a Mac all of it works but bubblewrap, which is a Linux program.
+Each says what the tool does for saga, how we set it up, and what it does not cover.
+Copy what fits.
 
 The whole of it, in `~/.config/saga/config.toml`:
 
 ```toml
 [saga]
 hooks.read = "via claude --read-only"
+hooks.second = "via agy --read-only"
 hooks.write = "via codex --write"
 ```
 
 - The **reviewer** is an agent that reads a finished step and approves or rejects it.
+- The **second reviewer** is another model that judges only the findings the reviewer was unsure of, as [The second opinion](gates.md#the-second-opinion) states. It is optional.
 - The **builder** is an agent that writes the code of an `agent_build` step, so the agent you talk to does not have to. It is optional.
 - The **brief** is the text saga hands either of them on standard input, as [Gates](gates.md) states.
 
@@ -36,7 +44,7 @@ Don't hold `agy` with its plan mode, `--mode plan`:
 
 ### One conversation for each project
 
-via keeps each agent's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
+Via keeps each agent's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
 
 - A target's `keep.find` reads the conversation's id out of what the agent printed, and `keep.args` hands it back on the next run.
 - The ids are in `~/.local/state/via/keep.toml`. Delete a project's line there to start a new conversation.
@@ -109,7 +117,7 @@ We also add these to `permissions.deny` in its settings, so it cannot answer a r
 }
 ```
 
-## countersign for files that matter
+## Countersign for files that matter
 
 An agent may edit any file it can write, its own saga's TOML included, and saga never asks you about it.
 For a file whose changes you want to approve, use [countersign](https://github.com/whaaaley/countersign), which remembers the version you approved and fails its check when the file differs.

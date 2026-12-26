@@ -50,6 +50,10 @@ fn running_in(folder: &Path) -> Vec<(String, String)> {
 #[cfg(target_os = "macos")]
 fn running_in(folder: &Path) -> Vec<(String, String)> {
   let listed = Command::new("lsof").args(["-w", "-a", "-d", "cwd", "-F", "pcn"]).output().unwrap();
+  // The test runs in a folder too, so a listing without the test itself shows nothing, and one that failed may miss any other.
+  let own = format!("p{}", std::process::id());
+  let complete = listed.status.success() && String::from_utf8_lossy(&listed.stdout).lines().any(|line| line == own);
+  assert!(complete || std::thread::panicking(), "lsof did not list the running processes, {}: {}", listed.status, String::from_utf8_lossy(&listed.stderr));
   let (mut pid, mut command, mut found) = (String::new(), String::new(), Vec::new());
   for line in String::from_utf8_lossy(&listed.stdout).lines() {
     match line.split_at(1) {
