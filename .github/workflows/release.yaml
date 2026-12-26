@@ -203,10 +203,11 @@ jobs:
           if [ -n "$state" ]; then gh release delete-asset "$TAG" saga-window-windows-x86_64.zip --repo "$REPO" --yes; fi
           gh release upload "$TAG" saga-window-windows-x86_64.zip --repo "$REPO"
 
-  # The action a workflow names as whaaaley/saga@v1. The tag moves once both archives it installs are up.
+  # The action a workflow names as whaaaley/saga@v1. The tag moves once both archives the action installs are up.
   action:
     name: Move the action's tag
     needs:
+      - release
       - archive
       - archive-mac
     runs-on: ubuntu-latest
@@ -214,12 +215,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Point v1 at this commit
+      # A rerun of an older release leaves the tag at the newest one.
+      - name: Point v1 at this release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
+          newest=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          if [ "$newest" != "$TAG" ]; then exit 0; fi
           if gh api "repos/$REPO/git/ref/tags/v1" --silent; then
             gh api -X PATCH "repos/$REPO/git/refs/tags/v1" -f sha="$SHA" -F force=true
           else

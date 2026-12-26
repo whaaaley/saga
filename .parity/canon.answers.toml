@@ -52,7 +52,7 @@ why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 
 verdict = "project"
 behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
 
-[[files.".github/workflows/release.yaml".68ae1cd4260f]]
+[[files.".github/workflows/release.yaml".8b590e1a9d7c]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable, and moves the tag of its action"
 verdict = "project"
 behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
