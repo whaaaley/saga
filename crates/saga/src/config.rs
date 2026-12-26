@@ -1,5 +1,6 @@
 use crate::features::APPROVE_FOR_ME;
 use crate::gates::review;
+use crate::state::agents::UNNAMED;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,8 @@ pub(crate) const LOCAL_CONFIG: &str = ".saga/config.toml";
 pub(crate) const READ: &str = "hooks.read";
 pub(crate) const WRITE: &str = "hooks.write";
 pub(crate) const ISSUES: &str = "hooks.issues";
+pub(crate) const READ_NAME: &str = "hooks.read.name";
+pub(crate) const WRITE_NAME: &str = "hooks.write.name";
 const COMMAND_KEYS: [&str; 3] = [READ, WRITE, ISSUES];
 const HOOKS: [&str; 3] = ["read", "write", "issues"];
 
@@ -75,13 +78,37 @@ fn flatten_hooks(shown: &Path, saga: &mut Table) -> Result<(), Failure> {
   }
   let Some(hooks) = saga.remove("hooks") else { return Ok(()) };
   let Some(hooks) = hooks.as_object() else { return Err(refused(shown, String::from("saga.hooks is not a table"))) };
-  for (hook, command) in hooks {
+  for (hook, set) in hooks {
     if !HOOKS.contains(&hook.as_str()) {
       return Err(refused(shown, format!("saga.hooks.{} is not a hook", hook)));
     }
-    saga.insert(format!("hooks.{}", hook), command.clone());
+    let key = format!("hooks.{}", hook);
+    let (command, name) = if key == ISSUES {
+      (set.clone(), None)
+    } else {
+      command_and_name(set).map_err(|reason| refused(shown, format!("saga.{} {}", key, reason)))?
+    };
+    if key != ISSUES {
+      saga.insert(format!("{}.name", key), name.map_or(serde_json::Value::Null, serde_json::Value::String));
+    }
+    saga.insert(key, command);
   }
   Ok(())
+}
+
+/// A plain command names nobody, which also takes back the name another config gave the hook it replaces.
+fn command_and_name(set: &serde_json::Value) -> Result<(serde_json::Value, Option<String>), String> {
+  let Some(table) = set.as_object() else { return Ok((set.clone(), None)) };
+  if let Some(key) = table.keys().find(|key| !["name", "run"].contains(&key.as_str())) {
+    return Err(format!("holds {}, and takes only name and run", key));
+  }
+  let Some(run) = table.get("run") else { return Err(String::from("has no run")) };
+  let named = table.get("name").map(|name| name.as_str().map(|name| name.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|name| !name.is_empty()));
+  match named {
+    Some(None) => Err(String::from("has a name that is not a nonempty string")),
+    Some(Some(name)) if name == UNNAMED => Err(format!("has the name {}, which stands for no name", UNNAMED)),
+    named => Ok((run.clone(), named.flatten())),
+  }
 }
 
 fn layer_of(shown: &Path, tables: &Table, folder: Option<&Path>) -> Result<Layer, Failure> {

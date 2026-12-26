@@ -9432,6 +9432,10 @@ mod beginning {
   }
 }
 
+fn model_lines(log: &str) -> Vec<&str> {
+  log.lines().filter(|line| line.starts_with(r#"{"model""#)).collect()
+}
+
 mod token_counts {
   use super::*;
 
@@ -9653,6 +9657,67 @@ mod token_counts {
 
     let run = project.saga(&["status", "--saga", "plan", "--tokens"]);
     assert_eq!(run.text, "2 1 reviewer 0 0 one small model\n2 2 reviewer 0 0 unknown\n2 3 reviewer 7 70 two\n");
+  }
+
+  #[test]
+  fn a_name_in_the_hook_counts_before_the_model_the_reviewer_prints() {
+    let project = reviewing();
+    let read = "sh scripts/review";
+    project.write_config(&serde_json::json!({ "saga": { "hooks": { "read": { "name": "Codex  medium", "run": read } } } }).to_string());
+    project.write(".during", r#"echo '{"model": "two"}'; echo '{"tokens": {"new": 7, "cached": 70}}'"#);
+    project.review("reject\n1. a.rs:1 is wrong");
+    assert_eq!(model_lines(&project.read(".saga/agents/plan.log")), [r#"{"model":"Codex medium"}"#]);
+    project.write_config(&serde_json::json!({ "saga": { "hooks": { "read": { "run": read } } } }).to_string());
+    project.write(".answer", "approve");
+    project.advance(&[]);
+
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 reviewer 7 70 Codex medium\n2 2 reviewer 7 70 two\n");
+  }
+
+  #[test]
+  fn a_plain_hook_of_the_project_takes_back_the_name_of_the_global_one() {
+    let project = reviewing();
+    project.write("config-home/saga/config.toml", "[saga.hooks]\nread = { name = \"Global\", run = \"exit 1\" }\n");
+    project.write_config(r#"{ "saga": { "hooks": { "read": "sh scripts/review" } } }"#);
+    let run = project.review("reject\n1. a.rs:1 is wrong");
+
+    assert!(run.text.contains("a.rs:1 is wrong"), "{}", run.text);
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 reviewer 0 0 unknown\n");
+  }
+
+  #[test]
+  fn a_follow_up_keeps_the_name_of_the_hook_its_review_started_with() {
+    let project = reviewing();
+    let named = |name: &str| serde_json::json!({ "saga": { "hooks": { "read": { "name": name, "run": "sh scripts/forgetful" } } } }).to_string();
+    let script = "if [ -e brief.txt ]; then id=$(sed -n 's/^unlock id: //p'); printf '{\"verdict\": \"approve\", \"id\": \"%s\"}\\n' \"$id\"; else cat > brief.txt; cp renamed.toml .saga/config.toml; echo thinking; fi\n";
+    project.write("scripts/forgetful", script);
+    project.write_config(&named("Second"));
+    project.write("renamed.toml", &project.read(".saga/config.toml"));
+    project.write_config(&named("First"));
+
+    let run = project.advance(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(project.read(".saga/config.toml"), project.read("renamed.toml"));
+    assert_eq!(project.saga(&["status", "--saga", "plan", "--tokens"]).text, "2 1 reviewer 0 0 First\n");
+  }
+
+  #[test]
+  fn a_hook_table_takes_a_command_and_a_name_alone() {
+    let project = Project::new();
+    for (hook, reason) in [
+      ("read = { name = \"One\" }", "saga.hooks.read has no run"),
+      ("write = { run = \"true\", name = \" \" }", "saga.hooks.write has a name that is not a nonempty string"),
+      ("read = { run = \"true\", name = \" unknown \" }", "saga.hooks.read has the name unknown, which stands for no name"),
+      ("write = { run = \"true\", model = \"one\" }", "saga.hooks.write holds model, and takes only name and run"),
+      ("read = { run = 1 }", "saga.hooks.read is not a command"),
+      ("issues = { run = \"true\" }", "saga.hooks.issues is not a command"),
+    ] {
+      project.write(".saga/config.toml", &format!("[saga.hooks]\n{hook}\n"));
+      let run = project.saga(&["status", "--features"]);
+      assert_eq!(run.code, 2, "{}", run.text);
+      assert!(run.text.contains(reason), "{}", run.text);
+    }
   }
 
   #[test]
@@ -10643,6 +10708,39 @@ mod building {
   }
 
   #[test]
+  fn a_builder_goes_by_the_name_in_its_hook() {
+    let project = with_builder("true");
+    let build = r#"cat > /dev/null; echo '{"model": "two"}'; touch done.txt"#;
+    let write = serde_json::json!({ "name": "Codex high", "run": build });
+    project.write_config(&serde_json::json!({ "saga": { "hooks": { "read": "sh scripts/review", "write": write } } }).to_string());
+    let checked = "cp .saga/agents/built.log built-kept.log && test -f done.txt";
+    project.write("sagas/built.toml", &BUILD_THEN_REVIEW.replace("test -f done.txt", checked));
+
+    let run = project.advance(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(status_line(&project, "built", 1).starts_with("  passed "), "{}", run.text);
+    let tokens = project.saga(&["status", "--saga", "built", "--tokens"]).text;
+    assert_eq!(tokens, "1 1 builder 0 0 Codex high\n2 1 reviewer 0 0 unknown\n");
+    assert_eq!(model_lines(&project.read("built-kept.log")), [r#"{"model":"Codex high"}"#]);
+  }
+
+  #[test]
+  fn the_names_of_the_hooks_are_kept_when_the_agent_log_cannot_open() {
+    let project = with_builder("true");
+    let read = serde_json::json!({ "name": "Codex medium", "run": "sh scripts/review" });
+    let write = serde_json::json!({ "name": "Codex high", "run": "cat > /dev/null; touch done.txt" });
+    project.write_config(&serde_json::json!({ "saga": { "hooks": { "read": read, "write": write } } }).to_string());
+    fs::create_dir_all(project.root.join(".saga/agents/built.log")).unwrap();
+
+    project.advance(&[]);
+
+    assert!(project.root.join(".saga/agents/built.log").is_dir());
+    let tokens = project.saga(&["status", "--saga", "built", "--tokens"]).text;
+    assert_eq!(tokens, "1 1 builder 0 0 Codex high\n2 1 reviewer 0 0 Codex medium\n");
+  }
+
+  #[test]
   fn an_advance_whose_builder_leaves_the_check_failing_does_not_pass_the_step() {
     let project = with_builder("cat > /dev/null");
 
@@ -11296,6 +11394,37 @@ mod agent_log {
 
     assert!(first.contains("first run\n"), "{}", first);
     assert!(second.contains("first run\n") && second.contains("second run\n"), "{}", second);
+  }
+
+  #[test]
+  fn what_a_builder_descendant_reports_once_its_run_ended_is_not_counted() {
+    let late = r#"touch away
+for _ in $(seq 200); do [ -f next ] && break; sleep 0.05; done
+echo '{"tokens": {"new": 5, "cached": 50}}'
+echo '{"model": "late"}'
+touch late
+"#;
+    let saga = r#"version = 1
+name = "Late"
+
+[[step]]
+prompt = "Build it"
+check = { gate = "agent_build", run = "test -f done.txt" }
+
+[[step]]
+prompt = "Wait for the late lines"
+check = { gate = "command_succeed", run = "touch next; until [ -f late ]; do sleep 0.05; done; sleep 0.3" }
+"#;
+    let project = Project::new();
+    project.write("scripts/late", late);
+    project.write_config(&serde_json::json!({ "saga": { "hooks": { "write": "cat > /dev/null; setsid sh scripts/late & until [ -f away ]; do sleep 0.01; done; touch done.txt" } } }).to_string());
+    project.write("sagas/late.toml", saga);
+    project.saga(&["start", "late"]);
+
+    let run = project.advance(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert_eq!(project.saga(&["status", "--saga", "late", "--tokens"]).text, "");
   }
 
   #[test]
@@ -13858,6 +13987,25 @@ mod config_search {
 
     assert_eq!(run.code, 0, "{}", run.text);
     assert!(run.text.contains("complete"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_global_reviewer_with_a_name_runs_its_script_from_the_global_folder() {
+    let project = Project::new();
+    project.remove(".saga/config.toml");
+    project.write("sagas/review.toml", "version = 1\nname = \"Review\"\n\n[[step]]\nprompt = \"Review it\"\ncheck = { gate = \"agent_review\" }\n");
+    let approving = "#!/bin/sh\nid=$(sed -n 's/^unlock id: //p')\necho \"{\\\"verdict\\\": \\\"approve\\\", \\\"id\\\": \\\"$id\\\"}\"\n";
+    project.write("config-home/saga/scripts/review", &format!("{}touch global-ran.txt\n", approving));
+    project.write("scripts/review", &format!("{}touch project-ran.txt\n", approving));
+    global(&project, "[saga.hooks]\nread = { name = \"Global\", run = \"sh scripts/review\" }\n");
+    project.saga(&["start", "review"]);
+
+    let run = project.advance(&[]);
+
+    assert_eq!(run.code, 0, "{}", run.text);
+    assert!(project.root.join("global-ran.txt").exists(), "{}", run.text);
+    assert!(!project.root.join("project-ran.txt").exists(), "{}", run.text);
+    assert_eq!(project.saga(&["status", "--saga", "review", "--tokens"]).text, "1 1 reviewer 0 0 Global\n");
   }
 
   #[test]

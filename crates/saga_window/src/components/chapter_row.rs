@@ -691,8 +691,8 @@ mod tests {
   }
 
   #[gpui::test]
-  fn each_round_in_the_step_list_names_its_own_reviewer_or_an_unknown_one(cx: &mut gpui::TestAppContext) {
-    let counts = "1 1 reviewer 6000 120000 one\n1 1 second-opinion 900 4000 two\n1 2 reviewer 0 0 unknown\n1 3 reviewer 800 7000 three\n";
+  fn each_round_in_the_step_list_names_its_own_builder_or_reviewer_or_an_unknown_one(cx: &mut gpui::TestAppContext) {
+    let counts = "1 1 builder 50 600 Codex high\n1 1 reviewer 6000 120000 one\n1 1 second-opinion 900 4000 two\n1 2 reviewer 0 0 unknown\n1 3 reviewer 800 7000 three\n";
     let status = crate::fixtures::polled("Saga\n  active  1. Review it (round 3)\n", crate::fixtures::CURRENT);
     let view = parse::with_tokens(status, crate::fixtures::exited(0, counts));
     let parse::View::Saga { status, .. } = view else { panic!("no saga view") };
@@ -717,7 +717,7 @@ mod tests {
     });
 
     assert!(cx.debug_bounds("round-reviewer two").is_none());
-    let tops = ["one", "unknown reviewer", "three"].map(|who| cx.debug_bounds(format!("round-reviewer {}", who).leak()).map(|bounds| bounds.top()));
+    let tops = ["Codex high", "one", "unknown reviewer", "three"].map(|who| cx.debug_bounds(format!("round-reviewer {}", who).leak()).map(|bounds| bounds.top()));
 
     assert!(tops.iter().all(Option::is_some) && tops.is_sorted_by(|above, below| above < below), "{:?}", tops);
   }

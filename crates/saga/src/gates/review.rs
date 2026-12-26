@@ -54,13 +54,13 @@ pub(crate) fn review(guard: fs::File, name: &str, saga: &Saga, state: State) -> 
   let log = run_log(&job);
   let lease = take_driver_lease(name)?;
   let brief = brief(saga, job.number, &job.id, &settled, &changes::write(name)?);
-  let launched = launch(&reviewer, &session, &log, &output_path(name)?)?;
+  let launched = launch(&reviewer.command, &session, &log, &output_path(name)?)?;
   let state = store::with_checkpoint(name, machine::review_begun(state))?;
   let attempt_number = state.attempts + 1;
   let runner = lib::process::identity(launched.0.id());
   runner.iter().try_for_each(|runner| runners::record_runner(name, runner))?;
   let attempt = Attempt {
-    reviewer: reviewer.clone(),
+    reviewer: reviewer.command.clone(),
     runner,
     counted: true,
     ..gates::outcome::attempt(saga, &state, Gate::Review, &job.id)?
@@ -100,7 +100,7 @@ struct Reviewing<'a> {
   run: u64,
   attempt_hash: String,
   id: String,
-  reviewer: &'a str,
+  reviewer: &'a Hook,
   session: &'a Path,
   number: usize,
   saga: &'a str,
@@ -110,7 +110,7 @@ struct Reviewing<'a> {
 }
 
 fn run_log(job: &Reviewing) -> Log {
-  Log::begin(job.name, agents::REVIEWER, job.number, job.title, Some(&job.id), job.counted.clone(), false)
+  Log::begin(job.name, agents::REVIEWER, job.number, job.title, Some(&job.id), job.counted.clone(), false).named(job.reviewer.name.clone())
 }
 
 fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launched: Launched) -> anyhow::Result<()> {
@@ -152,7 +152,7 @@ fn run_reviewer(job: &Reviewing, brief: &str, started: u64, mut log: Log, launch
       lib::spawn::drain(std::mem::take(&mut readers), OUTPUT_GRACE);
       log.end(outcome);
       log = run_log(job);
-      (child, gathered, at_end, readers) = launch(job.reviewer, job.session, &log, &output_path(job.name)?)?;
+      (child, gathered, at_end, readers) = launch(&job.reviewer.command, job.session, &log, &output_path(job.name)?)?;
       renew_runner(job, &mut child)?;
       release(&mut child, &format!("{}\n\n{}", message::text(&follow_up).trim_end(), brief));
       exited_at = None;
@@ -225,9 +225,9 @@ fn second_opinion(job: &Reviewing, attempt: usize, unsure: &[Raised]) -> anyhow:
     failed: Some(String::from(why)),
   };
   let id = keys::fresh_id()?;
-  let log = Log::begin(job.name, agents::SECOND_OPINION, job.number, job.title, Some(&id), job.counted.clone(), false);
+  let log = Log::begin(job.name, agents::SECOND_OPINION, job.number, job.title, Some(&id), job.counted.clone(), false).named(job.reviewer.name.clone());
   let output = reviewing_folder(job.name)?.join(format!("second-{}.out", attempt));
-  let launched = fresh_folder(&review_folder(job.name)?.join("second")).and_then(|session| launch(job.reviewer, &session, &log, &output));
+  let launched = fresh_folder(&review_folder(job.name)?.join("second")).and_then(|session| launch(&job.reviewer.command, &session, &log, &output));
   let opinion = match launched {
     Ok(launched) => heard_opinion(job, &id, launched, unsure)?.map_err(failed),
     Err(_) => Err(failed("could not start")),
@@ -301,7 +301,17 @@ fn settle_vote(guard: &fs::File, job: &Reviewing, opinion: Opinion) -> anyhow::R
   gates::attempt::present(guard, &job.id, answer)
 }
 
-const SAGA_KEYS: [&str; 7] = [features::APPROVE_FOR_ME, crate::config::READ, crate::config::WRITE, "round_cap", "features", crate::config::ISSUES, "kinds"];
+const SAGA_KEYS: [&str; 9] = [
+  features::APPROVE_FOR_ME,
+  crate::config::READ,
+  crate::config::READ_NAME,
+  crate::config::WRITE,
+  crate::config::WRITE_NAME,
+  "round_cap",
+  "features",
+  crate::config::ISSUES,
+  "kinds",
+];
 
 pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Option<serde_json::Map<String, serde_json::Value>>> {
   let text = match read {
@@ -337,7 +347,7 @@ pub(crate) fn tools_config_of(path: &Path, read: &std::io::Result<String>) -> an
 
 pub(crate) fn reviewer_set() -> String {
   let (path, read) = crate::config::load();
-  reviewer_of(&path, &read).unwrap_or_default()
+  reviewer_of(&path, &read).map(|reviewer| reviewer.command).unwrap_or_default()
 }
 
 pub(crate) fn rebase_command(command: &str, folder: &Path) -> String {
@@ -430,12 +440,24 @@ fn shell_parts(line: &str) -> Vec<Vec<Word>> {
 
 static INTERPRETERS: LazyLock<HashSet<&str>> = LazyLock::new(|| ["sh", "bash", "dash", "zsh", "python", "python3", "node", "deno", "perl", "ruby"].into_iter().collect());
 
-pub(crate) fn hook_of(path: &Path, read: &std::io::Result<String>, key: &str) -> anyhow::Result<Option<String>> {
-  let tools = tools_config_of(path, read)?.unwrap_or_default();
-  Ok(tools.get(key).and_then(serde_json::Value::as_str).filter(|command| !command.trim().is_empty()).map(String::from))
+/// A hook's command, and the name its agent is shown under. They are read together, so a name never goes to a run of another command.
+#[derive(Clone)]
+pub(crate) struct Hook {
+  pub(crate) command: String,
+  pub(crate) name: Option<String>,
 }
 
-pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
+pub(crate) fn hook_of(path: &Path, read: &std::io::Result<String>, key: &str) -> anyhow::Result<Option<Hook>> {
+  let tools = tools_config_of(path, read)?.unwrap_or_default();
+  let text = |key: &str| tools.get(key).and_then(serde_json::Value::as_str).map(String::from);
+  let command = text(key).filter(|command| !command.trim().is_empty());
+  Ok(command.map(|command| Hook {
+    command,
+    name: text(&format!("{}.name", key)),
+  }))
+}
+
+pub(crate) fn reviewer_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<Hook> {
   hook_of(path, read, crate::config::READ)?.ok_or_else(|| anyhow::anyhow!("no read hook set: run saga init or add saga.hooks.read to {}", path.display()))
 }
 

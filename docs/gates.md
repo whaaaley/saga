@@ -376,7 +376,9 @@ When it is emptied:
 | `saga: <text>` | a line saga adds itself |
 
 The round comes from the state. A follow-up writes the round of the review it follows up, and a check or builder of a step with no review `round 1`.
-No line saga writes there names a model, since only the agent knows it. An agent can [say which model it is](#the-model) itself.
+A hook with a [name](config.md#hooks) has it written there first, as `{"model": "<name>"}`.
+Without one, no line saga writes there names a model, since only the agent knows it.
+An agent can [say which model it is](#the-model) itself.
 
 A check after a builder run is no run of its own. It writes no head or `run:` lines, only its `tool:`, `tool+` and `tool exit` lines after the builder's last line and before the builder's `run: ended` line. The builder's round so holds the check that decided it, its outcome and duration staying the build's.
 
@@ -419,7 +421,9 @@ A reviewer or builder can report what it spent, by printing one line that is a J
 - It adds them to the token count of the step's round under way, the round `saga status` prints. Saga keeps that in the saga's state for every run and follow-up of the round and never empties it. A check or builder run of a step with no review counts as round 1.
 - `saga status --saga <name> --tokens` prints one line for each agent in each round, `<n> <round> <agent> <new> <cached> <model>`, in step order and then round order, so a passed step keeps every round's. It exits as `saga status` does.
   - `<agent>` is `reviewer`, `second-opinion` or `builder`, each counted apart. A follow-up adds to the line of the agent it follows up.
-  - `<model>` is the last one the agent [named](#the-model), its spaces kept, or `unknown` when it named none.
+  - `<model>` is the [name of its hook](config.md#hooks), whatever the agent prints.
+    Without one it is the last model the agent [named](#the-model), or `unknown` when it named none.
+    Either keeps its spaces, a run of them as one.
   - A reviewer always has a line, and another when it was asked again, `0 0` when they reported no tokens.
     A builder has one once it reported tokens or a model.
   - A round still running has no line until its agent reports either.
@@ -429,7 +433,10 @@ A reviewer or builder can report what it spent, by printing one line that is a J
 
 ### The model
 
-A reviewer or builder can say which model it is, by printing one line that is a JSON object:
+The simplest way to show who reviewed or built is a [name in the hook](config.md#hooks).
+It counts before anything the agent prints.
+
+Without one, a reviewer or builder can say which model it is, by printing one line that is a JSON object:
 
 ```json
 {"model": "claude-fable-5-2"}
@@ -437,12 +444,15 @@ A reviewer or builder can say which model it is, by printing one line that is a 
 
 - It goes on a line of its own, anywhere before the answer, since saga reads the last line as the answer.
 - Saga logs it as printed and keeps it for the round, since the reviewer can change between two rounds. `saga status --tokens` prints it.
-- The window's step list names each round's reviewer beside its label, and the run log under each review's [result](#the-result-bar) and at its [foot](window.md#run-log). A review that named no model reads `unknown reviewer`, never left out.
+- The window's step list names each round's reviewer beside its label, and the run log under each review's [result](#the-result-bar) and at its [foot](window.md#run-log).
+  A builder that shares a round with a review has a row of its own above it.
+  A review that named no model reads `unknown reviewer`, never left out.
 - `model` is a string that isn't blank, and the object holds nothing else. Any other line is the agent's text.
-- An agent that can't tell its model prints no such line. The command that starts it can print the line first, as `codex` needs, whose output names no model:
+- Under a hook with a name such a line is left out of the log.
+- An agent such as `codex` can't tell its model and prints no such line, so give its hook a name:
 
   ```toml
-  hooks.read = "echo '{\"model\": \"<model>\"}'; via codex --read-only --model <model>"
+  hooks.read = { name = "<model>", run = "via codex --read-only --model <model>" }
   ```
 
 ## How the sidebar draws a run

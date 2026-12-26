@@ -89,7 +89,7 @@ fn print_tokens(shown: &Shown) {
   let mut numbered: Vec<(usize, &Spent)> = numbered.filter(|(step, run)| under_way != Some((*step, run.round())) || !run.said_nothing()).collect();
   numbered.sort_by_key(|(step, run)| (*step, run.round(), run.agent()));
   for (step, run) in numbered {
-    println!("{} {} {} {} {} {}", step, run.round(), run.agent(), run.new, run.cached, run.model.as_deref().unwrap_or("unknown"));
+    println!("{} {} {} {} {} {}", step, run.round(), run.agent(), run.new, run.cached, run.model.as_deref().unwrap_or(agents::UNNAMED));
   }
 }
 

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 pub(crate) const BUILD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<String> {
+pub(crate) fn builder_of(path: &Path, read: &std::io::Result<String>) -> anyhow::Result<review::Hook> {
   review::hook_of(path, read, crate::config::WRITE)?.ok_or_else(|| anyhow::anyhow!("no write hook set: add saga.hooks.write to {}", path.display()))
 }
 
@@ -38,7 +38,7 @@ pub(crate) fn brief(saga: &Saga, at: usize, working: &Chapter, fixed: &[String])
 }
 
 pub(crate) struct Prepared {
-  builder: String,
+  builder: review::Hook,
   brief: String,
   step: usize,
   counted: Option<(String, usize, usize)>,
@@ -74,9 +74,9 @@ pub(crate) fn build_then_check(prepared: Prepared, name: &str, id: &str, launche
   }
   let hash = keys::hash_key(id);
   let pid = launched.pid();
-  let log = Log::begin(name, "builder", prepared.step, &prepared.title, None, prepared.counted.clone(), false);
+  let log = Log::begin(name, "builder", prepared.step, &prepared.title, None, prepared.counted.clone(), false).named(prepared.builder.name);
   let moved = format!("step {} changed while the builder ran", prepared.step);
-  let answer = match run_builder(&prepared.builder, prepared.brief, name, &hash, &log) {
+  let answer = match run_builder(&prepared.builder.command, prepared.brief, name, &hash, &log) {
     Ok(Built::Exited { failed }) => {
       let guard = store::lock()?;
       let checking = store::read_state(name).ok().and_then(|now| machine::with_phase(now, &hash, Gate::Check, pid.and_then(process::identity)));

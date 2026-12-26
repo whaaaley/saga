@@ -16,10 +16,11 @@ This global config has a reviewer and a builder, each a [via](https://github.com
 
 ```toml
 [saga]
-hooks.read = "via claude --read-only"
-hooks.write = "via codex --write"
+hooks.read = { name = "Claude", run = "via claude --read-only" }
+hooks.write = { name = "Codex", run = "via codex --write" }
 ```
 
+The names are what the window shows beside each review and build.
 A project's `.saga/config.toml` overrides any of it, as [Where saga finds its config](#where-saga-finds-its-config) states.
 
 The window's own settings go in the same global file, under `[saga-window]`. Pick the line for your sound player:
@@ -162,7 +163,14 @@ issues = "sh scripts/issues.sh"
 - `read` may read files and answers.
   `write` may read and change them, and a command then checks the edits.
 - Each hook is one command. The agent, the model and the effort are in it, and saga hands it over without reading it, so every reviewer and builder is treated alike.
-- A hook set to anything but a string, a list included, exits 2 with `cannot read <path>: saga.hooks.<key> is not a command`.
+- `read` and `write` also take a table with a `name`, as `read = { name = "Claude", run = "via claude --read-only" }`.
+  The name stands wherever saga or the window says who reviewed or built, and counts before a [model the agent names](gates.md#the-model).
+  A plain command replaces a table whole, its name included.
+- A table with no `run` exits 2 with `cannot read <path>: saga.hooks.<key> has no run`.
+  A blank `name` exits 2 with `cannot read <path>: saga.hooks.<key> has a name that is not a nonempty string`.
+  The name `unknown` stands for no name, so it exits 2 with `cannot read <path>: saga.hooks.<key> has the name unknown, which stands for no name`.
+  Any other key exits 2 with `cannot read <path>: saga.hooks.<key> holds <other>, and takes only name and run`.
+- A hook set to anything else, a list included, exits 2 with `cannot read <path>: saga.hooks.<key> is not a command`.
 - Set in the global file, `issues` runs `~/.config/saga/scripts/issues.sh`, one script for every project.
 - A check's `run` is not a hook. Saga runs it as a step's check and judges it by its exit status and, when the step sets `output`, its standard output.
 - `saga.hooks` that is not a table exits 2 at any command reading the saga config with `cannot read <path>: saga.hooks is not a table`, and a key in it other than these three with `cannot read <path>: saga.hooks.<key> is not a hook`.

@@ -348,7 +348,9 @@ fn details(chapter: &ChapterLine) -> Vec<ListRow> {
     while let Some(earlier) = unheaded.next_if(|ran| ran.round < round) {
       rows.push(ran_row(earlier));
     }
-    rows.push(ListRow::Round(step.clone(), runs.iter().find(|ran| ran.round == round).cloned()));
+    let (reviews, others): (Vec<&Ran>, Vec<&Ran>) = runs.iter().filter(|ran| ran.round == round).partition(|ran| ran.agent == "reviewer");
+    rows.extend(others.into_iter().map(ran_row));
+    rows.push(ListRow::Round(step.clone(), reviews.first().copied().cloned()));
     let clean_row = || {
       ListRow::Detail(Step {
         label: StepLabel::Answered,
@@ -786,6 +788,31 @@ pub(crate) mod tests {
     assert_eq!(rounds(&clean), headed(&["round 1"], &clean.runs));
     let shown = [ran(1, "reviewer", (1, 2), None), ran(2, "reviewer", (6, 8), Some("two")), ran(3, "reviewer", (5, 6), Some("one"))];
     assert_eq!(rounds(&later), headed(&["round 1", "round 2", "round 3"], &shown));
+  }
+
+  #[test]
+  fn a_rejected_round_names_its_reviewer_and_the_builder_that_fixed_the_one_before() {
+    let mut fixed = parse::chapter_line(Label::Passed, "1", String::from("Review it"), 1).expect("a line");
+    fixed.steps = ["round 1", "round 2"]
+      .map(|title| Step {
+        label: StepLabel::Round,
+        title: String::from(title),
+      })
+      .to_vec();
+    let first = ran(1, "reviewer", (1, 2), Some("reads"));
+    let round_two = [ran(2, "builder", (3, 4), Some("writes")), ran(2, "reviewer", (5, 6), Some("reads")), ran(2, "second-opinion", (1, 1), Some("reads"))];
+    fixed.runs = [std::slice::from_ref(&first), round_two.as_slice()].concat();
+
+    let named: Vec<(String, Option<Ran>)> = details(&fixed)
+      .into_iter()
+      .filter_map(|row| match row {
+        ListRow::Round(step, ran) => Some((step.title, ran)),
+        _ => None,
+      })
+      .collect();
+
+    let shown = [("round 1", first), ("round 2", round_two[0].clone()), ("round 2", ran(2, "reviewer", (6, 7), Some("reads")))];
+    assert_eq!(named, shown.map(|(title, ran)| (String::from(title), Some(ran))));
   }
 
   #[test]

@@ -58,7 +58,10 @@ struct Session {
   begun: bool,
 }
 
-#[derive(serde::Deserialize)]
+/// What `saga status --tokens` prints for an agent that nobody named.
+pub(crate) const UNNAMED: &str = "unknown";
+
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct ModelLine {
   model: String,
@@ -253,6 +256,7 @@ pub(crate) struct Log {
   mask: Option<String>,
   warned: Arc<AtomicBool>,
   counted: Option<(String, Run)>,
+  named: bool,
   told: Arc<Mutex<Told>>,
   kept: Option<(PathBuf, PathBuf)>,
   started: Option<u64>,
@@ -309,6 +313,22 @@ impl Log {
     log
   }
 
+  /// Shows the agent under the name its hook was given, whatever model it says it is.
+  pub(crate) fn named(mut self, name: Option<String>) -> Log {
+    if let Some(model) = name {
+      if self.file.lock().is_ok_and(|file| file.is_some()) {
+        let line = serde_json::to_string(&ModelLine { model }).expect("a line of one string");
+        if let Some(problem) = self.append(line.as_bytes()) {
+          warn::warn(problem);
+        }
+      } else if let Some((name, run)) = &self.counted {
+        uncounted(add_run(name, run, Counts::default(), Some(model)));
+      }
+      self.named = true;
+    }
+    self
+  }
+
   pub(crate) fn none() -> Log {
     Log::over(PathBuf::new(), None, None, None)
   }
@@ -327,6 +347,7 @@ impl Log {
       mask: mask.map(String::from),
       warned: Arc::new(AtomicBool::new(false)),
       counted: None,
+      named: false,
       told: Arc::new(Mutex::new(Told::default())),
       kept: None,
       started: None,
@@ -341,6 +362,9 @@ impl Log {
       Some(id) if !id.is_empty() => text.replace(id.as_str(), "<id>"),
       _ => text.into_owned(),
     };
+    if self.named && model_line(&text).is_some() {
+      return None;
+    }
     let Ok(mut file) = self.file.lock() else { return None };
     let file = file.as_mut()?;
     if let Some(counted) = &self.counted {
