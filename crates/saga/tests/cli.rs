@@ -6036,6 +6036,16 @@ mod sections_gates {
   }
 
   #[test]
+  fn a_check_for_one_heading_says_one_section() {
+    let project = Project::new();
+    project.write("sagas/plan.toml", &one_step(r###"{ gate = "file_sections", path = "doc.md", sections = ["## One"] }"###));
+
+    let run = project.saga(&["start", "plan"]);
+
+    assert!(run.text.contains("check: `doc.md` must hold 1 section\n"), "{}", run.text);
+  }
+
+  #[test]
   fn marks_name_the_gate_file_sections() {
     let project = started(DOC);
 
@@ -13140,6 +13150,13 @@ under way: 12s, 1m CPU, 2.1 GB at most
     check check failed: 12s, 1m CPU, 2.1 GB at most
 ";
     assert_eq!(told, expected);
+  }
+
+  #[test]
+  fn a_run_that_asked_its_model_once_says_one_call() {
+    let told = costs_of(&started(), "110 Run ended on step 1: reviewer approved 10000 3 2000 6000 0 1 0 0\n110 Step 1 passed: Read it");
+
+    assert_eq!(told.matches("6k cached, 1 call of 8k\n").count(), 3, "{told}");
   }
 
   #[test]

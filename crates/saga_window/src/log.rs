@@ -6,6 +6,7 @@ use crate::sound::Ding;
 use crate::style::LINE;
 use crate::tabs::Row;
 use gpui::{ListAlignment, ListOffset, ListState, px, rgb};
+use lib::counts::counted;
 use lib::local_time::{Day, Moment};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -145,8 +146,7 @@ impl Count {
   }
 
   pub(crate) fn words(self) -> String {
-    let counted = |count: usize, one: &str| format!("{} {}{}", count, one, if count == 1 { "" } else { "s" });
-    format!("{}, {}", counted(self.chapters, "chapter"), counted(self.steps, "step"))
+    format!("{}, {}", counted(self.chapters, "chapter", "chapters"), counted(self.steps, "step", "steps"))
   }
 }
 

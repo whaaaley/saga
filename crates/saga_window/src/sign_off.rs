@@ -3,6 +3,7 @@ use crate::parse::{ChapterLine, Current, Label, Mark, Run, View};
 use crate::socket::Filed;
 use crate::system;
 use crate::tabs::{Lifecycle, SagaTab};
+use lib::counts::counted;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,9 +15,11 @@ pub(crate) fn band(current: Option<&Current>, chapters: &[ChapterLine], mark: Op
   let row = |label: &str, value: String| (String::from(label), value);
   let Some(current) = current else {
     let (passed, skipped) = (parse::labeled(chapters, &Label::Passed), parse::labeled(chapters, &Label::Skipped));
+    let steps = counted(passed, "step", "steps");
     let told = match skipped {
-      0 => format!("complete: all {} steps passed", passed),
-      _ => format!("complete: {} steps passed, {} skipped", passed, skipped),
+      0 if passed > 1 => format!("complete: all {} passed", steps),
+      0 => format!("complete: {} passed", steps),
+      _ => format!("complete: {} passed, {} skipped", steps, skipped),
     };
     return vec![row("state", told)];
   };
@@ -62,7 +65,7 @@ fn gate_text(current: &Current, mark: Option<Mark>) -> String {
     Some("build") => String::from("building, the builder writes the change"),
     Some(_) => format!("checking: {}", check),
     None if matches!(mark, Some(Mark::Review | Mark::User)) && !current.open.is_empty() => {
-      format!("round {} rejected, {} findings open", current.round.saturating_sub(1).max(1), current.open.len())
+      format!("round {} rejected, {} open", current.round.saturating_sub(1).max(1), counted(current.open.len(), "finding", "findings"))
     }
     None if mark == Some(Mark::Review) => String::from("waiting, the run hands it to the reviewer"),
     None if mark == Some(Mark::Build) => String::from("waiting, the run hands it to the builder"),
@@ -557,8 +560,9 @@ mod tests {
   fn the_band_once_complete_states_it() {
     let told = |status: &str| band(None, &parse::parse_status(status).chapters, None);
 
+    assert_eq!(told("S\n  passed  1. One\n"), [(String::from("state"), String::from("complete: 1 step passed"))]);
     assert_eq!(told("S\n  passed  1. One\n  passed  2. Two\n"), [(String::from("state"), String::from("complete: all 2 steps passed"))]);
-    assert_eq!(told("S\n  passed  1. One\n  skipped 2. Two\n"), [(String::from("state"), String::from("complete: 1 steps passed, 1 skipped"))]);
+    assert_eq!(told("S\n  passed  1. One\n  skipped 2. Two\n"), [(String::from("state"), String::from("complete: 1 step passed, 1 skipped"))]);
   }
 
   #[test]
@@ -839,7 +843,7 @@ mod tests {
       Some(Mark::User),
     );
 
-    let expected = [("user gate", "round 1 rejected, 1 findings open"), ("finding", "1. too wide"), ("next", "fix each finding, then run saga go")];
+    let expected = [("user gate", "round 1 rejected, 1 finding open"), ("finding", "1. too wide"), ("next", "fix each finding, then run saga go")];
     assert_eq!(rows, expected.map(|(label, value)| (String::from(label), String::from(value))));
   }
 

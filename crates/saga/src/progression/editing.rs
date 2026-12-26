@@ -3,6 +3,7 @@ use crate::format::{ids, include};
 use crate::progression::progress;
 use crate::progression::types::{Active, Began, Mark, State, Stopped};
 use crate::requests::pin;
+use lib::counts::counted;
 
 fn count_of(saga: &Saga, id: &str) -> Option<usize> {
   saga.entries.iter().find(|entry| entry.id == id).map(|entry| entry.count)
@@ -39,14 +40,10 @@ fn worked(stored: &State, id: &str) -> Option<&'static str> {
   }
 }
 
-fn counted(count: usize) -> String {
-  format!("{} {}", count, if count == 1 { "step" } else { "steps" })
-}
-
 fn changes(saga: &Saga, stored: &State) -> Vec<String> {
   let lost = |began: &Began| match count_of(saga, &began.id) {
     None => worked(stored, &began.id).map(|word| (began.at, format!("removes {}: {}", began.title, word))),
-    Some(count) if count < began.steps => Some((began.at, format!("shortens {}: {}, was {}", began.title, counted(count), began.steps))),
+    Some(count) if count < began.steps => Some((began.at, format!("shortens {}: {}, was {}", began.title, counted(count, "step", "steps"), began.steps))),
     Some(_) => None,
   };
   let mut found: Vec<(u64, String)> = stored.began.iter().filter_map(lost).collect();

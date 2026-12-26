@@ -299,8 +299,7 @@ impl Judged {
   pub(crate) fn counted(&self) -> Option<String> {
     match self.skipped.len() {
       0 => None,
-      1 => Some(String::from("1 finding")),
-      many => Some(format!("{} findings", many)),
+      count => Some(lib::counts::counted(count, "finding", "findings")),
     }
   }
 }

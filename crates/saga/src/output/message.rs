@@ -1,5 +1,6 @@
 use crate::output::texts::{self, RULE_LINE};
 use crate::progression::types::Raised;
+use lib::counts::counted;
 use saga_format::stream::Press;
 
 const SHOWN_PASSES: usize = 10;
@@ -234,7 +235,7 @@ fn unquoted(missing: &[String]) -> Vec<String> {
 }
 
 fn opinion_brief(brief: &OpinionBrief) -> Vec<String> {
-  let claims = if brief.claims.len() == 1 { String::from("1 claim") } else { format!("{} claims", brief.claims.len()) };
+  let claims = counted(brief.claims.len(), "claim", "claims");
   let mut lines = vec![
     format!("Judge {} about step {} of the saga {} in {}: {}", claims, brief.step, brief.saga, brief.project, brief.prompt),
     String::from("Each claim may be wrong. Read the file it names and whatever else it rests on, test it there, and change nothing."),

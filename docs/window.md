@@ -497,7 +497,7 @@ The band under the list shows the active step's gate and check, a rejected revie
 | When | The band shows |
 | --- | --- |
 | the saga waits on the user, is paused or was stopped by them | its `stop:` line in place of the `next:` line |
-| the saga is complete | `complete: all <total> steps passed`, or `complete: <n> steps passed, <k> skipped` |
+| the saga is complete | `complete: all <total> steps passed`, `complete: 1 step passed` in a saga of one step, or `complete: <n> steps passed, <k> skipped` |
 | the step is stuck | a `stuck` row with the reason, and a `next` row saying the agent is to tell you and then try again |
 
 The gate row takes the step's gate kind as its key, `command gate`, `agent review gate`, `agent builder gate` or `user gate`. The key column is wide enough for the longest. The gate's mark sits beside it at the band's own icon size, larger than the list's marks. Its text says only where the gate stands:

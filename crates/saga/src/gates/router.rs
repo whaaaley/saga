@@ -1,5 +1,6 @@
 use crate::format::include::folder_of;
 use crate::format::saga::{Chapter, Check};
+use lib::counts::counted;
 
 pub(crate) fn gate_name(chapter: &Chapter, builder: bool) -> &'static str {
   match &chapter.check {
@@ -20,7 +21,7 @@ pub(crate) fn describe(check: &Check, by_user: bool) -> String {
     Check::Exists { path, .. } => format!("file {} must exist", path),
     Check::Updated { path, .. } if path.ends_with('/') => format!("a file in {} must be written this step and not be empty", path),
     Check::Updated { path, .. } => format!("file {} must be written this step and not be empty", path),
-    Check::Sections { path, sections, .. } => format!("`{}` must hold {} sections", path, sections.len()),
+    Check::Sections { path, sections, .. } => format!("`{}` must hold {}", path, counted(sections.len(), "section", "sections")),
     Check::Verdict {} if by_user => String::from("the user signs off"),
     Check::Verdict {} => String::from("the reviewer approves"),
   };

@@ -1,5 +1,6 @@
 use crate::parse::{ChapterLine, Run, Status, Step, StepLabel, View};
 use crate::tabs::{Lifecycle, SagaTab, SagaTabs};
+use lib::counts::counted;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,10 +20,6 @@ pub(crate) fn saga_name(argument: &Path) -> String {
     return text.into_owned();
   }
   argument.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-fn counted(count: usize, one: &str, many: &str) -> String {
-  format!("{} {}", count, if count == 1 { one } else { many })
 }
 
 pub(crate) fn header(steps: usize, weak: usize) -> String {

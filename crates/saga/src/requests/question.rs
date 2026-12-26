@@ -5,6 +5,7 @@ use crate::progression::types::State;
 use crate::requests::pin;
 use crate::requests::request::{self, RequestFile};
 use crate::state::store;
+use lib::counts::counted;
 
 const SIGN_OFF: &str = "sign-off";
 
@@ -29,7 +30,11 @@ pub(crate) fn decision(saga: &Saga, state: &State) -> Decision {
 }
 
 pub(crate) fn failed_times(failures: usize, why: &str) -> String {
-  let times = if failures == 1 { String::from("failed once") } else { format!("failed {} times, the last", failures) };
+  let times = if failures == 1 {
+    String::from("failed once")
+  } else {
+    format!("failed {}, the last", counted(failures, "time", "times"))
+  };
   format!("{}: {}", times, why.lines().next().unwrap_or_default())
 }
 

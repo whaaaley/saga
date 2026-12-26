@@ -1,4 +1,5 @@
 use crate::parse::{ChapterLine, Label, Mark, StepLabel};
+use lib::counts::counted;
 use std::path::PathBuf;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -42,7 +43,7 @@ pub(crate) fn changed(tracked: Option<(usize, usize, usize)>, untracked: &[usize
   }
   let (files, added, removed) = tracked.unwrap_or_default();
   let new_lines: usize = untracked.iter().sum();
-  Some(format!("{} files, +{} -{}", files + untracked.len(), added + new_lines, removed))
+  Some(format!("{}, +{} -{}", counted(files + untracked.len(), "file", "files"), added + new_lines, removed))
 }
 
 fn chapter_steps(chapters: &[ChapterLine], group: usize) -> &[ChapterLine] {
@@ -59,7 +60,7 @@ pub(crate) fn reviews(chapters: &[ChapterLine], group: usize) -> Option<String> 
     return None;
   }
   let resolved = passed.iter().flat_map(|line| &line.steps).filter(|step| step.label == StepLabel::Answered).count();
-  Some(format!("{} passed, {} findings resolved", passed.len(), resolved))
+  Some(format!("{} passed, {} resolved", passed.len(), counted(resolved, "finding", "findings")))
 }
 
 pub(crate) fn newest(files: &[(String, u64)], since: u64) -> Option<String> {
@@ -152,7 +153,7 @@ mod tests {
   fn the_changed_row_counts_untracked_files_alone() {
     let row = changed(None, &[5]);
 
-    assert_eq!(row.as_deref(), Some("1 files, +5 -0"));
+    assert_eq!(row.as_deref(), Some("1 file, +5 -0"));
   }
 
   #[test]
@@ -165,6 +166,15 @@ mod tests {
     let row = reviews(&chapters(), 1);
 
     assert_eq!(row.as_deref(), Some("2 passed, 3 findings resolved"));
+  }
+
+  #[test]
+  fn the_reviews_row_says_one_finding_when_one_was_resolved() {
+    let both = [step(1, Label::Passed, Mark::Review, Some(1), 1), step(2, Label::Passed, Mark::Review, None, 0)];
+
+    assert_eq!(reviews(&both[..1], 1).as_deref(), Some("1 passed, 1 finding resolved"));
+    assert_eq!(reviews(&both, 1).as_deref(), Some("2 passed, 1 finding resolved"));
+    assert_eq!(reviews(&[step(1, Label::Passed, Mark::Review, Some(1), 0)], 1).as_deref(), Some("1 passed, 0 findings resolved"));
   }
 
   #[test]

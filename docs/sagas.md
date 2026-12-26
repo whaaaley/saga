@@ -197,7 +197,7 @@ check = { gate = "file_sections", path = "README.md", sections = ["## Install", 
 - Each text listed needs a line that reads exactly that text with trailing whitespace ignored, so a line that only mentions a heading never counts.
 - A failed check's stop prints `<path> lacks <heading>, <heading>`, naming every missing heading in list order, or `<path> does not exist` when no regular file is there. It counts one failure as any failed check does.
 - An empty list exits 2 at any command with `sections in <path> must list at least one heading`. An item that is blank or holds a newline exits 2 with `section <k> in <path> must be one nonblank line`, `<k>` counting from 1.
-- The step's `check:` line reads `` `<path>` must hold <n> sections ``.
+- The step's `check:` line reads `` `<path>` must hold <n> sections ``, or `1 section` for one heading.
 
 ### `cwd`
 

@@ -5,6 +5,7 @@ use crate::progression::run::{Acted, Driver};
 use crate::progression::types::{State, Stopped};
 use crate::requests::question;
 use crate::state::signed;
+use lib::counts::counted;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Manner {
@@ -57,7 +58,7 @@ impl<'a, G: Gates> Live<'a, G> {
     self.gates.note(machine::closing_event(&saga, &state).into_iter().collect());
     let Reviewed { told, passed, skipped } = self.gates.review(guard, self.name, &saga, state)?;
     let skipped = skipped.map_or_else(String::new, |skipped| format!(", {} skipped", skipped));
-    let rounds = if rounds > 1 { format!(", {} rounds", rounds) } else { String::new() };
+    let rounds = if rounds > 1 { format!(", {}", counted(rounds, "round", "rounds")) } else { String::new() };
     let for_user = if saga.chapter[at].by_user { " for the user" } else { "" };
     let reviewed = passed.map(|_| format!("reviewed {}. {} (approved{}{}{})", at + 1, saga.chapter[at].title, for_user, skipped, rounds));
     Ok(Acted {

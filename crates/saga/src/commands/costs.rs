@@ -3,7 +3,7 @@ use crate::commands::registry;
 use crate::format::projects;
 use crate::progression::machine::APPROVED_FOR_THE_USER;
 use crate::state::{history, store};
-use lib::counts::compact;
+use lib::counts::{compact, counted};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -278,7 +278,7 @@ fn line(title: &str, took: u128, waited: u128, spent: &Spent) -> String {
   add(spent.new, format!("{} new", compact(spent.new)));
   add(spent.cached, format!("{} cached", compact(spent.cached)));
   add(spent.output, format!("{} output", compact(spent.output)));
-  add(spent.calls, format!("{} calls of {}", spent.calls, compact(per_call(spent))));
+  add(spent.calls, format!("{} of {}", counted(spent.calls, "call", "calls"), compact(per_call(spent))));
   format!("{}: {}", title, parts.join(", "))
 }
 
