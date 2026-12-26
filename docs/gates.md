@@ -139,11 +139,11 @@ A configured command can pass the folder it is given as an argument:
 hooks.read = "via claude --read-only --add-dir {review_dir}"
 ```
 
-- Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces. `hooks.read` takes `{review_dir}`, `hooks.write` takes `{build_dir}`, and `hooks.issues` takes none.
+- Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces. `hooks.read` and `hooks.second` take `{review_dir}`, `hooks.write` takes `{build_dir}`, and `hooks.issues` takes none.
 - Saga expands a placeholder only as a run starts, to that run's own value: `review/<saga>/` or `.saga/build/<saga>/`. The value is written single-quoted as one word, then the command runs through `sh -c`.
 - Every other command reading the saga config, `saga init` and `saga issues` included, reads each configured command as written, since the values differ by saga.
 
-Each mistake exits 2 at any command reading the saga config. `<key>` is `hooks.read`, `hooks.write` or `hooks.issues`:
+Each mistake exits 2 at any command reading the saga config. `<key>` is `hooks.read`, `hooks.second`, `hooks.write` or `hooks.issues`:
 
 | Mistake | It prints |
 | --- | --- |
@@ -264,8 +264,18 @@ Only findings that stand reach the agent. Saga decides on each in this order:
 
 ### The second opinion
 
-- It is one more run of the same `hooks.read` command, started once the reviewer has answered, on every `likely` finding left. No run starts when there is none, or when the reviewer escalated.
-- Its `SAGA_REVIEW_DIR` is `review/<saga>/second/` in saga's state folder for the project, emptied before each run. A reviewer that keeps its session there answers in a new one; one that keeps a session for the project, as the starter set's do, answers in that session.
+- It is one more run, started once the reviewer has answered, on every `likely` finding left. No run starts when there is none, or when the reviewer escalated.
+- The command is `hooks.second` when a config sets it, and the same `hooks.read` command when none does. Set it to another model, which doesn't share the first one's blind spots:
+
+  ```toml
+  [saga]
+  hooks.read = "via claude --read-only"
+  hooks.second = "via agy --read-only"
+  ```
+
+- A `hooks.second` that gives no answer, as when its usage has run out, never stops a saga. The review goes on as if it were unset, so `hooks.read` judges the findings, and the log says `saga: second opinion failed: <why>, so the first reviewer judges`.
+- The `SAGA_REVIEW_DIR` of `hooks.second` is `review/<saga>/second-reviewer/` in saga's state folder for the project, which it keeps from review to review.
+- The `SAGA_REVIEW_DIR` of `hooks.read` is then `review/<saga>/second/`, emptied before each run. A reviewer that keeps its session there answers in a new one; one that keeps a session for the project, as the starter set's do, answers in that session.
 - Its brief names the step, then lists each finding's rule, place, lines and problem, numbered from 1, as a claim to test in the files. It names neither the level nor that a reviewer made the claim.
 - It ends its reply with one JSON line, read as a reviewer's is:
 
@@ -277,7 +287,7 @@ Only findings that stand reach the agent. Saga decides on each in this order:
 - Its id opens no gate: it only ties the answer to this run.
 - It is part of the same round, so it adds nothing to the round count.
 
-A failed second opinion never skips anything:
+A failed second opinion never skips anything. For `hooks.second` that means `hooks.read` judges next, and for `hooks.read`:
 
 - It fails on any other last line, a finding number that was not listed or is given twice, a run that exits without an answer, or one still running after `REVIEW_TIMEOUT` of its own. It gets no follow-up.
 - Every finding then stands, and the round says `second opinion failed: <why>`, `<why>` being `it gave no answer`, `it timed out` or `could not start`.

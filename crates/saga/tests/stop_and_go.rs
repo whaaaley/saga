@@ -2249,6 +2249,83 @@ mod evidence {
     assert_eq!(project.lines("opinions.txt"), 0);
   }
 
+  fn with_a_second(project: &Project, script: &str) {
+    project.write("second.sh", script);
+    project.write(".saga/config.toml", "[saga]\nhooks.read = \"sh reviewer.sh\"\nhooks.second = \"sh second.sh {review_dir}\"\n");
+  }
+
+  const SECOND: &str = r#"brief=$(cat)
+echo '{"model": "two"}'
+ls "$SAGA_REVIEW_DIR" > second-folder.txt
+touch "$1/mine"
+id=$(printf '%s\n' "$brief" | tail -n 1 | sed -n 's/^unlock id: //p')
+sed "s/ID/$id/" opinion
+"#;
+
+  #[test]
+  fn a_second_reviewer_set_judges_what_the_first_was_unsure_of_and_keeps_its_folder() {
+    let project = reviewed(&[finding("one", FOUND, "likely"), finding("two", FOUND, "certain")]);
+    with_a_second(&project, SECOND);
+    judged(&project, r#"{"finding": 1, "stands": false, "reason": "line 4 checks it"}"#);
+
+    let run = go(&project);
+    let folder = read(&project, "second-folder.txt");
+    go(&project);
+
+    has(&run, "finding: 1. quoted.txt:1: two (harm: high, rule: it works)\nskipped: 1 finding, ");
+    assert_eq!((project.lines("reviews.txt"), project.lines("opinions.txt")), (2, 0));
+    assert_eq!((folder.as_str(), read(&project, "second-folder.txt").as_str()), ("", "mine\n"));
+    let runs = project.saga(&["status", "--saga", "ship", "--tokens"]).text;
+    has(&runs, "1 1 reviewer 0 0 unknown\n1 1 second-opinion 0 0 two\n");
+  }
+
+  #[test]
+  fn a_second_reviewer_that_fails_leaves_the_judging_to_the_first_and_the_log_says_so() {
+    for script in ["echo 'usage limit reached'; exit 1\n", "cat > /dev/null\n"] {
+      let project = reviewed(&[finding("one", FOUND, "likely"), finding("two", FOUND, "certain")]);
+      with_a_second(&project, script);
+      judged(&project, r#"{"finding": 1, "stands": false, "reason": "line 4 checks it"}"#);
+
+      let run = go(&project);
+
+      has(&run, "finding: 1. quoted.txt:1: two (harm: high, rule: it works)\nskipped: 1 finding, ");
+      assert!(!run.contains("second opinion failed"), "{}", run);
+      has(&log(&project), "\nsaga: second opinion failed: it gave no answer, so the first reviewer judges\nrun: ended ");
+      assert_eq!(project.lines("opinions.txt"), 1);
+    }
+  }
+
+  #[test]
+  fn a_second_hook_is_refused_for_what_a_read_hook_is() {
+    let project = reviewed(&[finding("one", FOUND, "certain")]);
+    let refused = [
+      ("5", "is not a command"),
+      ("[\"sh second.sh\"]", "is not a command"),
+      ("\"sh second.sh {build_dir}\"", "uses {build_dir}, which is not review_dir"),
+    ];
+    for (value, why) in refused {
+      for hook in ["read", "second"] {
+        let read = if hook == "second" { "hooks.read = \"sh reviewer.sh\"\n" } else { "" };
+        project.write(".saga/config.toml", &format!("[saga]\n{}hooks.{} = {}\n", read, hook, value));
+
+        let run = project.saga(&["go"]);
+
+        assert_eq!(run.code, 2, "{}", run.text);
+        has(&run.text, &format!("saga.hooks.{} {}", hook, why));
+      }
+    }
+  }
+
+  #[test]
+  fn a_second_reviewer_with_nothing_unsure_to_judge_never_runs() {
+    let project = reviewed(&[finding("one", FOUND, "certain")]);
+    with_a_second(&project, SECOND);
+
+    go(&project);
+
+    assert!(!project.root.join("second-folder.txt").exists());
+  }
+
   #[test]
   fn an_escalation_asks_for_no_second_opinion() {
     let project = reviewed(&[finding("one", FOUND, "likely")]);

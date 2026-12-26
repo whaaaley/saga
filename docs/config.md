@@ -43,7 +43,7 @@ In `[saga]`:
 
 | Key | Holds |
 | --- | --- |
-| `hooks.read`, `hooks.write`, `hooks.issues` | the commands saga runs for you, as [Hooks](#hooks) states |
+| `hooks.read`, `hooks.second`, `hooks.write`, `hooks.issues` | the commands saga runs for you, as [Hooks](#hooks) states |
 | `round_cap` | how many failures a step may have before it is stuck, as [The round cap](commands.md#the-round-cap) states |
 | `kinds` | the project's chapter kinds and their colors, as [Chapter kinds](#chapter-kinds) states |
 | `features` | optional features turned on or off, as [Features](#features) states |
@@ -105,14 +105,14 @@ Each setting takes its whole value from the most specific place that sets it. Fr
 3. the project's `.saga/config.toml`.
 
 - So a project setting only `round_cap` still runs the reviewer the global file names.
-- `hooks` merges hook by hook. A project setting only `hooks.write` still runs the global `hooks.read` and `hooks.issues`.
+- `hooks` merges hook by hook. A project setting only `hooks.write` still runs the global `hooks.read`, `hooks.second` and `hooks.issues`.
 - A `features` or `kinds` table is never merged inside: the most specific one counts whole.
 
 `approve_for_me` in a project's `.saga/config.toml` exits 2 at any command reading the config with `approve_for_me in <path> belongs in the global config`, so the file an agent works beside never turns it on. A value other than `true` or `false` exits 2 with `approve_for_me in <path> takes true or false`.
 
 ### Where a command's script is looked for
 
-- A command, `hooks.read`, `hooks.write` or `hooks.issues`, runs through `sh -c` in the project folder.
+- A command, `hooks.read`, `hooks.second`, `hooks.write` or `hooks.issues`, runs through `sh -c` in the project folder.
 - A script it names by a relative path is run from the folder of the file that set the command: `$XDG_CONFIG_HOME/saga/` for the global file, top-level or a `[project]` table, and the project folder for `.saga/config.toml`.
 - So `sh scripts/issues.sh` set globally runs `~/.config/saga/scripts/issues.sh` in every project, with no copy in any tree.
 - A command named without a `/`, such as `via`, is looked up on `PATH`, as in any shell.
@@ -146,6 +146,7 @@ A hook is a named point at which saga runs one project command from the saga con
 ```toml
 [saga.hooks]
 read = "via claude --read-only"
+second = "via agy --read-only"
 write = "via codex --write"
 issues = "sh scripts/issues.sh"
 ```
@@ -153,15 +154,16 @@ issues = "sh scripts/issues.sh"
 | Hook | When saga runs it | It reads | It answers with |
 | --- | --- | --- | --- |
 | `read` | an agent review gate | the brief on standard input | [its verdict line](gates.md#the-answer) |
+| `second` | a review with findings its reviewer was unsure of, when set | [those findings](gates.md#the-second-opinion) on standard input | one JSON line saying which stand |
 | `write` | an agent builder gate | its brief on standard input | its edits to the working tree |
 | `issues` | [`saga issues`](commands.md#saga-issues) | nothing | one issue per line |
 
-- `read` may read files and answers. `write` may read and change them, and a command then checks the edits.
+- `read` and `second` may read files and answer. `write` may read and change them, and a command then checks the edits.
 - Each hook is one command. The agent, the model and the effort are in it, and saga hands it over without reading it, so every reviewer and builder is treated alike.
 - A hook set to anything but a string, a list included, exits 2 with `cannot read <path>: saga.hooks.<key> is not a command`.
 - Set in the global file, `issues` runs `~/.config/saga/scripts/issues.sh`, one script for every project.
 - A check's `run` is not a hook. Saga runs it as a step's check and judges it by its exit status and, when the step sets `output`, its standard output.
-- `saga.hooks` that is not a table exits 2 at any command reading the saga config with `cannot read <path>: saga.hooks is not a table`, and a key in it other than these three with `cannot read <path>: saga.hooks.<key> is not a hook`.
+- `saga.hooks` that is not a table exits 2 at any command reading the saga config with `cannot read <path>: saga.hooks is not a table`, and a key in it other than these four with `cannot read <path>: saga.hooks.<key> is not a hook`.
 - `agents`, `agent_review`, `agent_build` and `issues` directly in `[saga]` are no saga setting, refused as any unknown key is.
 
 ## Chapter kinds
