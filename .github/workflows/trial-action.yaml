@@ -6,6 +6,7 @@ on:
       - trial/action
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -85,3 +86,28 @@ jobs:
       - name: It failed
         shell: bash
         run: test "${{ steps.run.outcome }}" = failure
+
+  codes:
+    needs: fails
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Each failed at its own command, with its own exit code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: fails (${{ matrix.os }})
+          RUN: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          job=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq ".jobs[] | select(.name == \"$NAME\") | .id")
+          gh api "repos/$REPO/actions/jobs/$job/logs" > log.txt
+          grep -oE 'stop: check failed|Waits: stopped at step 1 of 1, for the user|no saga missing|completed with exit code [0-9]+' log.txt | uniq > ends.txt
+          printf '%s\n' 'stop: check failed' 'completed with exit code 2' 'Waits: stopped at step 1 of 1, for the user' 'completed with exit code 3' 'no saga missing' 'completed with exit code 2' > expected.txt
+          diff expected.txt ends.txt

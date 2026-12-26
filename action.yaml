@@ -9,7 +9,6 @@ inputs:
 runs:
   using: composite
   steps:
-    # The archive of a release is up a few minutes after the release itself, so a missing one is asked for again.
     - name: Install saga
       shell: bash
       env:
@@ -20,7 +19,7 @@ runs:
           exit 1
         fi
         mkdir -p "$RUNNER_TEMP/saga"
-        curl -sSfL --retry 20 --retry-delay 30 --retry-all-errors "https://github.com/whaaaley/saga/releases/latest/download/$ARCHIVE.tar.gz" | tar -xz -C "$RUNNER_TEMP/saga" saga
+        curl -sSfL --retry 5 --retry-all-errors "https://github.com/whaaaley/saga/releases/latest/download/$ARCHIVE.tar.gz" | tar -xz -C "$RUNNER_TEMP/saga" saga
         echo "$RUNNER_TEMP/saga" >> "$GITHUB_PATH"
 
     - name: Run the saga

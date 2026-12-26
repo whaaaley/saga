@@ -32,6 +32,11 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
+[[files.".github/workflows/release.yaml".1a67eb3b6890]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
+verdict = "project"
+behavior = "aligning would point the install command at a release with no program yet"
+
 [[files.".github/workflows/release.yaml".3e4fd9f6810d]]
 why = "saga-window builds on Linux only, so there is no platform matrix"
 verdict = "project"
@@ -42,17 +47,17 @@ why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 
 verdict = "project"
 behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
 
-[[files.".github/workflows/release.yaml".63f916f26c3c]]
-why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version"
-verdict = "project"
-behavior = "aligning would read a go.mod saga does not have"
-
 [[files.".github/workflows/release.yaml".6ccea4636bd2]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
 verdict = "project"
 behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
 
-[[files.".github/workflows/release.yaml".8b590e1a9d7c]]
+[[files.".github/workflows/release.yaml".81b60ce6b1e3]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
+verdict = "project"
+behavior = "aligning would point the install command at a release with no program yet"
+
+[[files.".github/workflows/release.yaml".9543d5c777ae]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable, and moves the tag of its action"
 verdict = "project"
 behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"

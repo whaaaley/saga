@@ -47,15 +47,20 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
-[[files.".github/workflows/release.yaml".63f916f26c3c]]
-why = "saga has no go.mod; the only Go it runs is cadence, by its pinned version"
+[[files.".github/workflows/release.yaml".1a67eb3b6890]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
-behavior = "aligning would read a go.mod saga does not have"
+behavior = "aligning would point the install command at a release with no program yet"
 
-[[files.".github/workflows/release.yaml".558e55350e21]]
+[[files.".github/workflows/release.yaml".6e4b41d3a9ce]]
 why = "saga ships archives for Linux and the Mac and a Windows zip of its window, and moves the tag of its action; parity ships none of them"
 verdict = "project"
 behavior = "aligning would leave a release with no program to download"
+
+[[files.".github/workflows/release.yaml".81b60ce6b1e3]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
+verdict = "project"
+behavior = "aligning would point the install command at a release with no program yet"
 [files.".gitignore"]
 
 [[files.".gitignore".8f43c19eedc0]]
