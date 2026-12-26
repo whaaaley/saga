@@ -85,14 +85,18 @@ pub(crate) fn kinds() -> anyhow::Result<std::collections::HashMap<String, String
   Ok(kinds.iter().filter_map(|(kind, color)| Some((kind.clone(), String::from(color.as_str()?)))).collect())
 }
 
+#[must_use]
+pub(crate) fn names_a_kind(word: &str) -> bool {
+  !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+}
+
 pub(crate) fn refuse_bad_kinds(path: &Path, tools: &serde_json::Map<String, serde_json::Value>) -> anyhow::Result<()> {
   let Some(kinds) = tools.get("kinds") else { return Ok(()) };
   let Some(kinds) = kinds.as_object() else {
     return Err(anyhow::anyhow!("cannot read {}: saga.kinds is not an object", path.display()));
   };
   for (kind, color) in kinds {
-    let named = !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-');
-    if !named {
+    if !names_a_kind(kind) {
       return Err(anyhow::anyhow!("cannot read {}: saga.kinds names {:?}, which is not lowercase letters and dashes", path.display(), kind));
     }
     if !color.as_str().is_some_and(|color| KIND_COLORS.contains(&color)) {

@@ -12574,14 +12574,26 @@ mod chapter_kinds {
   }
 
   #[test]
-  fn a_kind_the_tools_config_does_not_name_exits_2() {
-    let project = with_chapter("label = \"Build it\"\nkind = \"design\"\n");
+  fn a_kind_the_config_does_not_name_is_headed_with_its_word_in_the_muted_color() {
+    let project = with_chapter("label = \"Build it\"\nkind = \"look-and-feel\"\n");
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
 
-    let run = project.saga(&["start", "plan"]);
+    let run = project.saga(&["status", "--steps", "--saga", "plan"]);
 
-    assert_eq!(run.code, 2, "{}", run.text);
-    assert!(run.text.contains("entry build in "), "{}", run.text);
-    assert!(run.text.contains(" has kind design, which saga.kinds in the saga config does not name"), "{}", run.text);
+    assert!(run.text.contains("\nchapter 1 / look-and-feel muted: Build it\n"), "{}", run.text);
+  }
+
+  #[test]
+  fn a_kind_of_anything_but_lowercase_letters_and_dashes_exits_2_naming_the_entry_and_the_file() {
+    for word in ["", "Design", "two words", "round2", "look_and_feel"] {
+      let project = with_chapter(&format!("label = \"Build it\"\nkind = \"{}\"\n", word));
+
+      let run = project.saga(&["start", "plan"]);
+
+      assert_eq!(run.code, 2, "{:?}: {}", word, run.text);
+      assert!(run.text.contains("entry build in "), "{:?}: {}", word, run.text);
+      assert!(run.text.contains(&format!("sagas/plan.toml has kind {:?}, which is not lowercase letters and dashes", word)), "{:?}: {}", word, run.text);
+    }
   }
 
   #[test]
@@ -12592,6 +12604,35 @@ mod chapter_kinds {
 
     assert_eq!(run.code, 2, "{}", run.text);
     assert!(run.text.contains(" has a kind but no label"), "{}", run.text);
+  }
+
+  #[test]
+  fn an_included_file_with_a_kind_that_is_no_word_or_has_no_label_exits_2_naming_its_entry_and_file() {
+    for (entry, refusal) in [
+      ("label = \"Build it\"\nkind = \"Two words\"\n", " has kind \"Two words\", which is not lowercase letters and dashes"),
+      ("kind = \"feature\"\n", " has a kind but no label"),
+    ] {
+      let project = with_chapter(entry);
+      project.write("chapters/work.toml", &project.read("sagas/plan.toml"));
+      project.write("sagas/whole.toml", "version = 1\nname = \"Whole\"\n\n[[step]]\nsaga = \"work\"\n");
+
+      let run = project.saga(&["start", "whole"]);
+
+      assert_eq!(run.code, 2, "{:?}: {}", entry, run.text);
+      assert!(run.text.contains(&format!("entry build in chapters/work.toml{}", refusal)), "{:?}: {}", entry, run.text);
+    }
+  }
+
+  #[test]
+  fn a_refused_kind_names_an_entry_with_no_id_by_its_place_with_no_milestone_counted() {
+    let project = with_chapter("label = \"Build it\"\nkind = \"Two words\"\n");
+    let plan = project.read("sagas/plan.toml").replace("[[step]]\nid = \"build\"\n", "[[step]]\nmilestone = \"Release\"\n\n[[step]]\n");
+    project.write("sagas/plan.toml", &plan);
+
+    let run = project.saga(&["lint", "plan"]);
+
+    assert_eq!(run.code, 2, "{}", run.text);
+    assert!(run.text.contains("entry @1 in sagas/plan.toml has kind \"Two words\""), "{}", run.text);
   }
 
   #[test]
@@ -12608,13 +12649,15 @@ mod chapter_kinds {
   }
 
   #[test]
-  fn a_project_without_kinds_has_none() {
+  fn a_project_whose_config_names_no_kinds_takes_any_word() {
     let project = with_chapter("label = \"Build it\"\nkind = \"feature\"\n");
     project.write_config("{ \"saga\": { \"hooks\": { \"read\": \"sh scripts/review\" } } }");
 
-    let run = project.saga(&["start", "plan"]);
+    assert_eq!(project.saga(&["start", "plan"]).code, 0);
 
-    assert_eq!(run.code, 2, "{}", run.text);
+    let run = project.saga(&["status", "--steps", "--saga", "plan"]);
+
+    assert!(run.text.contains("\nchapter 1 / feature muted: Build it\n"), "{}", run.text);
   }
 
   fn refused_kinds(kinds: &str) -> Run {

@@ -2,6 +2,7 @@ use crate::features;
 use crate::format::saga::{Chapter, ChapterEntry, Check, Entry, INCLUDE_DEPTH, Saga, SagaFile, Texts, When, WrittenCheck};
 use crate::format::version::SAGA_VERSION;
 use anyhow::Context;
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -131,14 +132,10 @@ pub(crate) fn saga_from(path: &str, text: &str) -> anyhow::Result<Saga> {
         return Err(anyhow::anyhow!("entry {} in {} needs {}, which is no earlier entry's id", id, path, need));
       }
     }
-    let kind = match kind {
-      None => None,
-      Some(_) if group.is_none() => return Err(anyhow::anyhow!("entry {} in {} has a kind but no label", id, path)),
-      Some(kind) => match kinds.get(&kind) {
-        Some(color) => Some((kind, color.clone())),
-        None => return Err(anyhow::anyhow!("entry {} in {} has kind {}, which saga.kinds in the saga config does not name", id, path, kind)),
-      },
-    };
+    let kind = kind.map(|kind| {
+      let color = kinds.get(&kind).cloned().unwrap_or_else(|| String::from("muted"));
+      (kind, color)
+    });
     let needs = match &written {
       Some(listed) => listed.clone(),
       None => entries.last().map(|before: &Entry| vec![before.id.clone()]).unwrap_or_default(),
@@ -217,6 +214,7 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
       }
       continue;
     }
+    check_kind(&entry, entries.len() + 1, path)?;
     if !open.is_empty() && entry.needs.is_some() {
       return Err(anyhow::anyhow!("needs in {} is allowed only in the started saga file", path));
     }
@@ -295,6 +293,18 @@ pub(crate) fn splice(path: &str, text: &str, open: Vec<PathBuf>) -> anyhow::Resu
   }
 
   Ok((file.name, entries))
+}
+
+fn check_kind(entry: &ChapterEntry, place: usize, path: &str) -> anyhow::Result<()> {
+  let Some(kind) = &entry.kind else { return Ok(()) };
+  let named = || entry.id.as_deref().map_or_else(|| Cow::Owned(format!("@{}", place)), Cow::Borrowed);
+  if entry.label.is_none() {
+    return Err(anyhow::anyhow!("entry {} in {} has a kind but no label", named(), path));
+  }
+  if !features::names_a_kind(kind) {
+    return Err(anyhow::anyhow!("entry {} in {} has kind {:?}, which is not lowercase letters and dashes", named(), path, kind));
+  }
+  Ok(())
 }
 
 fn milestone_label(entry: &ChapterEntry, value: &toml::Value, number: usize, path: &str) -> anyhow::Result<String> {

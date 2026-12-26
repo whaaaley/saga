@@ -328,6 +328,9 @@ A top-level entry may hold `label = "<text>"`, which starts a chapter:
 - An include holding `label` is a chapter labeled by it. Includes nested inside it stay in its chapter, so chapters never nest.
 - An include without one starts no chapter, its steps staying in the chapter around it, since an included saga such as `tdd` is a way of working, not a part of the plan.
 - A step entry holding `label` starts a chapter running to the next labeled entry or include. In an included file a step's `label` starts none and is that step's title.
+- A labeled entry may also hold `kind`, one word for the sort of work, such as `feature` or `bugfix`.
+  Any word of lowercase letters and dashes will do.
+  [Chapter kinds](config.md#chapter-kinds) gives a word its color, and one without a color is drawn `muted`.
 - The steps before any label form an unlabeled chapter, which `status` heads with no `chapter` line.
 - Labeled chapters are numbered 1, 2, 3 in file order, in plain digits. The unlabeled chapter takes no number, so the first labeled chapter is chapter 1 whether or not steps come before it.
 
@@ -362,7 +365,7 @@ A top-level entry may also hold `id = "<slug>"`, which saga writes when an entry
 
 Each of these exits 2, at `start` or at any later command:
 
-- an unknown key, an unknown kind, or a saga with no steps;
+- an unknown key, a kind with anything but lowercase letters and dashes, or a saga with no steps;
 - a step holding `saga` beside `check`, a step holding no `saga` that lacks `prompt` or `check`, or a prompt with no words;
 - an included saga that cannot be read, is invalid, or has no steps;
 - a saga that includes itself through any chain, the same file however it is named, and includes nested deeper than 64;

@@ -178,7 +178,9 @@ issues = "sh scripts/issues.sh"
 
 ## Chapter kinds
 
-A kind marks what sort of work a chapter is, in a color, so a long list is quick to read. Name yours in the config, then use them beside a chapter's `label`:
+A kind is one word for the sort of work a chapter is, such as `feature` or `bugfix`.
+Any word will do, beside the chapter's `label`.
+Give a word a color in the config, so a long list is quick to read:
 
 ```toml
 [saga]
@@ -192,9 +194,11 @@ kind = "feature"
 saga = "feature"
 ```
 
-- Each kind is a name of lowercase letters and dashes mapped to one of `blue`, `green`, `red`, `amber` or `muted`, the window's own colors. Saga ships no kinds, so a project without `saga.kinds` has none.
+- Each kind is a name of lowercase letters and dashes mapped to one of `blue`, `green`, `red`, `amber` or `muted`, the window's own colors.
+  A word the config does not name is drawn `muted`.
 - `saga status` prints a labeled chapter with a kind as `chapter <k> / <kind> <color>: <label>`. A kind changes nothing but how its chapter is headed.
-- A kind the config does not name exits 2 at any command with `entry <id> in <path> has kind <name>, which saga.kinds in the saga config does not name`. A `kind` on an entry with no `label` exits 2 with `entry <id> in <path> has a kind but no label`.
+- A kind with anything but lowercase letters and dashes exits 2 at any command with `entry <id> in <path> has kind "<word>", which is not lowercase letters and dashes`.
+  A `kind` on an entry with no `label` exits 2 with `entry <id> in <path> has a kind but no label`.
 
 ## Features
 
