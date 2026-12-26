@@ -1020,11 +1020,12 @@ Modeled on canon's rule that the root holds only its allowed folders.
 
 [[rule]]
 title = "Root holds only saga's allowed files"
-paths = ["*", "!.gitattributes", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-memory.svg", "!results-size.svg", "!results-time.svg", "!results.json", "!rustfmt.toml", "!tools.config.json", "!countersign.toml"]
+paths = ["*", "!.gitattributes", "!.gitignore", "!AGENTS.md", "!CLAUDE.md", "!Cargo.lock", "!Cargo.toml", "!LICENSE", "!PLAN.md", "!README.md", "!SKILL.md", "!TODO.md", "!results-memory.svg", "!results-size.svg", "!results-time.svg", "!results.json", "!rustfmt.toml", "!tools.config.json", "!countersign.toml", "!action.yaml"]
 kind = "file"
 forbidden = true
 why = """
 The repository root holds only saga's own top-level files, so a stray note, dump or tool config never lands beside the README.
+action.yaml stands there since GitHub looks for an action at the root of the repository a workflow names.
 Modeled on canon's rule that the root holds only its allowed files.
 """
 

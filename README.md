@@ -472,6 +472,7 @@ AGENTS.md, CLAUDE.md          where a coding agent working on saga starts
 .parity/                      which files match our other projects, checked by parity, a separate tool that compares them
 countersign.toml              the checks and hooks only the maintainer may approve changes to
 .github/workflows/            check.yaml runs the checks, and release.yaml releases main once they pass
+action.yaml                   the action a GitHub workflow runs a saga with
 Cargo.toml, Cargo.lock        the workspace and its dependencies
 rustfmt.toml                  the format settings
 tools.config.json             the target length of a file

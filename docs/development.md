@@ -113,7 +113,9 @@ Every push to `main` publishes a release. The workflow, which can also be starte
 
 1. **The checks** of `check.yaml`. When one fails, nothing is published.
 2. **The release job** runs cadence, `go run github.com/whaaaley/cadence@v0.2.26 release`, which tags and publishes the release on the commit the checks ran on.
+   The new release holds no program yet, so the job then marks the one before as the latest again.
 3. **The archive jobs** check out that tag, build both programs, start them, and upload `saga-linux-x86_64.tar.gz`, `saga-macos-aarch64.tar.gz` and `saga-window-windows-x86_64.zip`.
+4. **The last job** waits for all three archives, then makes the release the latest one and moves the tag `v1` to it.
 
 The version:
 
@@ -131,8 +133,14 @@ The archives:
 
 Running it again:
 
-- A tag is never moved or reused. A rerun of a released commit prints the same tag and publishes nothing new.
+- A release's tag is never moved or reused.
+  A rerun of a released commit prints the same tag and publishes nothing new.
 - A rerun skips an archive already uploaded and replaces one left half uploaded, so it finishes the release, and a program and its release never name different tags.
-- The workflow never cancels a run in progress, since one cut short between the tag and the release would leave a tag with no release.
+- For the second or two between cadence's release and that mark, the README's install commands get a 404. `whaaaley/saga@v1` tries its download again and gets past it.
+- When an archive fails, the latest release and `v1` stay at the one before.
+  Rerun the failed job: once every archive is up, the last job moves both.
+- When marking the release before failed too, the latest release is the new one, with a program missing, while `v1` stays at the one before.
+  The same rerun mends it, since the last job also goes on when its own release is the latest already.
+- A rerun of an older release moves neither, since a newer one is the latest.
 
 Each commit message is checked by the `commit-msg` hook in `.hooks/`: one Conventional Commits subject line of at most 72 characters, with no `Co-Authored-By`, generated-by or session lines.

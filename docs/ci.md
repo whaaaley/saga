@@ -49,7 +49,43 @@ saga status
 
 ## GitHub Actions
 
-Save this as `.github/workflows/saga.yaml`, and start it from the repository's Actions tab:
+Name saga's action and the saga to run:
+
+```yaml
+- uses: whaaaley/saga@v1
+  with:
+    saga: release
+```
+
+It installs the newest release of `saga` and runs the three commands, so the job passes or fails as the table above says.
+Saved as `.github/workflows/saga.yaml`, this is a whole workflow, which you start from the repository's Actions tab:
+
+```yaml
+name: Saga
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  saga:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: whaaaley/saga@v1
+        with:
+          saga: release
+```
+
+- It runs on Linux with an x86-64 processor and on a Mac with an Apple processor, such as GitHub's `ubuntu-24.04` and `macos-latest`, the two it was tried on.
+  On any other runner it fails and says so.
+- Later steps of the job can run `saga` too.
+- `v1` stands on the newest release, and moves with each new one.
+  To stay on one release, use the workflow below, and write `releases/download/v0.23.0` in its URL in place of `releases/latest/download`.
+
+### Without the action
+
+The same job with the commands written out, for a repository that doesn't allow saga's action, or a job that needs a step between the commands:
 
 ```yaml
 name: Saga
@@ -188,7 +224,8 @@ A saga with an `agent_review` step also needs a reviewer in the job, as [Add a r
 
 | Example | Tried |
 | --- | --- |
-| The GitHub Actions workflow | on GitHub, with saga v0.3.0: it passed, failed with exit code 2 on a failing check, and failed with exit code 3 on a `user_review` step |
+| The GitHub Actions workflow with saga's action | on GitHub, on Linux and on a Mac, with saga v0.23.0 and the action's own files from a branch, since `v1` came later: it passed, failed with exit code 2 on a failing check and on a saga that isn't there, and failed with exit code 3 on a `user_review` step |
+| The GitHub Actions workflow without the action | on GitHub, with saga v0.3.0: it passed, failed with exit code 2 on a failing check, and failed with exit code 3 on a `user_review` step |
 | The two jobs with a question between them | on GitHub, with saga v0.3.0, with no `environment` line, so nobody was asked to approve: the second job went on from the question to the end |
 | The agent loop | with a small script in place of an agent: on GitHub where its first fix was right, and on our own machine where only its fifth was, and where none was |
 | Azure DevOps | not tried |

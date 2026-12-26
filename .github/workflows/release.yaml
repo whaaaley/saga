@@ -39,6 +39,14 @@ jobs:
         with:
           go-version: stable
 
+      - name: Note the latest release
+        id: before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Create release
         id: create
         env:
@@ -46,6 +54,15 @@ jobs:
         run: |
           tag=$(go run github.com/whaaaley/cadence@v0.2.26 release)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # The new release holds no program yet, so the one before stays the latest until the last job.
+      # The archives are built even when this fails, since they end the gap too.
+      - name: Keep the latest release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ steps.before.outputs.tag }}
+        run: gh release edit "$BEFORE" --latest
 
     outputs:
       tag: ${{ steps.create.outputs.tag }}
@@ -202,3 +219,34 @@ jobs:
           if [ "$state" = uploaded ]; then exit 0; fi
           if [ -n "$state" ]; then gh release delete-asset "$TAG" saga-window-windows-x86_64.zip --repo "$REPO" --yes; fi
           gh release upload "$TAG" saga-window-windows-x86_64.zip --repo "$REPO"
+
+  # The release is the latest one, and the action's tag v1 stands on it, only once every program is up. When a build fails, both stay at the release before.
+  latest:
+    name: Make it the latest
+    needs:
+      - release
+      - archive
+      - archive-mac
+      - archive-windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # A rerun of an older release changes neither.
+      - name: Mark the release and move v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          before=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+          newest=$(printf '%s\n' "$before" "$TAG" | sort -V | tail -1)
+          if [ "$newest" != "$TAG" ]; then exit 0; fi
+          gh release edit "$TAG" --repo "$REPO" --latest
+          if gh api "repos/$REPO/git/ref/tags/v1" --silent; then
+            gh api -X PATCH "repos/$REPO/git/refs/tags/v1" -f sha="$SHA" -F force=true
+          else
+            gh api "repos/$REPO/git/refs" -f ref=refs/tags/v1 -f sha="$SHA"
+          fi
