@@ -61,9 +61,9 @@ The builder is `via codex --write`. Its sandbox lets a command write only in the
 Checked by having each write a file, then asking about that file in a second run, which resumed the conversation.
 Unverified: whether a builder told to stay inside its folders leaves every other file as it found it.
 
-## bubblewrap around every agent
+## Bubblewrap around every agent
 
-bubblewrap (`bwrap`) runs a program with its own view of the disk. Everything is read-only except the folders you list, and the kernel enforces it. A write anywhere else fails with `Read-only file system`, whether the agent uses a shell command or its own edit tool.
+Bubblewrap (`bwrap`) runs a program with its own view of the disk. Everything is read-only except the folders you list, and the kernel enforces it. A write anywhere else fails with `Read-only file system`, whether the agent uses a shell command or its own edit tool.
 It needs no root, only unprivileged user namespaces, which Debian enables by default.
 
 Save each command below as a script on your `PATH`, and put its name first in the target's `argv`, as `argv = ["jail-builder", "claude", "-p"]` and so on.
@@ -92,7 +92,7 @@ exec bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp \
 The saga config keeps naming the targets as above. What to know when you write yours:
 
 - **Wrap only the agent, never via.** The reviewer answers by printing its verdict as its reply's last line, which saga reads from via's output, so nothing inside the sandbox writes saga's state. The brief goes in on standard input and the reply comes back on standard output, so no file has to be shared either.
-- **The conversation still gets kept.** via runs outside the sandbox and writes the id itself.
+- **The conversation still gets kept.** Via runs outside the sandbox and writes the id itself.
 - **Grant a file's folder, not the file.** To let the builder change `README.md`, list the folder it is in. Claude Code's Write tool saves to a temporary file beside the target and renames it over it, which fails on a file bound alone.
 - **Turn off Codex's own sandbox inside ours.** Codex wraps each shell command in a bubblewrap sandbox, which fails inside another when it cannot set up its files. In a Codex target's `argv`, change `--sandbox read-only` to `--sandbox danger-full-access`, since ours already confines it.
 

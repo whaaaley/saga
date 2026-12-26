@@ -24,7 +24,7 @@ printf 'output HEADLESS-1 resolution %s\ndefault_border none\n' "${CAPTURE_SIZE:
 XDG_RUNTIME_DIR=$display WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 timeout 300 sway -c "$work/sway.cfg" > "$work/sway.log" 2>&1 &
 sleep 3
 # A release window, built at low priority, since a debug build lags the whole session.
-(cd "$root" && nice -n 19 cargo build --release --locked -p saga -p saga_window -q) || exit 2
+env -C "$root" nice -n 19 cargo build --release --locked -p saga -p saga_window -q || exit 2
 export XDG_RUNTIME_DIR=$display WAYLAND_DISPLAY=wayland-1
 typed=(-s 7000)
 for keys in "$@"; do

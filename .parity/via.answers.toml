@@ -1,4 +1,16 @@
 [files]
+[files.".canon-shared/go.toml"]
+
+[[files.".canon-shared/go.toml".file]]
+why = "Each language has rules of its own: the seven Go tools share go.toml, and saga, in Rust, takes rust.toml."
+verdict = "project"
+behavior = "which language's rules canon checks"
+[files.".canon-shared/rust.toml"]
+
+[[files.".canon-shared/rust.toml".file]]
+why = "Each language has rules of its own: the seven Go tools share go.toml, and saga, in Rust, takes rust.toml."
+verdict = "project"
+behavior = "which language's rules canon checks"
 [files.".github/workflows/check.yaml"]
 
 [[files.".github/workflows/check.yaml".10f696a7a077]]
@@ -32,17 +44,17 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
+[[files.".github/workflows/release.yaml".81b60ce6b1e3]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
+verdict = "project"
+behavior = "aligning would point the install command at a release with no program yet"
+
 [[files.".github/workflows/release.yaml".f9bb8d7850db]]
 why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
 behavior = "aligning would point the install command at a release with no program yet"
 
-[[files.".github/workflows/release.yaml".6e4b41d3a9ce]]
-why = "saga ships archives for Linux and the Mac and a Windows zip of its window, and moves the tag of its action; via ships none of them"
-verdict = "project"
-behavior = "aligning would leave a release with no program to download"
-
-[[files.".github/workflows/release.yaml".81b60ce6b1e3]]
+[[files.".github/workflows/release.yaml".fd21edc22169]]
 why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
 behavior = "aligning would point the install command at a release with no program yet"

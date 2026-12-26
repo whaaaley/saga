@@ -25,3 +25,30 @@ An allow keeps a warning quiet for good, also after its cause is gone, and the n
 Fix what it warns about, or give the reason in the attribute itself: #[allow(unused, reason = "an app uses only a part")].
 Decided on 2026-12-25.
 """
+
+[patterns.runs-python]
+regex = '(?m)^#!.*python|\bpython3?\s+(-|\S*\.py)'
+hits = ["#!/usr/bin/env python3", "python3 - \"$@\" << 'PYTHON'", "nice python run.py", "python3 -c 'print(1)'"]
+misses = ["go run ./tools/report", "# no Python here", "python = \"old\""]
+
+[[rule]]
+title = "No file is Python"
+paths = ["**/*.py"]
+kind = "file"
+forbidden = true
+why = """
+A second language needs a runtime, checks and tests of its own on every computer that builds or uses the project.
+Write it in Rust, or as a plain shell script when it only starts other programs.
+Decided on 2026-12-25.
+"""
+
+[[rule]]
+title = "No script runs Python"
+paths = ["scripts/**", "**/*.sh", ".hooks/**", ".github/**"]
+kind = "file"
+claims = [{ op = "not matches", pattern = "runs-python" }]
+why = """
+A few lines of Python inside a script need the same runtime as a whole program, and no check reads them.
+Use a small Rust program in examples/, or what the shell already has.
+Decided on 2026-12-25.
+"""

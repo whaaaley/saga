@@ -1,0 +1,150 @@
+version = 4
+
+# Rules for GitHub workflows and the release scripts they start, shared word for word with the sibling projects
+
+# A `runs-on` whose next line is anything but the job's time limit.
+[patterns.job-without-limit]
+regex = 'runs-on:[^\n]*\n[ \t]*(?:[^t\s]|t[^i])'
+hits = [
+  "  check:\n    runs-on: ubuntu-latest\n    steps:\n",
+  "  test:\n    runs-on: ${{ matrix.os }}\n    permissions:\n      contents: read\n    timeout-minutes: 10\n",
+]
+misses = ["  check:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n"]
+
+# The whole workflow cancels, and something in it writes, above or below. Lines after a # don't count.
+[patterns.workflow-cancels-a-writer]
+regex = '''^concurrency:[^\n#]*(?:\n(?:[ \t#][^\n]*)?)*?cancel-in-progress:[ \t]*["']?true(?s:.*)\n[^#\n]*(?:contents:[ \t]*["']?write|write-all)|^[^#\n]*(?:contents:[ \t]*["']?write|write-all)(?s:.*)\nconcurrency:[^\n#]*(?:\n(?:[ \t#][^\n]*)?)*?cancel-in-progress:[ \t]*["']?true'''
+hits = [
+  "concurrency:\n  group: release\n  cancel-in-progress: true\njobs:\n  release:\n    permissions:\n      contents: write\n",
+  "permissions:\n  contents: write\n\nconcurrency:\n  group: release\n  cancel-in-progress: true\njobs:\n",
+  "permissions: write-all\nconcurrency: { group: release, cancel-in-progress: true }\njobs:\n",
+]
+misses = [
+  "concurrency:\n  group: check\n  cancel-in-progress: true\npermissions:\n  contents: read\n  statuses: write\n",
+  "permissions:\n  contents: write\nconcurrency:\n  group: release\n  cancel-in-progress: false\n",
+  "concurrency:\n  group: check\n  cancel-in-progress: true\n# never contents: write here\n",
+]
+
+# The whole workflow may write, so any job in it that cancels can stop a release.
+[patterns.job-cancels-in-a-writer]
+regex = '''^permissions:[^\n#]*(?:\n(?:[ \t][^\n#]*)?)*?(?:contents:[ \t]*["']?write|write-all)(?s:.*)\n[^#\n]*cancel-in-progress:[ \t]*["']?true|^[^#\n]*cancel-in-progress:[ \t]*["']?true(?s:.*)\npermissions:[^\n#]*(?:\n(?:[ \t][^\n#]*)?)*?(?:contents:[ \t]*["']?write|write-all)'''
+hits = [
+  "permissions:\n  contents: write\njobs:\n  release:\n    concurrency:\n      group: release\n      cancel-in-progress: true\n",
+  "jobs:\n  release:\n    concurrency:\n      group: release\n      cancel-in-progress: true\npermissions:\n  id-token: write\n  contents: write\n",
+]
+misses = [
+  "permissions:\n  contents: read\njobs:\n  check:\n    concurrency:\n      group: check\n      cancel-in-progress: true\n  release:\n    permissions:\n      contents: write\n",
+  "permissions:\n  contents: write\njobs:\n  release:\n    concurrency:\n      group: release\n      cancel-in-progress: false\n",
+]
+
+# One job does both. The first part finds how far jobs are indented, two spaces or four, so the rest stays within one job. A job of its own that only checks may cancel.
+[patterns.job-writes-and-cancels]
+regex = '''^jobs:[^\n]*\n(?:[ \t]*(?:#[^\n]*)?\n)*(?:  [^\s#](?s:.*?)\n {3,}(?:[^#\n]*cancel-in-progress:[ \t]*["']?true[^\n]*\n(?:(?: {3,}[^\n]*)?\n)*? {3,}[^#\n]*(?:contents:[ \t]*["']?write|write-all)|[^#\n]*(?:contents:[ \t]*["']?write|write-all)[^\n]*\n(?:(?: {3,}[^\n]*)?\n)*? {3,}[^#\n]*cancel-in-progress:[ \t]*["']?true)|    [^\s#](?s:.*?)\n {5,}(?:[^#\n]*cancel-in-progress:[ \t]*["']?true[^\n]*\n(?:(?: {5,}[^\n]*)?\n)*? {5,}[^#\n]*(?:contents:[ \t]*["']?write|write-all)|[^#\n]*(?:contents:[ \t]*["']?write|write-all)[^\n]*\n(?:(?: {5,}[^\n]*)?\n)*? {5,}[^#\n]*cancel-in-progress:[ \t]*["']?true))'''
+hits = [
+  "jobs:\n  release:\n    concurrency:\n      group: release\n      cancel-in-progress: true\n    permissions:\n      contents: write\n",
+  "jobs:\n  check:\n    steps: []\n\n  release:\n    permissions:\n      contents: write\n\n    concurrency:\n      group: release\n      cancel-in-progress: true\n",
+  "jobs:\n    release:\n        permissions: { contents: write }\n        concurrency: { group: release, cancel-in-progress: true }\n",
+]
+misses = [
+  "jobs:\n  release:\n    concurrency:\n      group: release\n      cancel-in-progress: false\n    permissions:\n      contents: write\n",
+  "jobs:\n  check:\n    concurrency:\n      group: check\n      cancel-in-progress: true\n    steps: []\n\n  release:\n    concurrency:\n      group: release\n      cancel-in-progress: false\n    permissions:\n      contents: write\n",
+  "jobs:\n    check:\n        concurrency:\n            cancel-in-progress: true\n    release:\n        permissions:\n            contents: write\n",
+]
+
+# The whole command, over every line that ends in a backslash, with any argument but `--target` and `--verify-tag`.
+[patterns.release-without-target]
+regex = '''^[^#\n]*gh release create(?:(?:[ \t]|\\\n)+(?:"(?:[^"\\]|\\(?s:.))*"|'[^']*'|[^-"'\s\\;&|]\S*|-[^-\s]\S*|--[^tv"\s]\S*|--t[^a\s]\S*))*[ \t]*(?:$|[;&|])'''
+hits = [
+  "gh release create \"release-$GITHUB_RUN_NUMBER\" --title \"Release #$GITHUB_RUN_NUMBER\" --notes \"$NOTES\"\n",
+  "gh release create \"$tag\" \\\n  --title \"$tag\" \\\n  --notes \"$NOTES\"\n",
+  "gh release create \"$tag\" --generate-notes && echo done\n",
+]
+misses = [
+  "gh release create \"v0.1.$N\" dist/* --target \"$GITHUB_SHA\" --title \"v$N\" --notes \"$NOTES\"\n",
+  "gh release create \"v$N\" --title \"v$N\" --target \"$GITHUB_SHA\"\n",
+  "gh release create \"$tag\" \\\n  --title \"$tag\" \\\n  --target \"$GITHUB_SHA\"\n",
+  "gh release create \"$tag\" --verify-tag --generate-notes\n",
+  "# gh release create tags the newest commit\n",
+]
+
+# Scripts have the same two in shell.toml. A `( )` in one of GitHub's own expressions, or in the condition of a script in another language, holds no command.
+# In turn: a command with an argument; a `(` alone on its line; one bare command as a line, after `run:`, `;`, `do`, `then` or `else`, or after `&&` and `||` where no expression stands before it; a condition.
+[patterns.subshell-in-workflow]
+regex = '^[ \t]*(?:(?:[^#\s].*)?(?:[;&|{]|\b(?:do|then|else|run:|if|while|until))[ \t]*)?\([ \t]*[a-z][\w./-]*[ \t]+[^|=~&<>(!\s]|^[ \t]*(?:- )?(?:run:[ \t]*)?\([ \t]*$|^[ \t]*(?:(?:[^#\s].*)?(?:;|\b(?:do|then|else|run:))[ \t]*)?\([ \t]*[a-z][\w./-]*[ \t]*\)[ \t]*(?:$|[;&|>])|^[ \t]*(?:- )?(?:run:[ \t]*)?[a-z][^:=$\x27"{}#\n]*(?:&&|\|\|)[ \t]*\([ \t]*[a-z][\w./-]*[ \t]*\)|\b(?:if|elif|while|until)[ \t]+(?:![ \t]+)?\([^\n]*\)[ \t]*(?:;[ \t]*|\n[ \t]*)(?:then|do)\b'
+hits = [
+  "        run: for one in a/*; do (cd \"$one\" && make) || exit 1; done\n",
+  "        run: |\n          (cd a && make)\n",
+  "        run: |\n          (\n            cd a\n            make\n          )\n",
+  "        run: (make)\n",
+  "        run: (cd a && make)\n",
+  "        run: |\n          (make) > log\n",
+  "        run: cd a && (make)\n",
+  "        run: if (check); then make; fi\n",
+  "        run: |\n          while ! (check)\n          do make; done\n",
+]
+misses = [
+  "        if: (success() || failure()) && steps.a.outputs.b != 'c'\n",
+  "        if: ${{ github.ref == 'a' && (github.event_name != 'b' || inputs.c) }}\n",
+  "        if: ${{ github.ref == 'a' && (inputs.c) }}\n",
+  "        if: (inputs.c)\n",
+  "        run: state=$(gh api a --jq '[.b[] | select(.c == \"d\") | .e][0]')\n",
+  "          script: |\n            if (ready) return\n",
+  "        run: |\n          all=(a b)\n          release() {\n            make\n          }\n",
+  "      # The step (see the note) waits.\n",
+]
+
+[patterns.case-in-workflow]
+regex = '^[ \t]*(?:[^#\s].*[;&|{:][ \t]*|[^#\s].*\b(?:do|then|else)[ \t]+)?case[ \t].*[ \t]in(?:\s|$)'
+hits = ["        run: |\n          case \"$A\" in\n            b) c ;;\n          esac\n"]
+misses = ["      # In case it is in use, wait.\n"]
+
+[[rule]]
+title = "A job has a time limit"
+paths = [".github/workflows/*"]
+kind = "file"
+claims = [{ op = "not matches", pattern = "job-without-limit" }]
+why = """
+GitHub stops a job without one after six hours, and a private repository pays for every minute.
+Write timeout-minutes on the line under runs-on, at about three times what the job takes.
+Decided on 2026-12-25.
+"""
+
+[[rule]]
+title = "A release is never cancelled halfway"
+paths = [".github/workflows/*"]
+kind = "file"
+claims = [
+  { op = "not matches", pattern = "workflow-cancels-a-writer" },
+  { op = "not matches", pattern = "job-cancels-in-a-writer" },
+  { op = "not matches", pattern = "job-writes-and-cancels" },
+]
+why = """
+A release or a deploy stopped halfway leaves files without a release, or a version live that no release names.
+Give the job that ships its own permission to write, and its own concurrency group with cancel-in-progress: false. The check it calls has its own group, where a newer push still stops an older run.
+Decided on 2026-12-25.
+"""
+
+[[rule]]
+title = "A release names the commit that was checked"
+paths = [".github/workflows/*", "scripts/**"]
+kind = "file"
+claims = [{ op = "not matches", pattern = "release-without-target" }]
+why = """
+Without --target, gh tags the newest commit of the main branch, which may be one pushed while the checks ran.
+Pass --target "$GITHUB_SHA", or --verify-tag where the tag was pushed before.
+Decided on 2026-12-25.
+"""
+
+[[rule]]
+title = "A workflow has no case statement and no subshell"
+paths = [".github/workflows/*"]
+kind = "file"
+claims = [
+  { op = "not matches", pattern = "subshell-in-workflow" },
+  { op = "not matches", pattern = "case-in-workflow" },
+]
+why = """
+Both are hard to read, as in a script, where shell.toml refuses them.
+Give one command its folder with env -C, use if, or move the step to a script with functions.
+Decided on 2026-12-25.
+"""

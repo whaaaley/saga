@@ -5,6 +5,7 @@ include = [
   "countersign.toml",
   ".canon/scripts.toml",
   ".canon/docs.toml",
+  ".canon-shared/**",
   "scripts/**",
   "docs/**",
   ".gitattributes",

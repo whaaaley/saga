@@ -1,0 +1,55 @@
+version = 4
+
+# Rules for shell scripts, shared word for word with the sibling projects
+# They read files without an ending, which {script} matches, or with a shell's own, so pictures and models are never opened
+
+# A file that starts with a shell's `#!` line, then the word on a line that is no comment, at its start or after another command.
+[patterns.case-in-shell]
+regex = '\A#!.*\b(?:ba|da|z|k)?sh\b.*\n(?s:.*\n)?(?:[ \t]*[^#\s].*(?:[;&|{]|\b(?:then|do|else)))?[ \t]*case[ \t].*[ \t]in(?:\s|\z)'
+hits = [
+  "#!/usr/bin/env bash\nset -e\ncase \"${1:-}\" in\n  lint) go vet ;;\nesac\n",
+  "#!/bin/sh\nfor url; do case $url in ./*) echo ;; esac; done\n",
+]
+misses = [
+  "#!/usr/bin/env bash\n# In case it is in use, wait.\nlint() {\n  go vet\n}\n",
+  "#!/bin/sh\necho \"just in case\"\n",
+  "#!/usr/bin/env node\nswitch (a) {\n  case b in c:\n}\n",
+]
+
+# A `(` where a command could start, holding a command, also after `if` or `while` when `then` or `do` follows on that line. `$( )`, `<( )`, an array, a function's `()` and a program in awk or jq are something else.
+[patterns.subshell-in-shell]
+regex = '\A#!.*\b(?:ba|da|z|k)?sh\b.*\n(?s:.*\n)?(?:[ \t]*[^#\s].*(?:[;&|{!]|\b(?:then|do|else))[ \t]+|[ \t]*)\([ \t]*(?:\n|[a-z][\w./-]*(?:[ \t]*[);&]|[ \t]+[^|=~&<>(!\s]))|\A#!.*\b(?:ba|da|z|k)?sh\b.*\n(?s:.*\n)?(?:[ \t]*[^#\s].*[;&|{])?[ \t]*(?:if|elif|while|until)[ \t]+\([ \t]*[a-z][^{}\n]*\)[^{}\n]*;[ \t]*(?:then|do)\b'
+hits = [
+  "#!/bin/bash\n(\n  cd \"$clone\"\n  make\n)\n",
+  "#!/bin/bash\nfor dir in a b; do\n  (cd \"$dir\" && make)\ndone\n",
+  "#!/bin/sh\n[ -f key ] || (umask 077 && make key)\n",
+  "#!/bin/sh\nif (check) 2> /dev/null; then\n  echo\nfi\n",
+]
+misses = [
+  "#!/bin/bash\nnow=$(date) names=(a b)\nbuild() {\n  env -C \"$dir\" make\n}\n",
+  "#!/bin/bash\nwhile read -r line; do echo; done < <(git status)\nif (( count > 1 )); then echo; fi\n",
+  "#!/bin/bash\nawk '{ if (block) print; while (n > 0) n-- }' file; if (( n )); then echo; fi\n",
+  "#!/bin/bash\n# (see the note)\nawk '\n  (block || /^x/) && /y/ { n = 1 }\n' file\n",
+]
+
+[[rule]]
+title = "A shell script has no case statement"
+paths = ["**/{script}", "**/*.sh", "**/*.bash"]
+kind = "file"
+claims = [{ op = "not matches", pattern = "case-in-shell" }]
+why = """
+A case statement is hard to read, and in a script with several commands it hides them in branches.
+Write a function for each command and end the script with "${1:?name a check}", or use if.
+Decided on 2026-12-25.
+"""
+
+[[rule]]
+title = "A shell script has no subshell"
+paths = ["**/{script}", "**/*.sh", "**/*.bash"]
+kind = "file"
+claims = [{ op = "not matches", pattern = "subshell-in-shell" }]
+why = """
+Commands in ( ) run in a copy of the shell, so a cd or a variable set there is gone after it, and nothing says so.
+Write a function, or give one command its folder with env -C. A command's output read with $( ) is fine.
+Decided on 2026-12-25.
+"""

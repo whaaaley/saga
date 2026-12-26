@@ -1,2 +1,2 @@
 reference = "../treescan"
-include = [".canon/docs.toml", ".hooks/**", "countersign.toml", ".gitattributes", "LICENSE"]
+include = [".canon/docs.toml", ".canon-shared/**", ".hooks/**", "countersign.toml", ".gitattributes", "LICENSE"]

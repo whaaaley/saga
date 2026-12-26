@@ -1,0 +1,64 @@
+version = 4
+
+# Rules for README.md and docs/, shared word for word with the sibling projects
+
+# The first part walks over whole code spans, so that a full stop inside one is not taken for the end of a sentence. Two letters before the stop let "e.g. this" pass, and four spaces mark a code block.
+[patterns.lowercase-opens-a-sentence]
+regex = '''^ {0,3}(?:[^\s`]|`[^`\n]*`)(?:[^`\n]|`[^`\n]*`)*?(?:[a-z0-9]{2}|\)|`[^`\n]*`)[.!?]\*{0,2} (?:\*\*|\[)?[a-z][a-z0-9-]+(?:[ ,:;'|)\]*]|$)'''
+hits = [
+  "The check fails. saga stops there.\n",
+  "Run `via`. [canon](https://example.com) is separate.\n",
+  "- **It stops there.** parity compares files.\n",
+  "It reads the list (all of it). rofi draws it.\n",
+]
+misses = [
+  "The check fails. Saga stops there.\n",
+  "The check fails, and saga stops there.\n",
+  "Run it. `saga go` goes on.\n",
+  "It sends `{\"text\": \"she did. what now\"}` back.\n",
+  "Some tools, e.g. canon, read it.\n",
+  "It runs there. iPhone comes next.\n",
+]
+
+# A paragraph that is a sentence, after another paragraph or a heading. After a code block a line may go on with the sentence before it.
+[patterns.lowercase-opens-a-paragraph]
+regex = '''[^`\n]\n\n(?:\*\*|\[)?[a-z][a-z0-9-]+\]?[ ,;'(][^\n]*[.:]$'''
+hits = [
+  "## Usage\n\nviewport loads one app in a row of frames.\n",
+  "## Usage\n\n[rofi](https://example.com) calls it twice:\n",
+  "One.\n\n**canon refuses code patterns.** It was built without a compiler.\n",
+]
+misses = [
+  "## Usage\n\nViewport loads one app in a row of frames.\n",
+  "## Usage\n\n`saga go` runs the check.\n",
+  "## Axes\n\nz is up, and y points ahead.\n",
+  "```\nsaga go\n```\n\nand once it is clean, it goes on.\n",
+]
+
+# From the second level on. The title may be the bare name, drawn as the logo writes it, and a package's name may stand before its version.
+[patterns.lowercase-opens-a-heading]
+regex = '^##+ [a-z][a-z0-9-]+(?:[ ,:]+[^\s0-9]|$)'
+hits = ["## saga on Windows\n", "### countersign\n"]
+misses = ["# saga\n", "## Saga on Windows\n", "## How saga stops\n", "## `saga go`\n", "### clsx 2.1.1\n"]
+
+# Only an item that opens with a name in bold or a link. A plain one may go on with the sentence above the list, as in "It fails when:". A name in bold before a colon is a label.
+[patterns.lowercase-opens-a-list-item]
+regex = '''^ *(?:[-*]|[0-9]+\.) (?:\[[ x]\] )?(?:\*\*|\[)[a-z][a-z0-9-]+(?:\]|\*\*)?[ ,;'(][^\n]*\.\*{0,2}$'''
+hits = ["- **saga** reads two files.\n", "1. **saga takes the lock.**\n", "2. [rofi](https://example.com) draws it.\n"]
+misses = ["- **Saga** reads two files.\n", "- `saga go` runs it.\n", "- **cloth**: a scene that shows wind.\n", "It fails when:\n\n- the list is empty.\n"]
+
+[[rule]]
+title = "A sentence starts with a capital"
+paths = ["README.md", "**/README.md", "docs/**/*.md"]
+kind = "file"
+claims = [
+  { op = "not matches", pattern = "lowercase-opens-a-sentence" },
+  { op = "not matches", pattern = "lowercase-opens-a-paragraph" },
+  { op = "not matches", pattern = "lowercase-opens-a-heading" },
+  { op = "not matches", pattern = "lowercase-opens-a-list-item" },
+]
+why = """
+A project name is lowercase inside a sentence, but takes a capital at the start of one, as any word does. A heading, a paragraph and a list item start one too.
+Write the capital, or put a command or a path in code marks, where it keeps its spelling.
+Decided on 2026-12-25.
+"""

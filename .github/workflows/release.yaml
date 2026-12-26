@@ -26,6 +26,7 @@ jobs:
     name: Create Release
     needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -71,6 +72,7 @@ jobs:
     name: Archive (linux-x86_64)
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -166,6 +168,7 @@ jobs:
     name: Archive (windows-x86_64)
     needs: release
     runs-on: windows-2025
+    timeout-minutes: 30
     permissions:
       contents: write
     defaults:

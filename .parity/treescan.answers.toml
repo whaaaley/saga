@@ -1,0 +1,13 @@
+[files]
+[files.".canon-shared/go.toml"]
+
+[[files.".canon-shared/go.toml".file]]
+why = "Each language has rules of its own: the seven Go tools share go.toml, and saga, in Rust, takes rust.toml."
+verdict = "project"
+behavior = "which language's rules canon checks"
+[files.".canon-shared/rust.toml"]
+
+[[files.".canon-shared/rust.toml".file]]
+why = "Each language has rules of its own: the seven Go tools share go.toml, and saga, in Rust, takes rust.toml."
+verdict = "project"
+behavior = "which language's rules canon checks"

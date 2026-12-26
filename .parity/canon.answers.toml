@@ -1,4 +1,16 @@
 [files]
+[files.".canon-shared/go.toml"]
+
+[[files.".canon-shared/go.toml".file]]
+why = "Each language has rules of its own: the seven Go tools share go.toml, and saga, in Rust, takes rust.toml."
+verdict = "project"
+behavior = "which language's rules canon checks"
+[files.".canon-shared/rust.toml"]
+
+[[files.".canon-shared/rust.toml".file]]
+why = "Each language has rules of its own: the seven Go tools share go.toml, and saga, in Rust, takes rust.toml."
+verdict = "project"
+behavior = "which language's rules canon checks"
 [files.".github/workflows/check.yaml"]
 
 [[files.".github/workflows/check.yaml".10f696a7a077]]
@@ -32,15 +44,15 @@ verdict = "project"
 behavior = "aligning would run go vet and go test, which saga has none of, and drop the only check of the window on Windows"
 [files.".github/workflows/release.yaml"]
 
-[[files.".github/workflows/release.yaml".f9bb8d7850db]]
+[[files.".github/workflows/release.yaml".0b3f8e940d1d]]
 why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
 behavior = "aligning would point the install command at a release with no program yet"
 
-[[files.".github/workflows/release.yaml".3e4fd9f6810d]]
-why = "saga-window builds on Linux only, so there is no platform matrix"
+[[files.".github/workflows/release.yaml".35fc8cafbe86]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
-behavior = "aligning would run builds on platforms saga cannot build"
+behavior = "aligning would point the install command at a release with no program yet"
 
 [[files.".github/workflows/release.yaml".5bde3e50d2e0]]
 why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable"
@@ -56,11 +68,6 @@ behavior = "aligning would set up Go and build canon's binaries per platform, wh
 why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
 verdict = "project"
 behavior = "aligning would point the install command at a release with no program yet"
-
-[[files.".github/workflows/release.yaml".9543d5c777ae]]
-why = "saga is Rust and ships one Linux archive, built by a script on Debian 12 and started on a clean Debian 12 and stable, and moves the tag of its action"
-verdict = "project"
-behavior = "aligning would set up Go and build canon's binaries per platform, which saga does not have"
 
 [[files.".github/workflows/release.yaml".a00ebf43e39d]]
 why = "saga ships one Linux archive, not a per-platform Go binary matrix"
@@ -86,6 +93,11 @@ behavior = "aligning would upload Go binaries saga does not build"
 why = "saga runs on ubuntu alone, where bash is the default shell"
 verdict = "project"
 behavior = "no behavior change; canon needs bash on windows"
+
+[[files.".github/workflows/release.yaml".f9bb8d7850db]]
+why = "saga marks a release as the latest only once its programs are built, and until then keeps the one before"
+verdict = "project"
+behavior = "aligning would point the install command at a release with no program yet"
 [files.".gitignore"]
 
 [[files.".gitignore".c6a60e0f4fed]]
