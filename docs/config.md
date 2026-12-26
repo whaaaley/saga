@@ -1,6 +1,6 @@
 # Configuration
 
-saga's config holds the commands saga calls, its hooks, and your settings.
+Saga's config holds the commands saga calls, its hooks, and your settings.
 This page has one to start from, then every setting, and how the global file and a project's file combine.
 
 ```toml
@@ -63,7 +63,7 @@ The window accepts nothing for you: only a `user_review` step asks. You answer i
 
 ## Where saga finds its config
 
-saga's settings belong to the person, not the project, so no committed file of a project holds them. They live in your home folder, as git's do in `~/.gitconfig`, or in the project's uncommitted `.saga/`.
+Saga's settings belong to the person, not the project, so no committed file of a project holds them. They live in your home folder, as git's do in `~/.gitconfig`, or in the project's uncommitted `.saga/`.
 One global file can hold them all, a project's own included:
 
 ```toml
@@ -81,7 +81,7 @@ hooks.read = "via claude --read-only --model <other model>"
 round_cap = 3
 ```
 
-saga reads two files and no others:
+Saga reads two files and no others:
 
 | File | Holds |
 | --- | --- |
@@ -93,7 +93,7 @@ saga reads two files and no others:
 - Every started saga of a project reads the same merged settings.
 - A change to either file applies at the next command, needing no Accept. `saga status --inputs` lists both, each whether or not it exists, so the window watches each.
 - After its `state:` line, `saga start` prints one `config: <path>` line per config file it read, the global file first, and one `found: <path>` line per saga or chapter file read from the global folder, so the run shows where its settings came from.
-- saga writes to a config file only in `saga init`, and only the reviewer you give it when none is set.
+- Saga writes to a config file only in `saga init`, and only the reviewer you give it when none is set.
 - The window's saved tabs sit beside the global file in `tabs.toml`, as [What it remembers](window.md#what-it-remembers) states, so `config.toml` holds only settings.
 
 ### How the places combine
@@ -160,7 +160,7 @@ issues = "sh scripts/issues.sh"
 - Each hook is one command. The agent, the model and the effort are in it, and saga hands it over without reading it, so every reviewer and builder is treated alike.
 - A hook set to anything but a string, a list included, exits 2 with `cannot read <path>: saga.hooks.<key> is not a command`.
 - Set in the global file, `issues` runs `~/.config/saga/scripts/issues.sh`, one script for every project.
-- A check's `run` is not a hook. saga runs it as a step's check and judges it by its exit status and, when the step sets `output`, its standard output.
+- A check's `run` is not a hook. Saga runs it as a step's check and judges it by its exit status and, when the step sets `output`, its standard output.
 - `saga.hooks` that is not a table exits 2 at any command reading the saga config with `cannot read <path>: saga.hooks is not a table`, and a key in it other than these three with `cannot read <path>: saga.hooks.<key> is not a hook`.
 - `agents`, `agent_review`, `agent_build` and `issues` directly in `[saga]` are no saga setting, refused as any unknown key is.
 
@@ -180,7 +180,7 @@ kind = "feature"
 saga = "feature"
 ```
 
-- Each kind is a name of lowercase letters and dashes mapped to one of `blue`, `green`, `red`, `amber` or `muted`, the window's own colors. saga ships no kinds, so a project without `saga.kinds` has none.
+- Each kind is a name of lowercase letters and dashes mapped to one of `blue`, `green`, `red`, `amber` or `muted`, the window's own colors. Saga ships no kinds, so a project without `saga.kinds` has none.
 - `saga status` prints a labeled chapter with a kind as `chapter <k> / <kind> <color>: <label>`. A kind changes nothing but how its chapter is headed.
 - A kind the config does not name exits 2 at any command with `entry <id> in <path> has kind <name>, which saga.kinds in the saga config does not name`. A `kind` on an entry with no `label` exits 2 with `entry <id> in <path> has a kind but no label`.
 
@@ -206,5 +206,5 @@ The window has two switches for each project, in `[saga-window]`, as `sidebar = 
 `saga status --features` prints one line for each and for `approve_for_me`, in name order, `approve_for_me`, `builder`, `sidebar` and `sound`, each `<name> on` or `<name> off`, and exits 0:
 
 - The window reads each project's flags from it rather than from the saga config, each time it reads that project, and keeps the flags last read when it exits 2.
-- saga reads and validates every window setting, so the window reads no config itself but `sound_command`, `subpixel_text` and `shortcuts_on_start`.
+- Saga reads and validates every window setting, so the window reads no config itself but `sound_command`, `subpixel_text` and `shortcuts_on_start`.
 - When the saga config cannot be read, the command prints that refusal and exits 2. With any other flag beside `--features` it prints the usage and exits 2.

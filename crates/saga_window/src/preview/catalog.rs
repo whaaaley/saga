@@ -595,7 +595,7 @@ fn messages() -> Vec<State> {
       let shown = FirstRead { read, total: PROJECTS, settled: false };
       message::loading(shown.loading().unwrap_or_default(), bar_share(read, PROJECTS))
     }),
-    state("Saga not found", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("saga not found"))),
+    state("Saga not found", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("Saga not found"))),
     state("Nothing in the log yet", COLUMN, Some(260.), |_, _| message::centered(SEARCH_PATH, MUTED, String::from("nothing has happened yet"))),
     state("Refused", COLUMN, Some(300.), |_, _| message::refused(REFUSAL)),
     state("Refused, with a change to accept", COLUMN, Some(340.), |_, _| message::refused_with_buttons(REFUSAL, &accepting(BLUE), None)),

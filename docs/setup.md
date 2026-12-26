@@ -1,6 +1,6 @@
 # Recommended setup
 
-saga starts your reviewer and your builder, but it does not limit what they can do on your machine. That is up to the setup around it.
+Saga starts your reviewer and your builder, but it does not limit what they can do on your machine. That is up to the setup around it.
 This page is the setup we run on Linux, one section per tool. Each says what the tool does for saga, how we set it up, and what it does not cover. Copy what fits.
 
 The whole of it, in `~/.config/saga/config.toml`:
@@ -36,7 +36,7 @@ Don't hold `agy` with its plan mode, `--mode plan`:
 
 ### One conversation for each project
 
-via keeps each agent's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
+Via keeps each agent's conversation for each project, and resumes it on the next run. So the reviewer remembers its earlier reviews, and the builder remembers what it built, across every step, round and saga.
 
 - A target's `keep.find` reads the conversation's id out of what the agent printed, and `keep.args` hands it back on the next run.
 - The ids are in `~/.local/state/via/keep.toml`. Delete a project's line there to start a new conversation.
@@ -109,7 +109,7 @@ We also add these to `permissions.deny` in its settings, so it cannot answer a r
 }
 ```
 
-## countersign for files that matter
+## Countersign for files that matter
 
 An agent may edit any file it can write, its own saga's TOML included, and saga never asks you about it.
 For a file whose changes you want to approve, use [countersign](https://github.com/whaaaley/countersign), which remembers the version you approved and fails its check when the file differs.

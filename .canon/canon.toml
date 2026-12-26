@@ -1,7 +1,7 @@
 version = 4
 ignore = [".git/**", ".saga/**", "target/**", "archive/**"]
 gitignore = true
-uses = []
+uses = [".canon-shared/owner.toml", ".canon-shared/rust.toml"]
 
 [keys]
 
@@ -1003,11 +1003,12 @@ Decided on 2026-12-19.
 
 [[rule]]
 title = "Root holds only saga's allowed folders"
-paths = ["*", "!.github", "!assets", "!crates", "!docs", "!library", "!scripts", "!archive", "!.canon", "!.hooks", "!.parity"]
+paths = ["*", "!.github", "!assets", "!crates", "!docs", "!library", "!scripts", "!archive", "!.canon", "!.canon-shared", "!.hooks", "!.parity"]
 kind = "dir"
 forbidden = true
 why = """
 The repository root holds only saga's tracked folders (.github, assets, chapters, crates, docs, library, sagas and scripts) and the untracked archive/, beside ignored local state (.git, .saga and target).
+.canon-shared holds the canon rules shared word for word with the sibling projects.
 Modeled on canon's rule that the root holds only its allowed folders.
 """
 

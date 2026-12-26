@@ -1,4 +1,4 @@
-# saga on Windows
+# Saga on Windows
 
 `saga-window.exe` is the saga window as a Windows program.
 Your agents, your projects and `saga` itself stay inside WSL, where they work as on any Linux, and the window runs `saga` there for you.
@@ -39,8 +39,8 @@ The window shows one of these lines, and prints it to stderr too:
 | `WSL is not installed: run wsl --install in a Windows terminal, then start saga-window again` | Windows has no `wsl.exe` |
 | `WSL has no distribution named <name>: wsl --list shows the ones it has` | `--distribution` names none of yours |
 | `WSL did not start: <its last line>` | WSL answered with an error of its own |
-| `saga is not installed inside <distribution>: install it there, then start saga-window again` | `saga` is not on the `PATH` of your login shell there |
-| `saga inside <distribution> is too old for this window: install the same release of both` | That `saga` has no `saga watch` |
+| `Saga is not installed inside <distribution>: install it there, then start saga-window again` | `saga` is not on the `PATH` of your login shell there |
+| `Saga inside <distribution> is too old for this window: install the same release of both` | That `saga` has no `saga watch` |
 | `saga: <project> is not a folder` | A project you named is not there inside WSL |
 | `WSL stopped: close the window and start saga-window again` | WSL shut down, or updated, while the window was open |
 

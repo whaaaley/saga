@@ -201,7 +201,7 @@ These flags of `saga status` print what the window draws from.
 
 - It prints nothing for a step with no kept run, as one that ran before saga kept each step's runs.
 - An `<n>` that names no step of the saga exits 2 with `no step <n> in <saga>`.
-- saga keeps each step's runs apart in `.saga/agents/<saga>/<entry>-<place>.log`, the step's entry id and its place in that entry. A further run of the step is appended, as the saga's log appends one.
+- Saga keeps each step's runs apart in `.saga/agents/<saga>/<entry>-<place>.log`, the step's entry id and its place in that entry. A further run of the step is appended, as the saga's log appends one.
 - A step's runs therefore outlive the next step's run and a restart, and follow the step when steps are added or moved. `end` removes them with the saga's state.
 
 `saga status --saga <name> --events-after <run>:<seq>` prints each event of run `<run>` numbered above `<seq>`:
@@ -305,7 +305,7 @@ The saga's tab under its name, its newest line in the log at the right, and the 
 
 | Words | The tab's icon | When |
 | --- | --- | --- |
-| `Checking step <n>`, `Reviewing step <n>` or `Building step <n>` | a spinner | saga runs that gate. With no `running:` line, or `running: when`, it reads `On step <n>` |
+| `Checking step <n>`, `Reviewing step <n>` or `Building step <n>` | a spinner | Saga runs that gate. With no `running:` line, or `running: when`, it reads `On step <n>` |
 | `Working on step <n>, 2m ago` | a robot in blue, still | the step is the agent's and its `<until>` in `saga status --worked` is still ahead. The time is since its `<at>`, and reads `just now` under a minute |
 | `Quiet for 3h` | a robot, muted | that `<until>` has passed. The time is since its `<at>` |
 | `On step <n>` | a robot, muted | the step is the agent's and no time for it has been read |
@@ -362,7 +362,7 @@ Beside the state stands one button, which stops the saga or lets it go on:
 | Button | When | A press |
 | --- | --- | --- |
 | `Stop` | the saga goes and no gate runs | stops it at once |
-| `Stop after this check`, `review` or `build` | saga runs that gate | lets the gate finish, then stops |
+| `Stop after this check`, `review` or `build` | Saga runs that gate | lets the gate finish, then stops |
 | `Stopping after this check`, `review` or `build` | you pressed that | takes the stop back |
 | `Resume` | you stopped it, or `saga stop` paused it | lets it go on, and wakes its agent |
 
@@ -657,7 +657,7 @@ Other tools can ask for an Accept or Reject in the same window, as [Requests](sa
 - Accept and Reject run that tool's `accept` or `reject`. The tool's first output line shows when it exits non-zero.
 - Each strip line, stopped row and sign-off dialog is bound to the tool, project and request id it shows. Its buttons answer that request alone, and a dialog stays bound to its request while the strip below it changes.
 
-saga's own sign-off never shows there, only on its step's row.
+Saga's own sign-off never shows there, only on its step's row.
 
 Several requests of one kind, as `.saga/design/accept-all-strip.png` draws:
 
@@ -816,13 +816,13 @@ A `RAW` toggle at the status bar's right swaps the step list and band for the pl
 - In a window too narrow for a sidebar its button is muted too. A press on it, or its key, then opens the sidebar once the window is wide enough.
 - A project with its run log off, and a preview, show no run log button.
 - It shows the last line of the shown saga's history, so it shows events from while the window was closed. After it comes `just now`, `<n>m ago`, `<n>h ago` or `<n>d ago` from its time. In a narrow window the line fades out where it is cut, and the time and the buttons stay whole. A saga with no history shows `No events yet`.
-- The last event stays while a project shows stderr or `saga not found`.
+- The last event stays while a project shows stderr or `Saga not found`.
 
 ### When something is missing
 
-- The window shows a command's stderr whenever that command exits 2, and `saga not found` when neither the `saga` beside its own executable nor one on the PATH runs.
+- The window shows a command's stderr whenever that command exits 2, and `Saga not found` when neither the `saga` beside its own executable nor one on the PATH runs.
 - Each is centered in place of the header, list and band. The tab bar and status bar stay.
-- On the log, a project that can't be read keeps the lines the log has, and its tab shows its icon for a problem. With no line at all, the log shows the refusal or `saga not found` itself, centered the same way. What keeps the window from running `saga` at all, as on Windows with no WSL, shows in place of the log.
+- On the log, a project that can't be read keeps the lines the log has, and its tab shows its icon for a problem. With no line at all, the log shows the refusal or `Saga not found` itself, centered the same way. What keeps the window from running `saga` at all, as on Windows with no WSL, shows in place of the log.
 - A stderr of more than one line shows its first line centered as the message. The lines after it are one block beneath, left-aligned as the command printed them in the bundled JetBrains Mono, so a parse error's pointer stays under the column it marks.
 
 ### What it remembers
@@ -846,7 +846,7 @@ The window plays four sounds, shown tab or not, each from the events a poll hear
 
 | Sound | Plays for | File |
 | --- | --- | --- |
-| saga | `Saga complete` | `saga.wav`, 0.8 seconds, a pickup G into a held C, then E, G and a high C that rings |
+| Saga | `Saga complete` | `saga.wav`, 0.8 seconds, a pickup G into a held C, then E, G and a high C that rings |
 | waiting | `Step <n> waits for the user` | `waiting.wav`, 0.4 seconds, two notes falling E to C played twice, a call for the user |
 | chapter | `Chapter <k> passed` | `chapter.wav`, 0.4 seconds, three quick notes rising C, E and G |
 | step | `Step <n> passed`, `Review rejected on step <n>` or `Findings answered on step <n>` | `step.wav`, 0.2 seconds, one low G |

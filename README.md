@@ -108,16 +108,16 @@ The window opens showing every saga you have started in WSL. If WSL or `saga` is
 A to-do list trusts whoever works it to decide when an item is done.
 An agent working a list checks off its own items, so a test that never ran, a review that never happened, or a step skipped to finish sooner all look like finished work.
 
-saga changes who decides:
+Saga changes who decides:
 
 - **A check decides, not the agent.** A step passes only when a command succeeds, a file holds what it must, a reviewer approves, or you press Accept.
 - **The agent sees one step.** It cannot reorder the work, skip ahead to an easier item, or build before the tests exist.
-- **Reviews loop until clean.** Every finding quotes the lines it means, and says how much harm the problem would do. It comes back to the agent as its next work, the worst first. saga checks that the lines are in the file, and asks a second reviewer about anything the first one only thought likely.
-- **saga moves itself.** It goes on through every check that passes, and wakes the agent only when there is something to fix.
+- **Reviews loop until clean.** Every finding quotes the lines it means, and says how much harm the problem would do. It comes back to the agent as its next work, the worst first. Saga checks that the lines are in the file, and asks a second reviewer about anything the first one only thought likely.
+- **Saga moves itself.** It goes on through every check that passes, and wakes the agent only when there is something to fix.
 - **It waits as long as you need.** A question is kept in a file, so you can close your agent, answer tomorrow, and go on from the same step.
 - **It stands alone.** One small command, and a window to watch it from: no server, no runtime to install, no account and [no telemetry](#no-telemetry).
 
-saga builds itself: its own to-do list is a saga, and its own changes go through the same checks and reviews.
+Saga builds itself: its own to-do list is a saga, and its own changes go through the same checks and reviews.
 [docs/sagas.md](docs/sagas.md#how-is-this-different-from-a-to-do-list) compares a saga with a to-do list in full.
 
 ## Usage
@@ -140,13 +140,13 @@ saga = "bench"
 when = "find src -newer \"$SAGA_STATE\""
 ```
 
-saga runs it on reaching the chapter. If it prints something, the chapter runs. If it prints nothing, saga says so, skips the chapter and goes on:
+Saga runs it on reaching the chapter. If it prints something, the chapter runs. If it prints nothing, saga says so, skips the chapter and goes on:
 
 ```text
 skipped steps 12 to 15: nothing from: find src -newer "$SAGA_STATE"
 ```
 
-A command that fails skips nothing. saga stops for the agent, as it does at a failed check:
+A command that fails skips nothing. Saga stops for the agent, as it does at a failed check:
 
 ```text
 stop: when failed: `find scr -newer "$SAGA_STATE"` exited with exit status: 1, expected 0
@@ -166,7 +166,7 @@ saga go --session <id>
 ```
 
 `<id>` is the session id that program passes to the hook.
-saga then runs every check it can, waits while a question needs your answer, and wakes the agent only when there is something for it to fix.
+Saga then runs every check it can, waits while a question needs your answer, and wakes the agent only when there is something for it to fix.
 [docs/harness.md](docs/harness.md) has the hooks for Claude Code ready to paste, and says what to run from any other program.
 
 ### Keep the buttons yours
@@ -183,7 +183,7 @@ In Claude Code, add these three rules to `permissions.deny` in the project's `.c
 A review step hands the work to a reviewer you choose, never to the agent that wrote it.
 The starter set, this repository's `library/` folder, holds a config for [via](https://github.com/whaaaley/via), a separate tool that starts Claude Code, Codex or Antigravity with one set of flags.
 [docs/setup.md](docs/setup.md#the-starter-sets-agents) says how `--read-only` holds each one.
-saga does nothing to keep a reviewer read-only, so a reviewer command of your own must do it.
+Saga does nothing to keep a reviewer read-only, so a reviewer command of your own must do it.
 
 Install via and `jq` first. Then, from a clone of this repository, copy the set. This overwrites none of your files:
 
@@ -284,11 +284,11 @@ saga = "tdd"
 ```
 
 Here `saga = "tdd"` includes the file named `tdd`, a chapter that lays down the failing tests, their review, the implementation and its review.
-saga looks for a chapter of that name in the project's `chapters/`, then in your config folder, `~/.config/saga/`. When there is none, it looks for a saga the same way, so one line can add a whole ready-made saga.
+Saga looks for a chapter of that name in the project's `chapters/`, then in your config folder, `~/.config/saga/`. When there is none, it looks for a saga the same way, so one line can add a whole ready-made saga.
 No chapter is built into `saga`, so `tdd` is found once you have copied the [starter set](docs/sagas.md#the-starter-set), which holds `feature`, `tdd`, `bugfix` and the chapters they include.
 
 A saga can change while it runs: the agent edits the file, `saga lint` names anything the edit breaks, and the next `saga go` takes the change and goes on.
-saga does not ask you before it takes a change.
+Saga does not ask you before it takes a change.
 
 A project has one saga, and new work goes to its end. A finished one waits for more. It keeps its tab, and a step added at its end carries on in the same run. Only `saga end` takes it away, keeping its record.
 
@@ -334,7 +334,7 @@ To approve edits to certain files, such as a saga's own TOML, [set up countersig
 ### Time
 
 The chart is at the top of this page. Each tool runs the same twenty small command steps, one after another, from start to finish. No model is called, so this is the time the runner itself adds.
-saga takes 119 ms, Fabro 406 ms, Archon 2,923 ms and Conductor 4,136 ms, each the median of 10 runs.
+Saga takes 119 ms, Fabro 406 ms, Archon 2,923 ms and Conductor 4,136 ms, each the median of 10 runs.
 The saga measured is built from this repository, 17 commits after 0.3.0, and quicker than that release, which waited up to 20 ms to notice that a check had ended.
 Next to the minutes an agent works on a step, all four are small.
 
@@ -342,9 +342,9 @@ Next to the minutes an agent works on a step, all four are small.
 
 <img src="results-memory.svg" width="100%" alt="Peak memory of saga, Conductor, Archon and Fabro while running twenty command steps">
 
-saga peaks at 3.3 MiB, against 180.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.3 MiB for Archon.
+Saga peaks at 3.3 MiB, against 180.3 MiB for Fabro with the server it needs, 242.1 MiB for Conductor and 359.3 MiB for Archon.
 This is the memory each tool, and all it starts, takes for itself, without its program files.
-saga's window is a separate program and is not in this figure.
+Saga's window is a separate program and is not in this figure.
 
 [docs/development.md](docs/development.md#the-comparison) says how to run both again.
 
@@ -359,11 +359,11 @@ The others are counted whole, each with its web page.
 ## Compared with other tools
 
 [Conductor](https://github.com/microsoft/conductor), [Archon](https://github.com/coleam00/Archon) and [Fabro](https://github.com/fabro-sh/fabro) also take coding agents through a file of steps, with commands that check the work and questions for you.
-They start the agents themselves, one for each step that needs one. saga leads the agent you already talk to, and gives it one step at a time.
+They start the agents themselves, one for each step that needs one. Saga leads the agent you already talk to, and gives it one step at a time.
 
-Conductor, the closest of the three, runs a team of agents. saga keeps your own agent honest.
+Conductor, the closest of the three, runs a team of agents. Saga keeps your own agent honest.
 
-| | saga | Conductor | Archon | Fabro |
+| | Saga | Conductor | Archon | Fabro |
 | --- | --- | --- | --- | --- |
 | Stops when a command step fails | yes | yes | yes | only when the workflow routes around it |
 | Takes up again at the step that failed | yes | yes | yes | not in its local sandbox |
@@ -371,7 +371,7 @@ Conductor, the closest of the three, runs a team of agents. saga keeps your own 
 | Runs command steps side by side | no | no | yes | yes |
 | Picks the next step by the last one's result | no | yes | yes | yes |
 
-saga needs nothing running to keep a question open. With [the stop hook](#let-saga-wake-your-agent), `saga go` waits beside your agent so that it can wake it when you answer.
+Saga needs nothing running to keep a question open. With [the stop hook](#let-saga-wake-your-agent), `saga go` waits beside your agent so that it can wake it when you answer.
 Conductor runs agent steps side by side, but refuses command steps there.
 Fabro's server holds its questions: stop it, and the waiting run fails until you resume it.
 Choose one of the others when your work needs branches, or many agents at once.
@@ -383,7 +383,7 @@ Choose one of the others when your work needs branches, or many agents at once.
 [Goose](https://github.com/aaif-goose/goose) is an agent itself, and saga holds an agent to its steps, so the two can work together.
 A Goose recipe is the nearest thing it has to a saga:
 
-| | saga | Goose recipe |
+| | Saga | Goose recipe |
 | --- | --- | --- |
 | Holds | many steps, each with a check | one session with an agent |
 | Runs the agent for you | no, you bring your own | yes |
@@ -394,7 +394,7 @@ Choose a recipe to share one task that Goose does from start to finish.
 
 ### No telemetry
 
-saga collects nothing about you or your work. It has no usage reports, no install id and no account, and there is no setting to turn off because there is nothing to turn off.
+Saga collects nothing about you or your work. It has no usage reports, no install id and no account, and there is no setting to turn off because there is nothing to turn off.
 Your sagas, logs and answers stay in files on your computer.
 
 The agents and scripts you choose are your own: a reviewer such as Claude Code sends what it reads to its maker, as it does without saga.
@@ -455,6 +455,7 @@ scripts/
 SKILL.md                      the agent skill for working a saga
 AGENTS.md, CLAUDE.md          where a coding agent working on saga starts
 .canon/                       saga's rules, checked by canon, a separate tool that tests a repository against written rules
+.canon-shared/                the canon rules shared word for word with the sibling projects
 .hooks/                       the maintainer's Git hooks
 .parity/                      which files match our other projects, checked by parity, a separate tool that compares them
 countersign.toml              the checks and hooks only the maintainer may approve changes to
@@ -494,7 +495,7 @@ This section lists features that were asked for and turned down. There are none 
 
 ## License
 
-saga is released under the [MIT license](LICENSE), copyright 2026 Dustin Dowell.
+Saga is released under the [MIT license](LICENSE), copyright 2026 Dustin Dowell.
 
 The window bundles these fonts and icons, each under its own license, which every release archive carries:
 

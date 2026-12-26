@@ -13,13 +13,13 @@ All three checks must pass before a commit.
 
 ## Background
 
-saga is a Rust CLI in `crates/saga/`, with an optional window, `saga-window`, in `crates/saga_window/`. [Architecture](architecture.md) says how the crates fit.
+Saga is a Rust CLI in `crates/saga/`, with an optional window, `saga-window`, in `crates/saga_window/`. [Architecture](architecture.md) says how the crates fit.
 
 It holds no code for any one agent harness. It keeps its own state, runs each check itself, and reports through its exit codes, so any harness that can wait on a command can drive it.
 
 ### Prior art
 
-- Vite+ plugs a project's formatter, linter, test runner and bundler into one entry point. saga is a hub in the same way, for the tools agent work needs.
+- Vite+ plugs a project's formatter, linter, test runner and bundler into one entry point. Saga is a hub in the same way, for the tools agent work needs.
 - GitHub Actions, whose jobs name the jobs they need, is the model for `needs`, the key by which a step or an included chapter names what must pass before it, as [Dependencies](sagas.md#dependencies) states.
 
 ### Size
@@ -115,7 +115,7 @@ Every push to `main` publishes a release. The workflow, which can also be starte
 
 The version:
 
-- cadence numbers it from the Conventional Commits since the newest `vX.Y.Z` tag. Before 1.0.0 a `feat` or a breaking change raises the minor version and anything else the patch.
+- Cadence numbers it from the Conventional Commits since the newest `vX.Y.Z` tag. Before 1.0.0 a `feat` or a breaking change raises the minor version and anything else the patch.
 - The archive jobs build with `SAGA_VERSION` set to the tag, so each program prints that tag for `--version`. `Cargo.toml` keeps its workspace version, and no commit bumps it.
 
 The archives:

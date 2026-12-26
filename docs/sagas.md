@@ -27,21 +27,21 @@ A step has three keys:
 | `check` | what must pass before the next step |
 
 - A step without a `label` is titled by the first line of its `prompt`.
-- A prompt is written in the step and nowhere else. saga has no key for a prompt file or a skill, so one file holds the whole piece of work.
+- A prompt is written in the step and nowhere else. Saga has no key for a prompt file or a skill, so one file holds the whole piece of work.
 - A longer prompt goes between `"""` lines, one instruction a line. Keep it to one precise thing, since the check says whether it was done.
 
 ## What saga is
 
-saga is a software factory for coding agents.
+Saga is a software factory for coding agents.
 You lay out the assembly line: the order of the work, and the gate each step must clear.
-saga runs the plumbing. It holds the agent to one step, runs each check itself, hands work to a reviewer, and stops for your sign-off.
+Saga runs the plumbing. It holds the agent to one step, runs each check itself, hands work to a reviewer, and stops for your sign-off.
 
 - A saga is a series of chapters. Each chapter is a labeled set of steps. Each step is a prompt and a gate.
 - A gate opens when its check passes: a command succeeds, a reviewer approves, or you sign off. Only then does the agent get the next step.
 - When a check does not pass, the run stops, and nothing after it runs. The stop names who answers it: the agent, for work it can fix, or you, for a sign-off.
 - Starting one saga sets up a whole plan, not a single to-do.
 - Sagas compose. A project writes its own, or builds one from others by including them, so a team shapes how its work gets made without rebuilding what keeps an agent on it.
-- saga is a hub for agent work. The builder, reviewer and tracker a project already uses plug in through its saga config, and its checks through the steps of its sagas.
+- Saga is a hub for agent work. The builder, reviewer and tracker a project already uses plug in through its saga config, and its checks through the steps of its sagas.
 
 It runs from the root of the project it works on:
 
@@ -60,13 +60,13 @@ It runs from the root of the project it works on:
 A to-do list records what is left, and trusts whoever works it to decide when an item is done.
 An agent working a list checks off its own items, so a test that never ran, a review that never happened, or a step skipped to finish sooner all look the same as finished work.
 
-saga changes who decides that a step is done:
+Saga changes who decides that a step is done:
 
 - **The agent sees one step.** `saga status` prints only the active step. The agent cannot reorder the work, skip ahead to an easier item, or start the implementation before the tests exist.
 - **A check decides, not the agent.** A step unlocks only when its check passes: a command's exit status, a file's presence, a reviewer's answer, or your own press. An agent cannot mark its own step done, since no command it runs does that.
 - **Reviews loop until clean.** A review step passes only when its reviewer approves. A rejection's findings come back to the agent as its next work, so review and fix repeat instead of happening once, until the round cap leaves the step stuck and the agent asks you in the chat.
 - **The order is the method.** A saga such as `feature` encodes a way of working: contract, failing tests, implementation, each reviewed. Every feature runs the same loop rather than whatever order the agent chose that day.
-- **saga moves itself.** `saga go` goes on through every gate that passes, until a check fails, a review rejects or a `user_review` step asks you. The harness runs `saga go --session <id>` each time the agent stops, which wakes the agent only with a stop it answers.
+- **Saga moves itself.** `saga go` goes on through every gate that passes, until a check fails, a review rejects or a `user_review` step asks you. The harness runs `saga go --session <id>` each time the agent stops, which wakes the agent only with a stop it answers.
 - **A sign-off stops the run.** Only a `user_review` step asks you, and `saga status` exits 3, so the agent stops rather than loops. The work goes on once you answer.
 - **Each step says what to do next.** Every printed step ends with a `next:` line, so an agent resuming after a restart or a compaction picks up the exact action, not a list to reread.
 
@@ -112,7 +112,7 @@ mkdir -p "$config"
 cp -rn library/. "$config/"
 ```
 
-saga never reads `library/` itself and `saga init` copies none of it, so a copy is yours to change.
+Saga never reads `library/` itself and `saga init` copies none of it, so a copy is yours to change.
 
 | Chapter | Holds |
 | --- | --- |
@@ -138,7 +138,7 @@ Its other two files, and how to use them:
 
 ### How saga builds itself
 
-saga's own work runs from the maintainer's global chapters in `~/.config/saga/chapters/`, so this repository holds no `sagas/` or `chapters/` of its own. They are an example of chapters written for one project's needs:
+Saga's own work runs from the maintainer's global chapters in `~/.config/saga/chapters/`, so this repository holds no `sagas/` or `chapters/` of its own. They are an example of chapters written for one project's needs:
 
 - every kind of work runs one reusable chapter, `check`, so a check added there reaches every kind at once. It holds one command gate per check, in order: `scripts/check lint`, `scripts/check test` and `scripts/check cov`.
 - The kinds are `feature`, `bugfix`, `tweak`, `feature-ui` and `tweak-ui`, each including `check` after its implementation step. Their work steps are written as `agent_build`, so the `builder` feature alone decides who writes them.
@@ -214,7 +214,7 @@ check = { gate = "command_succeed", run = "cargo test", cwd = "../components" }
 ### `SAGA_STATE`
 
 - Every `command_succeed` and `agent_build` check runs with `SAGA_STATE` set to the path of a file written as the step's current work began. A check such as `test PLAN.md -nt $SAGA_STATE` so passes only on a file written since then. `file_updated` compares against the same file.
-- That file is the saga's current work checkpoint, under `.saga/checkpoints/`. saga selects a fresh one whenever the work changes: a new active step, fix, review round, start or restart. It never does for a check's own attempt. The one it replaces is removed, and the last one goes when the run ends. A restored run gets a fresh one. In a `when` it is an earlier date, as [`when`](#when) states.
+- That file is the saga's current work checkpoint, under `.saga/checkpoints/`. Saga selects a fresh one whenever the work changes: a new active step, fix, review round, start or restart. It never does for a check's own attempt. The one it replaces is removed, and the last one goes when the run ends. A restored run gets a fresh one. In a `when` it is an earlier date, as [`when`](#when) states.
 - An edit to the saga selects a new checkpoint only when it removes the active entry, so a file written before any other edit still counts.
 - It stays an absolute path in every folder. A `file_updated` check with `cwd` compares against the project's own checkpoint, so a file in that folder written before the step began fails and one written during it passes.
 
@@ -229,7 +229,7 @@ saga = "bench"
 when = "find src -newer \"$SAGA_STATE\""
 ```
 
-saga runs the command when it reaches the step, before any agent, check, reviewer or question to the user:
+Saga runs the command when it reaches the step, before any agent, check, reviewer or question to the user:
 
 | The command | What happens |
 | --- | --- |
@@ -244,7 +244,7 @@ saga runs the command when it reaches the step, before any agent, check, reviewe
 - To run a skipped step after all, add its chapter again below the active step, as an entry of its own without `when`. Everything that passed stays passed.
 - `needs` on a skipped entry counts as met.
 - The command runs in the folder saga runs in, with `SAGA_CHECK` set as in a check, and it reads no input.
-- saga does not write what it printed to the agent log, or measure what it used.
+- Saga does not write what it printed to the agent log, or measure what it used.
 
 ### `SAGA_STATE` in a `when`
 
@@ -416,7 +416,7 @@ The agent changes a saga by editing its TOML, the saga file or a chapter it incl
 2. Run `saga lint <saga>`, which names every entry the edit breaks.
 3. Run `saga go`, which takes the edit and goes on.
 
-Nothing asks the user. saga reads the saga file again on every command, so an edit takes effect at the next one:
+Nothing asks the user. Saga reads the saga file again on every command, so an edit takes effect at the next one:
 
 - Adding, removing or reordering entries after the active one takes effect at once. The active step stays the one the agent is on wherever entries move.
 - A complete saga that gains a top-level entry after its last passed one becomes active again at that entry's first step.
@@ -439,7 +439,7 @@ Steps inside an entry have no ids, so saga knows the active step by its place in
 - An edit may remove an entry whatever its state, one with a user gate included, since user gates are saga's only permission check.
 - When it held the active step the run goes on at the first entry that has not passed, a question that step had asked going with it, or the saga is complete when none is left.
 - The steps after it are renumbered, since a number is a step's place in the file. The work it left in the tree stays as it is.
-- saga forgets a removed entry once a command keeps the edit. An entry put back after that, or a new one under the same id, starts at its first step. To move an entry, make the edit in one write.
+- Saga forgets a removed entry once a command keeps the edit. An entry put back after that, or a new one under the same id, starts at its first step. To move an entry, make the edit in one write.
 
 ### Renaming
 
@@ -481,19 +481,19 @@ The command that keeps an edit prints `took the edited saga` before anything els
 
 ## Requests
 
-saga asks the user one thing, the sign-off of a `user_review` step, as [Stops](commands.md#stops) states. It files each as a request, so the window can show it, and any other tool can file its own the same way.
+Saga asks the user one thing, the sign-off of a `user_review` step, as [Stops](commands.md#stops) states. It files each as a request, so the window can show it, and any other tool can file its own the same way.
 
-saga holds no trust model: it signs no record and keys no request.
+Saga holds no trust model: it signs no record and keys no request.
 Trust moves to a separate tool, as PLAN.md records. Until then the deny rules in [Prevention](#prevention) keep the agent from answering a question meant for the user.
 
-- saga writes `<unlock folder>/<project>/saga/<id>.toml` holding `tool = "saga"`, `project`, `kind`, `title` and `detail`, to a temporary name renamed into place. The unlock folder is `$XDG_STATE_HOME/saga/unlock`, or `$HOME/.local/state/saga/unlock`.
+- Saga writes `<unlock folder>/<project>/saga/<id>.toml` holding `tool = "saga"`, `project`, `kind`, `title` and `detail`, to a temporary name renamed into place. The unlock folder is `$XDG_STATE_HOME/saga/unlock`, or `$HOME/.local/state/saga/unlock`.
 - `<id>` is worked out from the run, the kind, what is asked and how many answers the user has given in this run, so `saga status` prints it with nothing written first. Asking something else gives a new id, and so does asking the same thing again after a reject.
 - A press whose question has since gone exits 2 with `request <id> is stale: the window shows the current one`, changing nothing.
 - A command that takes saga's lock writes a missing request file again and removes those of questions that have gone. When the folder cannot be created or written it adds one `warning: ` line to stderr and the question stands, since `saga status` shows it either way.
 
 In the window:
 
-- saga's own sign-off shows on its step's row. Any other tool's requests for the project are listed, with Accept and Reject, Accept first so one Tab reaches it.
+- Saga's own sign-off shows on its step's row. Any other tool's requests for the project are listed, with Accept and Reject, Accept first so one Tab reaches it.
 - A press runs `<tool> accept --id <id>` or `<tool> reject --id <id> <reason>` with its working directory set to the request's `project` and its arguments passed directly, never through a shell.
 
 ### Prevention
@@ -519,8 +519,8 @@ With no key, nothing in saga keeps an agent from answering a request itself. Ins
 
 ## Other tools
 
-saga never chooses a tool for the user. Every outside program the binary runs is one the user named, and it runs none it picked itself, as it would by calling `curl` rather than whatever the user prefers.
+Saga never chooses a tool for the user. Every outside program the binary runs is one the user named, and it runs none it picked itself, as it would by calling `curl` rather than whatever the user prefers.
 
-- saga states the work, calls a hook and checks the result. Which agent runs, on which model, is inside `hooks.read` and `hooks.write`, which saga hands over without reading. Each check comes from its saga file's `run`. All run through `sh -c` in the project folder.
+- Saga states the work, calls a hook and checks the result. Which agent runs, on which model, is inside `hooks.read` and `hooks.write`, which saga hands over without reading. Each check comes from its saga file's `run`. All run through `sh -c` in the project folder.
 - Beyond `sh`, the CLI runs only itself, the `saga-window` installed beside it, and `git` to read the changes a reviewer is given ([The changes file](gates.md#the-changes-file)), so a test names every program it spawns.
-- saga names no other tool, reads no other tool's state or requests, and assumes nothing else is installed.
+- Saga names no other tool, reads no other tool's state or requests, and assumes nothing else is installed.

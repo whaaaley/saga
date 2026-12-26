@@ -481,7 +481,7 @@ fn an_empty_log_says_what_is_missing(cx: &mut TestAppContext) {
   let mut refuse = |view: View| {
     window.update(cx, |window, cx| window.polled((vec![(project(), Err(view))], Vec::new()), vec![project()], 0, cx));
     cx.run_until_parked();
-    ["saga not found", "refusal-card", "nothing has happened yet"].map(|part| draws(cx, part))
+    ["Saga not found", "refusal-card", "nothing has happened yet"].map(|part| draws(cx, part))
   };
   assert_eq!(refuse(View::NotFound), [true, false, false]);
   assert_eq!(refuse(View::Refused(String::from("saga: cannot read config.toml"))), [false, true, false]);

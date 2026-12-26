@@ -39,19 +39,19 @@ It opens only when its condition holds, never on a failure.
 
 | Gate | Opened by | Key | How the key reaches the lock |
 | --- | --- | --- | --- |
-| command gate | saga | a one-time unlock id issued to the check's runner | the runner presents it when the check exits 0 |
-| agent review gate | the reviewer `hooks.read` runs | a one-time unlock id saga holds while the reviewer runs | saga presents it with the JSON line the reviewer ends its reply with |
-| agent builder gate | saga, once the builder `hooks.write` runs has ended | a one-time unlock id issued to the check's runner | the runner presents it when the step's check exits 0 after the builder |
+| command gate | Saga | a one-time unlock id issued to the check's runner | the runner presents it when the check exits 0 |
+| agent review gate | the reviewer `hooks.read` runs | a one-time unlock id saga holds while the reviewer runs | Saga presents it with the JSON line the reviewer ends its reply with |
+| agent builder gate | Saga, once the builder `hooks.write` runs has ended | a one-time unlock id issued to the check's runner | the runner presents it when the step's check exits 0 after the builder |
 | user gate | the user | the id of the question the stop asks | the window's Accept or Reject runs `saga accept --id <id>` or `saga reject --id <id> <reason>` |
 
 All gates share one lock interface, read from one gate router in `crates/saga/src/gates/`, so each is as hard to get past as the others:
 
-1. saga takes the gate's lock and issues a one-time id, storing only its hash.
+1. Saga takes the gate's lock and issues a one-time id, storing only its hash.
 2. The opener presents the id through one unlock function.
 3. The outcome is applied in one state write, and the lock is released.
 
 - While a check or review runs, every command that would change its entry exits 2 naming it, as [One entry at a time](sagas.md#one-entry-at-a-time) states. `status` and the window read on.
-- The agent never sees a gate's id, which is not the id of a question for the user. saga prints none where the agent works and keeps only hashes in `.saga/`.
+- The agent never sees a gate's id, which is not the id of a question for the user. Saga prints none where the agent works and keeps only hashes in `.saga/`.
 
 ## Command gates
 
@@ -61,7 +61,7 @@ A command gate is a `command_succeed`, `file_exists`, `file_updated` or `file_se
 - The check runs as its own process group, bounded by `CHECK_TIMEOUT`, set in `crates/saga/src/gates/check.rs`. A timed-out check rejects with `check timed out` rather than counting as a failing exit.
 - A check that times out leaves nothing running: saga stops its group and every process it started, also one that made a group of its own, as `timeout` does. The same holds for a reviewer or a builder past its limit.
 - Every result, pass or fail, goes through the unlock.
-- A check ends when its command exits. saga stops any process the command left running in its group, so a background process never holds the check open.
+- A check ends when its command exits. Saga stops any process the command left running in its group, so a background process never holds the check open.
 - A check can read saga but never change it: every command that writes a saga exits 2 with `a check cannot change a saga` from inside a check.
 
 ## User gates
@@ -104,14 +104,14 @@ hooks.read = "via claude --read-only"
 ### Naming the reviewer
 
 - The saga config is the person's. It is read from the global `config.toml` and the project's `.saga/config.toml`, as [Where saga finds its config](config.md#where-saga-finds-its-config) states, and the most specific `hooks.read` counts.
-- saga runs the command through `sh -c` in the project folder.
-- saga reads the reviewer from there alone. A saga file holding `reviewer` is invalid as any unknown key is, and no environment variable names one.
+- Saga runs the command through `sh -c` in the project folder.
+- Saga reads the reviewer from there alone. A saga file holding `reviewer` is invalid as any unknown key is, and no environment variable names one.
 
 `hooks.read` names a command, never a reviewer session. A reviewer that wants to keep a session, or any file, has a folder for it:
 
 - A run starts the command with `SAGA_REVIEW_DIR` set to `review/<saga>/` in saga's own state folder for the project, `$XDG_STATE_HOME/saga/<project>/`.
-- saga creates that folder, and clears it whenever the saga starts over.
-- The starter set's reviewers do not use it. via keeps their conversation for the project, in a folder of its own.
+- Saga creates that folder, and clears it whenever the saga starts over.
+- The starter set's reviewers do not use it. Via keeps their conversation for the project, in a folder of its own.
 - `SAGA_REVIEW_DIR` sits outside the project rather than in the tree the agent under review edits, so the agent never writes the reviewer's session.
 
 When no reviewer can be named, a run reaching the step stops before issuing any id:
@@ -126,7 +126,7 @@ When no reviewer can be named, a run reaching the step stops before issuing any 
 
 ### One reviewer
 
-- A review step hands the work to one reviewer, whatever command `hooks.read` holds. saga never looks inside the command, so it knows no agent, model or effort.
+- A review step hands the work to one reviewer, whatever command `hooks.read` holds. Saga never looks inside the command, so it knows no agent, model or effort.
 - `REVIEW_TIMEOUT` bounds the whole review, from the reviewer's start to its last answer. When it passes, saga stops the reviewer and the review rejects with `review timed out`.
 - A review whose run dies leaves its reviewer running, and the next command that takes the lock takes the review over, as [Reviews](commands.md#reviews) states.
 
@@ -140,7 +140,7 @@ hooks.read = "via claude --read-only --add-dir {review_dir}"
 ```
 
 - Each placeholder is the lowercased name of a `SAGA_*` variable the command's run is given, in braces. `hooks.read` takes `{review_dir}`, `hooks.write` takes `{build_dir}`, and `hooks.issues` takes none.
-- saga expands a placeholder only as a run starts, to that run's own value: `review/<saga>/` or `.saga/build/<saga>/`. The value is written single-quoted as one word, then the command runs through `sh -c`.
+- Saga expands a placeholder only as a run starts, to that run's own value: `review/<saga>/` or `.saga/build/<saga>/`. The value is written single-quoted as one word, then the command runs through `sh -c`.
 - Every other command reading the saga config, `saga init` and `saga issues` included, reads each configured command as written, since the values differ by saga.
 
 Each mistake exits 2 at any command reading the saga config. `<key>` is `hooks.read`, `hooks.write` or `hooks.issues`:
@@ -152,7 +152,7 @@ Each mistake exits 2 at any command reading the saga config. `<key>` is `hooks.r
 
 ### The brief
 
-The reviewer reads its brief on standard input. saga writes it in this order:
+The reviewer reads its brief on standard input. Saga writes it in this order:
 
 1. a line naming the step, the saga and the project, then the step's `prompt`;
 2. which files hold the changes, or that the reviewer finds them in the working tree when there are none, what a finding holds and what each level means;
@@ -171,7 +171,7 @@ Before each review, saga writes what changed to a changes file, one for each rep
 - `<base>` names a commit to start from instead, as `<base>..HEAD`.
 - A repository with no remote and no `<base>` gives no commits, and the file says so.
 - When git fails for any of them, the review does not start: saga exits 2 with `cannot read the changes of <path>` and git's reason. The files never pass a failure off as no changes.
-- saga never changes a repository's index or files to do this, and clears the folder before it writes.
+- Saga never changes a repository's index or files to do this, and clears the folder before it writes.
 
 ### The answer
 
@@ -193,9 +193,9 @@ The reviewer prints its reply on standard output and ends it with one JSON line,
 - The answer is the last line that is not blank, parsed with serde_json against one schema. JSON quoted earlier in the reply never counts.
 - When the reviewer exits, saga reads that line once its output ends, or `OUTPUT_GRACE`, set in `crates/saga/src/gates/check.rs`, after the exit when a child it left still holds the output open.
 
-Anything else is no answer: text, a JSON line that does not parse, one naming another id, a verdict, level or harm saga does not know, a missing key or an extra one, or a finding with a blank part. saga then asks once more:
+Anything else is no answer: text, a JSON line that does not parse, one naming another id, a verdict, level or harm saga does not know, a missing key or an extra one, or a finding with a blank part. Saga then asks once more:
 
-- It runs the same `hooks.read` command again, and standard input says the reply could not be read, then holds the whole brief again with the same id. So a reviewer that remembers nothing can answer as well as one that resumes its session. saga reads that reply's last line the same way.
+- It runs the same `hooks.read` command again, and standard input says the reply could not be read, then holds the whole brief again with the same id. So a reviewer that remembers nothing can answer as well as one that resumes its session. Saga reads that reply's last line the same way.
 - Only when the follow-up also gives no answer, or `REVIEW_TIMEOUT`, in `crates/saga/src/gates/check.rs`, passes first, does saga present `escalate` with `the reviewer gave no answer`.
 - When that last run also exited with a failure, the reviewer itself broke, and the reason says so: `the reviewer failed: <line>`. `<line>` is the last thing it printed, such as `There's an issue with the selected model`, or the last line of its standard error when it printed nothing else, or `it printed nothing`. Blank lines and lines that open with `{` are passed over. The window's log shows the same reason.
 
@@ -210,10 +210,10 @@ Each of these reads the brief on standard input and prints its reply:
 | Gemini CLI, which answers once and exits when its input is piped | `gemini` |
 | opencode, handed the brief as its message | `opencode run "$(cat)"`, or `sh <script>` naming a project script that holds it |
 
-Both targets are in `library/via.toml`. [via](https://github.com/whaaaley/via) is a separate tool that runs a command under one shared set of flags, so install it first, along with `jq`, then copy the targets into `~/.config/via/via.toml`. `--read-only` holds either agent read-only, its shell included.
+Both targets are in `library/via.toml`. [Via](https://github.com/whaaaley/via) is a separate tool that runs a command under one shared set of flags, so install it first, along with `jq`, then copy the targets into `~/.config/via/via.toml`. `--read-only` holds either agent read-only, its shell included.
 
-- Each keeps one conversation for the project, so the reviewer remembers its earlier reviews in every step, round and saga. via keeps its id in `~/.local/state/via/keep.toml`, and deleting its line there starts a new one.
-- Both take `--model` and `--effort`. via refuses any other flag, so none can loosen the read-only limits.
+- Each keeps one conversation for the project, so the reviewer remembers its earlier reviews in every step, round and saga. Via keeps its id in `~/.local/state/via/keep.toml`, and deleting its line there starts a new one.
+- Both take `--model` and `--effort`. Via refuses any other flag, so none can loosen the read-only limits.
 
 ### What a finding holds
 
@@ -241,17 +241,17 @@ A reviewer shows its evidence, so a finding that cites a line that is not there,
 | `low` | nobody using it would notice: wording, style or tidiness |
 
 - The brief states these tables in a few lines, so every reviewer learns them from saga. It says that a finding about something missing quotes the lines where it belongs and is `likely` at most.
-- saga writes a finding as one line wherever it shows one, `<at>: <problem> (harm: <harm>, rule: <rule>)`, a newline inside a part joined into a space.
-- saga orders the findings that stand by harm, `high` first and `low` last, and keeps the reviewer's order within each. Numbers follow that order.
+- Saga writes a finding as one line wherever it shows one, `<at>: <problem> (harm: <harm>, rule: <rule>)`, a newline inside a part joined into a space.
+- Saga orders the findings that stand by harm, `high` first and `low` last, and keeps the reviewer's order within each. Numbers follow that order.
 - Skipped findings are listed in the order saga set them aside: the `doubtful` ones, then those whose quote was not found, then those the second opinion found wrong, each group by harm the same way.
 - The harm never decides whether a finding stands: a `low` one sends the step back like any other.
 
 ### Which findings stand
 
-Only findings that stand reach the agent. saga decides on each in this order:
+Only findings that stand reach the agent. Saga decides on each in this order:
 
 1. A `doubtful` one is skipped, its reason `doubtful`.
-2. saga looks for the quoted lines in the file `at` names: the same lines in the same order, one after the other. It compares each without the spaces at its start and end, and passes over blank lines on both sides. The line number is not compared, since it may be off.
+2. Saga looks for the quoted lines in the file `at` names: the same lines in the same order, one after the other. It compares each without the spaces at its start and end, and passes over blank lines on both sides. The line number is not compared, since it may be off.
 3. A quote it cannot find sends the review back to the same reviewer, by the same `hooks.read` command, with a follow-up naming each such finding. The answer to it replaces the first one whole.
 4. A finding whose quote is still not found is skipped, its reason `the quoted lines are not in <file>`. When the follow-up gives no answer, the first answer counts and its findings with no quote found are skipped so.
 5. A `certain` one left stands.
@@ -300,7 +300,7 @@ hooks.write = 'opencode run "$(cat)"'
 ```
 
 - A run reaching the step, or on a running fix of one, hands it to the `hooks.write` command before running its check, so the working agent never writes that step's code itself.
-- The command runs through `sh -c` in the project folder with `SAGA_BUILD_DIR` set to `.saga/build/<saga>/`. saga creates that folder and clears it whenever the saga starts over, so a builder keeps its own session there as a reviewer does in `SAGA_REVIEW_DIR`.
+- The command runs through `sh -c` in the project folder with `SAGA_BUILD_DIR` set to `.saga/build/<saga>/`. Saga creates that folder and clears it whenever the saga starts over, so a builder keeps its own session there as a reviewer does in `SAGA_REVIEW_DIR`.
 - The builder reads its brief on standard input: the step's prompt, its chapter's label when it has one, its check as the `check:` line words it, and each line of `.saga/decisions.md` when that file exists.
 - A builder briefed on a fix step also reads that fix's findings under `Findings to fix:`, one `<k>. <finding>` per open finding of the review the fix answers.
 - While it runs, `saga status` prints `running: build` for the step, and every command that would change its entry exits 2 with `a build of step <n> is running; wait for it to finish`, as a running check refuses.
@@ -314,7 +314,7 @@ The check alone decides:
 
 ### Keeping one session across steps
 
-saga feeds the brief on standard input to both `hooks.read` and `hooks.write`. Each of these agents keeps one session when the command names it:
+Saga feeds the brief on standard input to both `hooks.read` and `hooks.write`. Each of these agents keeps one session when the command names it:
 
 | Agent | Command | Its session id |
 | --- | --- | --- |
@@ -324,7 +324,7 @@ saga feeds the brief on standard input to both `hooks.read` and `hooks.write`. E
 
 In the Codex commands, `-` reads the brief from standard input.
 
-saga ships no builder. [Recommended setup](setup.md#the-builder) shows the via target we use, which keeps one session for each project by itself.
+Saga ships no builder. [Recommended setup](setup.md#the-builder) shows the via target we use, which keeps one session for each project by itself.
 
 ## The agent log
 
@@ -400,13 +400,13 @@ A reviewer or builder can report what it spent, by printing one line that is a J
   tokens so far in this session: 1590 new, 20512 cached, 310 output, 9 calls
   ```
 
-  - saga keeps the last total of each session and counts the difference, so the example adds 19 new and 11,040 cached after an earlier total of 1,571 and 9,472. The totals last past `saga end`, as the session does.
+  - Saga keeps the last total of each session and counts the difference, so the example adds 19 new and 11,040 cached after an earlier total of 1,571 and 9,472. The totals last past `saga end`, as the session does.
   - `turn <n>` says how many runs the session has had, this one included. On turn 1 the session has just begun, so its total counts in full. An agent that can't tell leaves `turn` out.
   - `, <n> output` and `, <n> calls` may be left out, each on its own, by an agent that can't tell. They count as 0 then.
   - A session first seen later than turn 1, or with no turn, counts nothing for its first total, since saga can't tell what was spent before. The same holds for a total lower than the last one. The next total counts on from it.
   - The session id is one word, on a line before the total. A total without one is only logged.
-- saga parses it with serde_json against one schema: `tokens` holds those four keys and no other, each a whole number of at least 0, and the object holds nothing else. Any other line, a malformed one included, is only logged.
-- It adds them to the token count of the step's round under way, the round `saga status` prints. saga keeps that in the saga's state for every run and follow-up of the round and never empties it. A check or builder run of a step with no review counts as round 1.
+- Saga parses it with serde_json against one schema: `tokens` holds those four keys and no other, each a whole number of at least 0, and the object holds nothing else. Any other line, a malformed one included, is only logged.
+- It adds them to the token count of the step's round under way, the round `saga status` prints. Saga keeps that in the saga's state for every run and follow-up of the round and never empties it. A check or builder run of a step with no review counts as round 1.
 - `saga status --saga <name> --tokens` prints one line per round that reported tokens, `<n> <round> <new> <cached>`, in step order and then round order, so a passed step keeps every round's count. It prints nothing for a saga none of whose runs reported any, and exits as `saga status` does.
 - `--tokens` takes no other flag beside `--saga`, and a bare `--tokens` exits 2 with the usage.
 - The window's step list shows each round's count beside that round's `round <k>` label under the step's title, as `<new> new, <cached> cached`. It is in the palette's faint color, one step dimmer than the label's muted color and never faded by opacity.
@@ -421,7 +421,7 @@ A reviewer or builder can say which model it is, by printing one line that is a 
 ```
 
 - It goes on a line of its own, anywhere before the answer, since saga reads the last line as the answer.
-- saga logs it as printed and does nothing else with it. The window shows the reviewer's at the [run log's foot](window.md#run-log), and nowhere else.
+- Saga logs it as printed and does nothing else with it. The window shows the reviewer's at the [run log's foot](window.md#run-log), and nowhere else.
 - `model` is a string that isn't blank, and the object holds nothing else. Any other line is the agent's text.
 - An agent that can't tell its model prints no such line.
 

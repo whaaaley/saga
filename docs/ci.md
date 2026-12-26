@@ -3,7 +3,7 @@
 A CI job can run a saga from its first step to its last, and pass only when every step has passed.
 This page shows how in GitHub Actions and in Azure DevOps.
 
-saga runs on Linux, so pick a Linux machine for the job.
+Saga runs on Linux, so pick a Linux machine for the job.
 The examples run this saga, saved as `sagas/release.toml`:
 
 ```toml

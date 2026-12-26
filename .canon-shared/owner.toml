@@ -1,0 +1,42 @@
+version = 4
+
+# No project names its owner, shared word for word with the sibling projects
+
+[patterns.owner-by-first-name]
+regex = '(?im)(?:^|[^/\w])dustin(?:[^\w\s@/]|\s+(?:[^d\s]|d[^o\s]|do[^w\s]|do?\s)|\s*$)'
+hits = ["Dustin chose motto alone", "// ask dustin\n", "Dustin's own icon", "decided_by = \"Dustin\"", "Dustin does this"]
+misses = ["/home/dustin/work", "dustin@example.com", "Copyright (c) 2026 Dustin Dowell", "dusting", "old/2026-12-25-dustin/a.png", "the user chose motto alone"]
+
+# The whole name belongs in a license or an author field: after a year, or as a field's value.
+[patterns.owner-by-full-name]
+regex = '''(?im)(?:^|[^\d\s"':=<]\s+|[(\[*])dustin\s+dowell\b|(?:^|[^n\d\s"':=<]\s+|[(\[*])dowell\b'''
+hits = ["Decided by Dustin Dowell on 2026-12-03", "Dustin Dowell asked for this", "Mr. Dowell", "(Dowell)", "- Dustin Dowell"]
+misses = ["Copyright (c) 2026 Dustin Dowell", "authors = [\"Dustin Dowell\"]", "author: Dustin Dowell"]
+
+[patterns.owner-by-account]
+regex = '(?i)(?:^|[^/\w.@+:])whaaaley(?:$|[^\w/@])|dustindowell'
+hits = ["whaaaley wants this", "whaaaley's page", "dustindowell22"]
+misses = ["https://github.com/whaaaley/saga", "whaaaley/saga", "io.github.whaaaley.art", "\"@whaaaley/tools\""]
+
+[[rule]]
+title = "No project names its owner"
+# Pictures, sounds and other binary files hold no words, and reading them takes minutes.
+paths = [
+  "**",
+  "!.canon-shared/owner.toml",
+  "!.git/**",
+  "!.saga/**",
+  "!**/*.png", "!**/*.jpg", "!**/*.jpeg", "!**/*.webp", "!**/*.gif", "!**/*.ico", "!**/*.icns", "!**/*.avif", "!**/*.mp4", "!**/*.webm", "!**/*.wav",
+  "!**/*.mp3", "!**/*.ogg", "!**/*.ttf", "!**/*.otf", "!**/*.woff", "!**/*.woff2", "!**/*.pdf", "!**/*.zip", "!**/*.gz", "!**/*.glb", "!**/*.bin", "!**/*.tex",
+]
+claims = [
+  { op = "not matches", pattern = "owner-by-first-name" },
+  { op = "not matches", pattern = "owner-by-full-name" },
+  { op = "not matches", pattern = "owner-by-account" },
+]
+why = """
+Anyone can be the user, so code, comments, tests, app text and docs that name one person are wrong for everybody else.
+Write "the user" or "the owner". A program that needs a name reads it from a setting.
+What needs the name keeps it: a license, an author field, a repository address, an app's id, a mail address, a path, and data already saved.
+Decided on 2026-12-25.
+"""

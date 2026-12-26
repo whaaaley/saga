@@ -1766,7 +1766,7 @@ impl SagaWindow {
         let text = self.first_read.loading().unwrap_or_default();
         message::loading(text, tabs::bar_share(self.first_read.read, self.first_read.total))
       }
-      View::NotFound => message::centered(SEARCH_PATH, MUTED, String::from("saga not found")),
+      View::NotFound => message::centered(SEARCH_PATH, MUTED, String::from("Saga not found")),
       View::NoSaga | View::Saga { .. } => message::centered(SEARCH_PATH, MUTED, String::from("nothing has happened yet")),
     }
   }
@@ -1780,7 +1780,7 @@ impl SagaWindow {
     let view = self.trouble.clone().map_or(view, View::Refused);
     let asked = self.sign_off_buttons(cx);
     let (status, current, state) = match view {
-      View::NotFound | View::NoSaga => return message::centered(SEARCH_PATH, MUTED, String::from("saga not found")),
+      View::NotFound | View::NoSaga => return message::centered(SEARCH_PATH, MUTED, String::from("Saga not found")),
       View::Refused(_) if self.raw && self.shown_preview().is_some() => {
         return self.shown_preview().map(|read| raw_view::raw_shown(&read.raw, &mut self.shown_pane.borrow_mut())).unwrap_or_else(|| div().into_any_element());
       }
@@ -2479,7 +2479,7 @@ fn opened_tab(sagas: &[PathBuf], projects: &[PathBuf], launching: &tabs::Launchi
   let tab = tabs::launched_tab(&projects.iter().map(list).collect::<Vec<_>>(), &launching.saga)?;
   let Some(row) = launching.show else { return Ok(tab) };
   let asked = ["status", "--steps", "--saga", &tab.saga].map(String::from);
-  let refusal = |view| if let View::Refused(reason) = view { reason } else { String::from("saga not found") };
+  let refusal = |view| if let View::Refused(reason) = view { reason } else { String::from("Saga not found") };
   let (_, status) = parse::output(parse::run(sagas, &tab.project, &asked)).map_err(refusal)?;
   tabs::listed_row(&status, row).map_err(|refused| format!("{} {}", tab.saga, refused))?;
   Ok(tab)

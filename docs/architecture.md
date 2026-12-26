@@ -9,7 +9,7 @@ crates/saga_format  what the two must agree on
 crates/lib          what knows nothing of saga
 ```
 
-saga is one Cargo workspace of these four crates, laid out as Zed lays out its own.
+Saga is one Cargo workspace of these four crates, laid out as Zed lays out its own.
 
 - `crates/saga` builds the `saga` CLI: every command, the saga file format, the state, the gates and the requests the user answers.
 - `crates/saga_window` builds `saga-window`, the window, and `saga-window-preview`, which draws each of its components in every state from the same modules. Both draw with gpui, with fonts and icons from `assets/` and sounds from the crate's own `assets/sounds/`.

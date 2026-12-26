@@ -40,8 +40,8 @@ impl Trouble {
       Trouble::NotInstalled => String::from("WSL is not installed: run wsl --install in a Windows terminal, then start saga-window again"),
       Trouble::NoDistribution(name) => format!("WSL has no distribution named {}: wsl --list shows the ones it has", name),
       Trouble::DidNotStart(said) => format!("WSL did not start: {}", said),
-      Trouble::NoSaga(distribution) => format!("saga is not installed inside {}: install it there, then start saga-window again", distribution),
-      Trouble::OldSaga(distribution) => format!("saga inside {} is too old for this window: install the same release of both", distribution),
+      Trouble::NoSaga(distribution) => format!("Saga is not installed inside {}: install it there, then start saga-window again", distribution),
+      Trouble::OldSaga(distribution) => format!("Saga inside {} is too old for this window: install the same release of both", distribution),
       Trouble::Said(line) => line.clone(),
       Trouble::Stopped => String::from("WSL stopped: close the window and start saga-window again"),
     }
@@ -255,9 +255,9 @@ mod tests {
 
     assert_eq!(
       line(false, Some(127), "env: 'saga': No such file or directory\n"),
-      "saga is not installed inside Ubuntu: install it there, then start saga-window again"
+      "Saga is not installed inside Ubuntu: install it there, then start saga-window again"
     );
-    assert_eq!(line(false, Some(2), "saga: usage: saga --version | init\n"), "saga inside Ubuntu is too old for this window: install the same release of both");
+    assert_eq!(line(false, Some(2), "saga: usage: saga --version | init\n"), "Saga inside Ubuntu is too old for this window: install the same release of both");
     assert_eq!(line(false, Some(2), "saga: /nowhere is not a folder\n\nhint: x\n"), "saga: /nowhere is not a folder");
     for (ready, code) in [(true, Some(127)), (true, Some(2)), (true, Some(0)), (true, None), (false, None), (false, Some(1))] {
       assert_eq!(line(ready, code, ""), "WSL stopped: close the window and start saga-window again");

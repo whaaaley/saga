@@ -143,7 +143,7 @@ pub(crate) fn button_failure(run: &Run) -> Option<String> {
       Some(failure.unwrap_or_default().to_string())
     }
     Run::Failed(reason) => Some(reason.clone()),
-    Run::NotFound => Some(String::from("saga not found")),
+    Run::NotFound => Some(String::from("Saga not found")),
   }
 }
 

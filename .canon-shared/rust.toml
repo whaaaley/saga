@@ -1,0 +1,27 @@
+version = 4
+
+# Rules for Rust code, shared word for word with the sibling projects
+
+[patterns.silenced-without-reason]
+regex = '#!?\[\s*(?:cfg_attr\([^\]]*,\s*)?allow\(\s*(?:[\w:]+\s*,\s*)*(?:[^n\W]|n[^o\W]|no[^n\W]|non[^_\W])[\w:]*\s*(?:,\s*[\w:]+\s*)*,?\s*\)'
+hits = ["#[allow(unused_imports)]", "#![allow(warnings)]", "#[allow(non_snake_case, unused_imports)]", "#[allow(deprecated)]", "#![allow(dead_code, unused_imports, clippy::all)]", "#[allow(\n    clippy::too_many_arguments,\n)]", "#![cfg_attr(target_os = \"ios\", allow(unused))]", "#[cfg_attr(test, allow(unused), inline)]"]
+misses = ["#[allow(unused, reason = \"an app uses only a part\")]", "#[allow(non_snake_case, unused, reason = \"an app uses only a part\")]", "#[allow(non_snake_case)]", "#[allow(non_snake_case, non_upper_case_globals)]", "#[expect(dead_code, reason = \"read by the test\")]", "#[cfg_attr(target_os = \"ios\", allow(unused, reason = \"the phone starts elsewhere\"))]"]
+
+[[rule]]
+title = "A silenced warning says why"
+paths = [
+  "src/**/*.rs",
+  "showcase/**/*.rs",
+  "crates/**/*.rs",
+  "!**/*.test.rs",
+  "!**/*.fixtures.rs",
+  "!**/tests/**",
+  "!**/test_util.rs",
+  "!**/tsx.ui/**",
+]
+claims = [{ op = "not matches", pattern = "silenced-without-reason" }]
+why = """
+An allow keeps a warning quiet for good, also after its cause is gone, and the next reader can't tell whether it is still needed.
+Fix what it warns about, or give the reason in the attribute itself: #[allow(unused, reason = "an app uses only a part")].
+Decided on 2026-12-25.
+"""

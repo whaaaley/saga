@@ -24,7 +24,7 @@ While the agent sleeps, the `saga go --session` started at its stop keeps the sa
 
 ## Harness points
 
-saga holds no code for any harness. It defines the points a harness drives it at, each one shell command run in the project folder and judged by its exit status alone.
+Saga holds no code for any harness. It defines the points a harness drives it at, each one shell command run in the project folder and judged by its exit status alone.
 
 ### Session start
 
@@ -98,7 +98,7 @@ The hooks run saga in the folder the session is in now, and saga finds the proje
 
 ## Recommended setup
 
-saga runs whatever `hooks.read` and `hooks.write` commands the saga config names. It starts and supervises them, but confines none of them, so you sandbox and connect agents as you like.
+Saga runs whatever `hooks.read` and `hooks.write` commands the saga config names. It starts and supervises them, but confines none of them, so you sandbox and connect agents as you like.
 [Recommended setup](setup.md) has the one we run on Linux, to copy from: the scripts that run each agent, bubblewrap around them, and the rules that keep Claude Code from answering for you.
 
 Each claim there about what a tool confines says whether it was checked by running it, as `.saga/probe.md` records, naming the versions it was checked with. The rest is marked unverified, such as whether Codex's shell commands and its patch tool stay inside bubblewrap's writable folders, which the probe never saw run.
