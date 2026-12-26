@@ -465,7 +465,7 @@ It exits 0 after `WAIT_TIMEOUT`, in `crates/saga/src/commands/go.rs`, with nothi
 One driver for each session:
 
 - `<id>` is the session id the hook reads, of letters, digits and dashes. Any other id exits 2 with `--session takes an id of letters, digits and dashes`.
-- A second `saga go --session` for the same session in the same project replaces the first, stopping it, so each session holds one driver. It is matched by the pid, start time and boot id it wrote into the session's lock. The stopped one exits 0 printing nothing.
+- A second `saga go --session` for the same session in the same project replaces the first, stopping it, so each session holds one driver. It is matched by the pid, start time and boot id it wrote into the session's lock. The stopped one exits 0 printing nothing. One in the middle of a gate finishes it first, and the second waits in line. A third ends the second, so one runs and one waits at most. The one that waited reads the saga again before it does anything, and never runs that gate again for a stop already reported.
 - `waits/<id>.cursor`, in saga's state folder for the project, keeps how far the session has read the press stream, so each driver resumes where the last ended. A session's first starts at the stream's end, so presses from before it never wake it.
 - `waits/<id>.reported`, beside it, keeps the stop the session last reported, by each saga's name, run, count of recorded events, count of the user's answers and its stop.
 - So a stop the agent left unanswered never wakes the session twice. A later stop of the same kind, as a second review's rejection, always wakes it, since each records new events.

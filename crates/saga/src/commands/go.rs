@@ -343,11 +343,11 @@ struct Place<'a> {
 }
 
 impl<'a> Place<'a> {
-  fn take(project: PathBuf, here: bool, session: &'a str, watch: &mut Watch) -> anyhow::Result<Place<'a>> {
+  fn take(project: PathBuf, here: bool, session: &'a str, watch: &mut Watch) -> anyhow::Result<Option<Place<'a>>> {
     owners::enter(&project)?;
     let folder = request::project_state_folder().ok_or(NO_STATE_FOLDER).map_err(anyhow::Error::msg)?;
     fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
-    let owned = take_session(&folder, session)?;
+    let Some(owned) = take_session(&folder, session)? else { return Ok(None) };
     watch.join(&folder)?;
     let stream = EventLog::in_folder(&folder);
     let cursor_path = folder.join("waits").join(format!("{}.cursor", session));
@@ -362,13 +362,13 @@ impl<'a> Place<'a> {
       asked: Vec::new(),
     };
     let reported_path = folder.join("waits").join(format!("{}.reported", session));
-    Ok(Place {
+    Ok(Some(Place {
       project,
       here,
       owned,
       reported_path,
       waiting,
-    })
+    }))
   }
 
   fn names(&self) -> anyhow::Result<Vec<String>> {
@@ -413,8 +413,8 @@ pub(crate) fn go_session(session: &str) -> Outcome {
   projects.extend(found.here.map(|project| (project, true)));
   projects.sort();
   let mut watch = Watch::empty()?;
-  let taken: anyhow::Result<Vec<Place>> = projects.into_iter().map(|(project, here)| Place::take(project, here, session, &mut watch)).collect();
-  let mut places = taken?;
+  let taken: Option<anyhow::Result<Vec<Place>>> = projects.into_iter().map(|(project, here)| Place::take(project, here, session, &mut watch).transpose()).collect();
+  let Some(mut places) = taken.transpose()? else { return Ok(0) };
   let deadline = Instant::now() + WAIT_TIMEOUT;
   loop {
     let mut waits = false;
@@ -471,18 +471,23 @@ fn save_cursor(path: &Path, cursor: u64) {
 }
 
 struct Owned {
-  _lock: fs::File,
+  lock: fs::File,
   owner: PathBuf,
   mine: String,
 }
 
 impl Owned {
+  fn locks(&self) -> std::io::Result<bool> {
+    let taken = self.lock.try_lock().map_err(std::io::Error::from);
+    taken.map(|()| true).or_else(|error| if error.kind() == std::io::ErrorKind::WouldBlock { Ok(false) } else { Err(error) })
+  }
+
   fn still_ours(&self) -> bool {
     fs::read_to_string(&self.owner).map_or(true, |owner| owner == self.mine)
   }
 }
 
-fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
+fn take_session(state: &Path, session: &str) -> anyhow::Result<Option<Owned>> {
   let folder = state.join("waits");
   fs::create_dir_all(&folder).with_context(|| format!("cannot create {}", folder.display()))?;
   let own = process::identity(std::process::id()).context("cannot read this process's start time from /proc")?;
@@ -493,8 +498,16 @@ fn take_session(state: &Path, session: &str) -> anyhow::Result<Owned> {
   written.with_context(|| format!("cannot write {}", owner.display()))?;
   let path = folder.join(format!("{}.lock", session));
   let lock = fs::File::create(&path).with_context(|| format!("cannot open {}", path.display()))?;
-  lock.lock().with_context(|| format!("cannot lock {}", path.display()))?;
-  Ok(Owned { _lock: lock, owner, mine })
+  let owned = Owned { lock, owner, mine };
+  let mut watch = Watch::empty()?;
+  watch.add(&folder);
+  while !owned.locks().with_context(|| format!("cannot lock {}", path.display()))? {
+    if !owned.still_ours() {
+      return Ok(None);
+    }
+    watch.next_change(IN_FLIGHT_LIMIT);
+  }
+  Ok(Some(owned))
 }
 
 struct Watch {

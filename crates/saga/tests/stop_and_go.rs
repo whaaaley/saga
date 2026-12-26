@@ -1521,6 +1521,44 @@ mod the_session_driver {
   }
 
   #[test]
+  fn of_drivers_started_during_a_check_one_waits_and_none_runs_it_again() {
+    let check = r#"{ gate = "command_succeed", run = "echo run >> runs.txt; while test -f slow; do sleep 0.05; done; test -f ok" }"#;
+    let project = shipping(&[("First", check)]);
+    project.write("slow", "");
+    let first = project.spawn(&["go", "--session", "s1"]);
+    assert!(eventually(|| project.lines("runs.txt") == 1));
+
+    let mut later = project.spawn(&["go", "--session", "s1"]);
+    for _ in 0..2 {
+      let before = queued(&project, first.child.id());
+      let newer = project.spawn(&["go", "--session", "s1"]);
+      assert!(eventually(|| queued(&project, first.child.id()) != before));
+      let replaced = finished(std::mem::replace(&mut later, newer));
+      assert_eq!((replaced.code, replaced.text.as_str()), (0, ""));
+    }
+    project.remove("slow");
+    let ends = [finished(first), finished(later)];
+
+    has(&ends[0].text, "Ship: stopped at step 1 of 1, for the agent\n");
+    assert_eq!(ends.map(|run| run.code), [2, 0]);
+    assert_eq!(project.lines("runs.txt"), 1);
+  }
+
+  fn queued(project: &Project, running: u32) -> String {
+    let root = fs::canonicalize(&project.root).unwrap();
+    let owner = project.root.join("state-home/saga").join(root.strip_prefix("/").unwrap()).join("waits/s1.owner");
+    let mut text = String::new();
+    let another = || {
+      fs::read_to_string(&owner).is_ok_and(|owner| {
+        text = owner;
+        text.split(' ').next() != Some(running.to_string().as_str())
+      })
+    };
+    assert!(eventually(another), "no second driver ever queued");
+    text
+  }
+
+  #[test]
   fn a_driver_reports_a_stuck_step_once_and_never_tries_it_again() {
     let project = shipping(&[("Review it", REVIEW)]);
     project.escalates("should search match labels");
