@@ -6,7 +6,6 @@ use crate::components::agent_output::AgentRun;
 use crate::components::agent_sidebar::{Entry, Prepared, SidebarInput, SidebarLog};
 use crate::components::band::BandInput;
 use crate::components::chapter_row::{Drawn, Pick};
-use crate::components::day_grid::GridInput;
 use crate::components::dialog::Close;
 use crate::components::diff;
 use crate::components::diff::Kind;
@@ -28,7 +27,6 @@ use crate::components::{
   agent_output, agent_sidebar, band, chapter_row, close_button, dialog, fade, file_name, header, hold_button, issues_sidebar, log_view, long_text, message, pill, raw_view, requests, saga_view, scroll_fade, section_heading, shine,
   shortcuts, sign_off, status_bar, switcher, tabs, toasts,
 };
-use crate::days;
 use crate::go_to;
 use crate::go_to::Toward;
 use crate::icons::SEARCH_PATH;
@@ -74,7 +72,7 @@ pub(super) fn components() -> Vec<Component> {
   vec![
     component("Window", "Saga view", &["components/saga_view"], saga_views()),
     component("Window", "Tab bar", &["components/tabs"], tab_bars()),
-    component("Window", "Log", &["components/log_view", "components/day_grid"], log_views()),
+    component("Window", "Log", &["components/log_view"], log_views()),
     component("Window", "Header", &["components/header", "components/hold_button"], headers()),
     component("Window", "Requests", &["components/requests"], requests_strips()),
     component("Window", "Band", &["components/band"], bands()),
@@ -362,27 +360,8 @@ const LOGGED: [(&str, u64, &str); 12] = [
   ("Billing", 600, "Step 4 passed: Draw the receipt"),
 ];
 
-/// Four weeks of made-up work in six projects, most of it in the afternoon.
-fn done_lately(until: u64) -> Rc<days::Tally> {
-  const HOUR: u64 = 3_600_000;
-  let names = ["billing", "csv-export", "docs", "importer", "receipts", "search"];
-  let printed = |place: u64| {
-    let step = move |hour: u64| {
-      let (at, busy) = (until - hour * HOUR, (hour * (7 + place) + hour / 24 * 5) % 13);
-      let done = if hour % 24 < 11 { busy } else { busy / 6 };
-      let commit = format!("{at} commit a@example.com fix: {place} {hour}\n");
-      let chapter = format!("{at} chapter\n").repeat((done > 7).into());
-      format!("{}{}{}", format!("{at} step\n").repeat(done as usize), chapter, commit.repeat((done > 5).into()))
-    };
-    let days = (0..28 * 24).filter(move |hour| !(hour / 24 + place).is_multiple_of(5));
-    days.map(step).chain([format!("{until} saga\n")]).collect::<String>()
-  };
-  let projects = names.into_iter().zip(0..).map(|(name, place)| (PathBuf::from("/work").join(name), days::parsed(&printed(place))));
-  Rc::new(days::Tally::from(&projects.collect()))
-}
-
 fn log_views() -> Vec<State> {
-  let drawn = |name, width: f32, week: bool| {
+  let drawn = |name, width: f32| {
     let kept = RefCell::new((Log::default(), LogList::new()));
     for (saga, after, event) in LOGGED {
       let key = RunKey {
@@ -399,32 +378,12 @@ fn log_views() -> Vec<State> {
       };
       kept.borrow_mut().0.hear(&key, saga, &[heard]);
     }
-    let until = 1_766_500_000_000 + LOGGED[0].1 * 1000;
-    let last = Moment::at(until);
-    let tally = done_lately(until);
-    let shown = Rc::new(Cell::new(days::Shown {
-      week: week.then(|| last.day.week()),
-      ..days::Shown::default()
-    }));
-    state(name, width, Some(760.), move |_, _| {
+    state(name, width, Some(560.), move |_, _| {
       let (log, list) = &mut *kept.borrow_mut();
+      let last = Moment::at(1_766_500_000_000 + LOGGED[0].1 * 1000);
       list.sync(log, last.day);
-      let narrow = width < columns::NARROW_WINDOW;
-      let (hours, pressed) = (list.hours(), shown.clone());
-      let grid = GridInput {
-        tally: tally.clone(),
-        shown: shown.get(),
-        now: last,
-        width: width - 2. * log_view::margin(narrow),
-        in_log: Rc::new(move |day, hour| hours.contains(&(day, hour))),
-        on_press: Rc::new(move |press, window, _| {
-          pressed.set(pressed.get().after(press));
-          window.refresh();
-        }),
-      };
       let input = LogInput {
-        narrow,
-        grid,
+        narrow: width < columns::NARROW_WINDOW,
         live: Rc::new(|entry| entry.name != "CSV export"),
         glanced: Rc::new(|entry| {
           let glance = match entry.key.run {
@@ -440,12 +399,7 @@ fn log_views() -> Vec<State> {
       div().size_full().flex().flex_col().child(log_view::log_view(list, input)).into_any_element()
     })
   };
-  vec![
-    drawn("Every kind of line, under a year of days", COLUMN, false),
-    drawn("Under a week of hours", COLUMN, true),
-    drawn("In a small window", 420., false),
-    drawn("A week in a small window", 420., true),
-  ]
+  vec![drawn("Every kind of line", COLUMN), drawn("In a small window", 420.)]
 }
 
 const CLOSED: (bool, Option<bool>) = (false, Some(false));
@@ -1386,7 +1340,7 @@ fn text_effects() -> Vec<State> {
   ]
 }
 
-pub(crate) const COLORS: [(&str, u32, &str); 19] = [
+pub(crate) const COLORS: [(&str, u32, &str); 18] = [
   ("BACKGROUND", style::BACKGROUND, "the window and its dialogs"),
   ("PANEL", style::PANEL, "sidebars, band and status bar"),
   ("LINE", style::LINE, "borders, thumbs and a quiet button"),
@@ -1394,7 +1348,6 @@ pub(crate) const COLORS: [(&str, u32, &str); 19] = [
   ("MUTED", style::MUTED, "labels and locked steps"),
   ("TEXT", style::TEXT, "text"),
   ("BLUE", style::BLUE, "active, running, a request's Accept, a diff's line numbers"),
-  ("DAY_MOST", style::DAY_MOST, "a day or hour with over three quarters of the most ever done in one"),
   ("GREEN", style::GREEN, "passed, a diff's added lines"),
   ("AMBER", style::AMBER, "waiting on you"),
   ("RED", style::RED, "failed, a diff's removed lines"),
@@ -1408,16 +1361,13 @@ pub(crate) const COLORS: [(&str, u32, &str); 19] = [
   ("SCRIM", style::SCRIM, "the dark behind a dialog, half clear"),
 ];
 
-pub(crate) const MIXES: [(&str, u32, &str, u32, &str); 11] = [
+pub(crate) const MIXES: [(&str, u32, &str, u32, &str); 8] = [
   ("HOVERED", style::HOVERED, "LINE", 30, "a tab under the pointer"),
   ("BAND", style::BAND, "LINE", 50, "the active step's row, commands and results in the run log"),
   ("SURFACE", style::SURFACE, "LINE", 65, "the shown tab, pills and toasts"),
   ("RULE", style::RULE, "MUTED", 45, "the rule beside a heading, an unpassed milestone's tick"),
   ("FAINT", style::FAINT, "MUTED", 70, "token counts"),
   ("DING", style::DING, "BLUE", 40, "a step or tab that just changed, the active segment at its dimmest"),
-  ("DAY_FEW", style::DAY_FEW, "BLUE", 30, "a day or hour with up to a quarter of the most"),
-  ("DAY_SOME", style::DAY_SOME, "BLUE", 55, "a day or hour with up to half of the most"),
-  ("DAY_MANY", style::DAY_MANY, "BLUE", 85, "a day or hour with up to three quarters of the most"),
   ("WAITING", style::WAITING, "AMBER", 40, "a waiting tab at its brightest"),
   ("ATTENTION", style::ATTENTION, "RED", 40, "a tab with a bell at its brightest"),
 ];

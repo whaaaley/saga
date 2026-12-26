@@ -22,7 +22,7 @@ fn exited(printed: &str) -> Run {
   fixtures::exited(1, printed)
 }
 
-pub(crate) fn running(name: &str) -> View {
+fn running(name: &str) -> View {
   let steps: String = (4..=80).map(|step| format!("  locked  {step}. Step {step} of it\n")).collect();
   let printed = format!("{name}\nmilestone 1: First release\nchapter 1: Export\n  passed  1. Write it\n  passed  2. Review it\nchapter 2: Import\n  active  3. Read it back\n{steps}");
   parse::view(exited(&printed), fixtures::exited(0, fixtures::ON_3), fixtures::unmarked())
@@ -71,7 +71,7 @@ fn poll(window: &Entity<SagaWindow>, reads: Vec<Read>, cx: &mut VisualTestContex
   cx.run_until_parked();
 }
 
-pub(crate) fn opened(width: f32, first_read: FirstRead, cx: &mut TestAppContext) -> (Entity<SagaWindow>, &mut VisualTestContext) {
+fn opened(width: f32, first_read: FirstRead, cx: &mut TestAppContext) -> (Entity<SagaWindow>, &mut VisualTestContext) {
   cx.update(|cx| cx.bind_keys(crate::keybindings::bindings()));
   let (window, cx) = cx.add_window_view(|_, cx| SagaWindow {
     first_read,
@@ -92,19 +92,19 @@ fn window_of(reads: Vec<Read>, cx: &mut TestAppContext) -> (Entity<SagaWindow>, 
   (window, cx)
 }
 
-pub(crate) fn find(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+fn find(cx: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
   cx.debug_bounds(Box::leak(selector.into_boxed_str()))
 }
 
-pub(crate) fn drawn(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+fn drawn(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
   find(cx, String::from(selector)).unwrap_or_else(|| panic!("{selector} is not drawn"))
 }
 
-pub(crate) fn draws(cx: &mut VisualTestContext, selector: &str) -> bool {
+fn draws(cx: &mut VisualTestContext, selector: &str) -> bool {
   find(cx, String::from(selector)).is_some()
 }
 
-pub(crate) fn settle(cx: &mut VisualTestContext) {
+fn settle(cx: &mut VisualTestContext) {
   for _ in 0..6 {
     cx.run_until_parked();
     cx.update(|window, cx| window.simulate_next_frame(cx));
@@ -112,7 +112,7 @@ pub(crate) fn settle(cx: &mut VisualTestContext) {
   cx.run_until_parked();
 }
 
-pub(crate) fn click(cx: &mut VisualTestContext, selector: &str) {
+fn click(cx: &mut VisualTestContext, selector: &str) {
   let at = drawn(cx, selector).center();
   cx.simulate_click(at, Modifiers::none());
   settle(cx);
@@ -122,7 +122,7 @@ fn shown_saga(window: &Entity<SagaWindow>, cx: &mut VisualTestContext) -> String
   window.read_with(cx, |window, _| window.tabs.tabs[window.tabs.shown].saga.clone())
 }
 
-pub(crate) fn now() -> u64 {
+fn now() -> u64 {
   SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis() as u64).unwrap_or_default()
 }
 
@@ -556,17 +556,17 @@ fn a_log_scrolled_down_keeps_its_place_when_a_line_comes_in(cx: &mut TestAppCont
     ..ScrollEvent::default()
   });
   cx.run_until_parked();
-  let before = drawn(cx, "log-text-30").top();
+  let before = drawn(cx, "log-text-40").top();
 
   events.push((MORNING, "Step 2 passed: Review it"));
   poll(&window, vec![read("csv", &events)], cx);
 
-  assert_eq!(drawn(cx, "log-text-31").top(), before);
+  assert_eq!(drawn(cx, "log-text-41").top(), before);
 
   let around = read("pdf", &[(MORNING - 1, "Step 1 passed: Draw it"), (MORNING + 1, "Step 2 passed: Print it")]);
   poll(&window, vec![read("csv", &events), around], cx);
 
-  assert_eq!(drawn(cx, "log-text-32").top(), before);
+  assert_eq!(drawn(cx, "log-text-42").top(), before);
 }
 
 #[gpui::test]

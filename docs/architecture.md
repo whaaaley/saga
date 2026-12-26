@@ -32,7 +32,7 @@ Each module of `crates/lib` has one subject. None names a saga, a step or a file
 | --- | --- | --- |
 | `process` | telling one process from a later one with the same id, seeing that a child has exited, reaping it with the CPU time and memory it used, and stopping its group | which processes to keep track of, and where that is written down |
 | `spawn` | running a shell command in a process group of its own, at once or only when released, and waiting for it within a time limit, after which all it started is stopped | what the command prints, and what its exit means |
-| `local_time` | a moment as a local time and day, on Linux, a Mac and Windows, and the weekday and week of a day | other time zones, and reading a time from text |
+| `local_time` | a moment as a local time and day, on Linux, a Mac and Windows | other time zones, and reading a time from text |
 | `folders` | telling when something in a folder changes, on Linux through inotify and on a Mac through FSEvents | which folders to watch, and what a change means |
 | `counts` | a large number in short, such as `48k` or `1.8M` | units, and numbers below zero |
 

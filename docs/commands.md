@@ -612,22 +612,6 @@ The numbers come from the system as the command ends, so measuring slows nothing
 - It exits 0, printing nothing with no such saga.
 - It names no agent tool and needs no hook beyond [the one that waits](harness.md).
 
-#### `--days`
-
-`saga status --days` lists what every saga in the project has done, started and ended ones alike, one line each. The window draws [the grid of days](window.md#the-grid-of-days) from it.
-
-| Line | What it counts |
-| --- | --- |
-| `<at> step` | a step passed |
-| `<at> chapter` | a chapter passed |
-| `<at> saga` | a saga completed. One that got more chapters and was completed again counts again |
-| `<at> commit <author's email> <subject>` | a commit made while a saga's run went on, from the run's first event to the last step it passed |
-
-- `<at>` is in epoch milliseconds. The commits come after the rest, and each part is sorted by time.
-- It reads [the history logs](window.md#the-history-log) in `.saga/history/` and `.saga/completed/`, and the git repositories in `.saga/repos`, or without that list the project's own. It stores nothing.
-- A commit's time is when its author made it. Copies with the same time, author and subject, as a rebase or a cherry-pick leaves, count once. Merge commits and stashes do not count.
-- A log or a repository it cannot read is passed over. It exits 0, printing nothing with nothing done.
-
 #### `--steps`
 
 `saga status --steps [--saga <name>]` lists every step of the sagas it covers, headed by the saga's name, and exits as the short form does.

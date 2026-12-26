@@ -8,7 +8,7 @@ use crate::tabs::Row;
 use gpui::{ListAlignment, ListOffset, ListState, px, rgb};
 use lib::local_time::{Day, Moment};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -128,7 +128,6 @@ pub(crate) struct Entry {
 
 #[derive(Debug, PartialEq, Clone)]
 pub(crate) enum LogRow {
-  Grid,
   Hour { at: (Day, i32), label: String, count: Count },
   Entry(Rc<Entry>),
 }
@@ -168,9 +167,7 @@ pub(crate) fn short_name(name: &str) -> &str {
 }
 
 impl Log {
-  /// Whether it heard anything new.
-  pub(crate) fn hear(&mut self, key: &RunKey, name: &str, events: &[Heard]) -> bool {
-    let mut news = false;
+  pub(crate) fn hear(&mut self, key: &RunKey, name: &str, events: &[Heard]) {
     let kept = self.runs.entry(key.clone()).or_default();
     for event in events.iter().filter(|event| event.seq > kept.heard) {
       let Some(said) = said(&event.text) else { continue };
@@ -182,11 +179,9 @@ impl Log {
         name: String::from(short_name(name)),
         said,
       }));
-      news = true;
+      self.stale = true;
     }
     kept.heard = events.iter().map(|event| event.seq).max().unwrap_or_default().max(kept.heard);
-    self.stale |= news;
-    news
   }
 
   pub(crate) fn newest(&self, key: &RunKey) -> Option<u64> {
@@ -204,7 +199,7 @@ impl Log {
       Reverse(place(a)).cmp(&Reverse(place(b)))
     });
     let mut done = Count::default();
-    let mut rows = vec![LogRow::Grid];
+    let mut rows = Vec::new();
     for hour in entries.chunk_by(|a, b| (a.when.day, a.when.hour) == (b.when.day, b.when.hour)) {
       let when = hour[0].when;
       let mut count = Count::default();
@@ -236,23 +231,14 @@ pub(crate) struct LogList {
 
 #[derive(PartialEq)]
 enum Spot<'a> {
-  Grid,
   Hour((Day, i32)),
   Entry(&'a RunKey, u64),
 }
 
 fn spot(row: &LogRow) -> Spot<'_> {
   match row {
-    LogRow::Grid => Spot::Grid,
     LogRow::Hour { at, .. } => Spot::Hour(*at),
     LogRow::Entry(entry) => Spot::Entry(&entry.key, entry.seq),
-  }
-}
-
-fn hour_of(row: &LogRow) -> Option<(i32, i32)> {
-  match row {
-    LogRow::Hour { at: (day, hour), .. } => Some((day.number(), *hour)),
-    LogRow::Grid | LogRow::Entry(_) => None,
   }
 }
 
@@ -267,17 +253,6 @@ impl LogList {
       day: None,
       estimate: Estimate::new(ROW_ESTIMATE),
     }
-  }
-
-  /// Moves the list to the hour, its newest line first under its heading.
-  pub(crate) fn go_to(&self, day: i32, hour: i32) {
-    if let Some(index) = self.rows.iter().position(|row| hour_of(row) == Some((day, hour))) {
-      self.state.scroll_to(ListOffset { item_ix: index, offset_in_item: px(0.) });
-    }
-  }
-
-  pub(crate) fn hours(&self) -> HashSet<(i32, i32)> {
-    self.rows.iter().filter_map(hour_of).collect()
   }
 
   pub(crate) fn sync(&mut self, log: &mut Log, today: Day) {
@@ -310,7 +285,7 @@ mod tests {
   fn labels(log: &Log, today: u64) -> Vec<String> {
     let label = |row: &LogRow| match row {
       LogRow::Hour { label, .. } => Some(label.clone()),
-      LogRow::Grid | LogRow::Entry(_) => None,
+      LogRow::Entry(_) => None,
     };
     log.rows(Moment::at(today).day).0.iter().filter_map(label).collect()
   }
@@ -329,27 +304,6 @@ mod tests {
 
     assert_eq!(labels(&log, AT), [hour.as_str()]);
     assert_eq!(labels(&log, AT + 86_400_000), [format!("{}, {}", when.day.short(), hour)]);
-  }
-
-  #[test]
-  fn an_hour_the_log_has_no_line_for_leaves_the_list_in_its_place() {
-    let (mut log, mut list) = (Log::default(), LogList::new());
-    let passed = Heard {
-      seq: 1,
-      at: AT,
-      text: String::from("Step 1 passed: Write it"),
-    };
-    log.hear(&fixtures::plan_run(7), "Plan", &[passed]);
-    let when = Moment::at(AT);
-    list.sync(&mut log, when.day);
-    let (day, hour) = (when.day.number(), when.hour);
-
-    let tops = [(day, hour), (day - 1, hour)].map(|(day, hour)| {
-      list.go_to(day, hour);
-      list.state.logical_scroll_top().item_ix
-    });
-
-    assert_eq!(tops, [1, 1]);
   }
 
   #[test]

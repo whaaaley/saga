@@ -1,4 +1,4 @@
-use crate::commands::{accept, costs, days, go, init, issues, registry, start, status, stop, watch, window, worked};
+use crate::commands::{accept, costs, go, init, issues, registry, start, status, stop, watch, window, worked};
 use crate::format::lint;
 use crate::gates::{end, restore};
 use crate::output::texts::{IN_CHECK, REFUSED_HINT};
@@ -26,7 +26,6 @@ macro_rules! print {
 mod commands {
   pub(crate) mod accept;
   pub(crate) mod costs;
-  pub(crate) mod days;
   pub(crate) mod edit;
   pub(crate) mod go;
   pub(crate) mod init;
@@ -97,7 +96,7 @@ mod state {
   pub(crate) mod store;
 }
 
-const FORMS: [&str; 24] = [
+const FORMS: [&str; 23] = [
   "--version",
   "init",
   "lint <saga>",
@@ -111,7 +110,6 @@ const FORMS: [&str; 24] = [
   "status [--saga <name>] [--session <id>]",
   "status --list",
   "status --worked",
-  "status --days",
   "status [--saga <name>] --steps",
   "status [--saga <name>] --marks",
   "status --saga <name> --screens <n>",
@@ -227,7 +225,6 @@ fn route(words: &[&str], chosen: Option<String>) -> Outcome {
     ["status", "--session", session] if bare => status::session(state::owners::checked(session)?),
     ["status", "--list"] if bare => status::list(),
     ["status", "--worked"] if bare => worked::worked(),
-    ["status", "--days"] if bare => days::days(),
     ["status", "--steps"] => status::status(chosen, status::View::Steps),
     ["status", "--marks"] => status::status(chosen, status::View::Marks),
     ["status", "--costs"] => chosen.map_or_else(costs::everything, |name| costs::saga(&name)),

@@ -5,55 +5,11 @@ pub struct Day {
   day: i32,
 }
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 impl Day {
-  /// The day that comes `number` days after January 1, 1970.
-  pub fn numbered(number: i32) -> Day {
-    let shifted = number + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let of_era = shifted.rem_euclid(146_097);
-    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let from_march = (5 * of_year + 2) / 153;
-    let month = (from_march + 2) % 12;
-    Day {
-      year: year + era * 400 + i32::from(month < 2) - 1_900,
-      month,
-      day: of_year - (153 * from_march + 2) / 5 + 1,
-    }
-  }
-
-  /// How many days it comes after January 1, 1970.
-  pub fn number(self) -> i32 {
-    let year = self.year + 1_900 - i32::from(self.month < 2);
-    let era = year.div_euclid(400);
-    let of_era = year.rem_euclid(400);
-    let of_year = (153 * ((self.month + 10) % 12) + 2) / 5 + self.day - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
-  }
-
-  /// The number of the Sunday its week begins on.
-  pub fn week(self) -> i32 {
-    self.number() - (self.number() + 4).rem_euclid(7)
-  }
-
-  pub fn weekday(self) -> &'static str {
-    WEEKDAYS[(self.number() + 4).rem_euclid(7) as usize]
-  }
-
-  pub fn month(self) -> &'static str {
-    MONTHS[self.month.rem_euclid(12) as usize]
-  }
-
-  pub fn of_month(self) -> i32 {
-    self.day
-  }
-
   pub fn short(self) -> String {
-    format!("{} {}", &self.month()[..3], self.day)
+    format!("{} {}", MONTHS[self.month.rem_euclid(12) as usize], self.day)
   }
 }
 
@@ -120,21 +76,6 @@ mod tests {
     assert_eq!(digits(&moment.to_minute()), [true, true]);
     assert_eq!(digits(&moment.to_second()), [true, true, true]);
     assert!(moment.to_second().starts_with(&moment.to_minute()) && moment.to_second().ends_with(":58"), "{}", moment.to_second());
-  }
-
-  #[test]
-  fn a_day_keeps_its_number_its_weekday_and_the_sunday_its_week_begins_on() {
-    let day = |year: i32, month: i32, day: i32| Day { year: year - 1_900, month: month - 1, day };
-    for (shown, number, weekday, week) in [
-      (day(1970, 1, 1), 0, "Thu", -4),
-      (day(2024, 2, 29), 19_782, "Thu", 19_778),
-      (day(2024, 3, 1), 19_783, "Fri", 19_778),
-      (day(2026, 12, 20), 20_807, "Sun", 20_807),
-      (day(2027, 1, 1), 20_819, "Fri", 20_814),
-    ] {
-      assert_eq!((shown.number(), shown.weekday(), shown.week()), (number, weekday, week), "{shown:?}");
-      assert_eq!(Day::numbered(number), shown);
-    }
   }
 
   #[test]

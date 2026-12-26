@@ -176,7 +176,6 @@ It parses only these lines:
 - `saga status --list`: one line per saga, its name, a space, `running`, `agent`, `user`, `paused`, `held` or `complete`, a space, and `run <id>`.
 - `saga status --worked`: a line for each saga at `agent` or `held`, as [`--worked`](commands.md#--worked) states.
 - `saga status --saga <name>`: the saga's short block, as [`saga status`](commands.md#saga-status) states, its first line, then its `running: `, `stop: `, `id: `, indented detail, `rejected: `, `prompt: `, `check: `, `finding: ` and `next: ` lines, or the single line `<Name>: complete`. It passes over the block's `skipped: ` and `second opinion failed: ` lines, since it draws both from `--steps`. A line indented two spaces right after `prompt: ` is a further line of the prompt.
-- `saga status --days`: what the project's sagas have done and when, as [`--days`](commands.md#--days) states.
 - `saga status --steps --saga <name>`: a first line holding the saga's name, then the lines below, then `complete` once the saga is complete.
   - Each step is two spaces, its label `passed`, `active`, `locked` or `skipped` padded to seven characters, a space, `<n>. ` and its title, ending ` (round <k>)` or ` (<k> rounds)`.
   - The fix, `stop` and `asks` lines come under the active step, and `    reason   <reason>` under a skipped one.
@@ -300,35 +299,12 @@ How a line reads:
 - The top reads `Log`, and at its right `today: <n> chapters, <m> steps done`. Milestones are not counted. One is written `1 chapter` or `1 step`.
 - New lines come in on top. A log scrolled down keeps the lines it shows where they are.
 
-The list begins with [the grid of days](#the-grid-of-days), which scrolls away with it.
-
 A click on a line:
 
 - It shows that saga's tab, opening it again when it was closed, with the line's step in view. A chapter's or milestone's line goes to its last step, and `Saga complete` to the saga's last step.
 - A hovered line lights its surface from the window's left edge to its right edge, at every size, to show it takes the click. The whole lit strip takes it. A line of a saga that is no longer started does neither.
 
 In a window under 720 pixels wide each entry takes two lines, with the time, mark and saga's name on the first and the text at full width on the second. The side margins shrink too.
-
-### The grid of days
-
-At the top of the log, under its heading, stands one square for each day, as `.saga/design/grid-year-wide.png` draws. It shows at a glance when work got done.
-
-- Each column is a week, from Sunday at the top to Saturday, with the months' names above. A wide window shows 53 weeks, and a small one about half a year.
-- A day's square has one of four shades of blue, each a quarter of the busiest day there ever was. A day with nothing done has the gray of a track, and a day still to come has no square.
-- Four buttons pick what is counted, each with its total: `Steps passed`, `Chapters passed`, `Commits` and `Sagas completed`. The window opens on steps.
-- It counts every project the window reads, ended sagas included, by the computer's own time zone. The window reads a project with [`saga status --days`](commands.md#--days) on its first read, and again each time one of its sagas gets a line in the log.
-- Commits are counted in each repository `.saga/repos` names, or without that list in the project's own. A commit in several folders of one repository counts once.
-
-`Year` and `Week`, at the end of the buttons' row, switch between the days and the hours. A window opens on `Year`.
-
-- `Week` shows this week, one row for each day and one square for each hour, as `.saga/design/grid-week-wide.png` draws. The squares keep their size, and the log below stays where it is. The dates of the week stand beside the switch.
-- A click on a day in the year opens that day's week.
-- An hour's shade is a quarter of the busiest hour there ever was, so two weeks compare.
-- A click on an hour moves the log to that hour's newest line. An hour the log has no line for takes no click, as when its saga has ended.
-
-Pointing at a square shows its day, or its day and hour, with its count and the four projects that did the most. `3 more` and a number sum the rest. For commits it also says that those made by hand count, since saga cannot tell who made one.
-
-In a small window the buttons wrap onto a second line, the switch goes below them, and the squares shrink until a day's 24 hours fit.
 
 ### Who works on a saga
 
