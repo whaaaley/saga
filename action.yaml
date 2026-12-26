@@ -19,7 +19,8 @@ runs:
           exit 1
         fi
         mkdir -p "$RUNNER_TEMP/saga"
-        curl -sSfL --retry 5 --retry-all-errors "https://github.com/whaaaley/saga/releases/latest/download/$ARCHIVE.tar.gz" | tar -xz -C "$RUNNER_TEMP/saga" saga
+        curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/saga.tar.gz" "https://github.com/whaaaley/saga/releases/latest/download/$ARCHIVE.tar.gz"
+        tar -xzf "$RUNNER_TEMP/saga.tar.gz" -C "$RUNNER_TEMP/saga" saga
         echo "$RUNNER_TEMP/saga" >> "$GITHUB_PATH"
 
     - name: Run the saga
