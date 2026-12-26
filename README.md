@@ -3,6 +3,7 @@
 <p align="center">
   <a href="https://github.com/whaaaley/saga/actions/workflows/release.yaml"><img src="https://github.com/whaaaley/saga/actions/workflows/release.yaml/badge.svg" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://zed-industries.github.io/awesome-gpui/"><img src="https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fzed-industries%2Fawesome-gpui%2Fmain%2Fprojects%2Fsaga.json&amp;search=whaaaley/saga&amp;replace=listed&amp;label=awesome-gpui&amp;color=brightgreen" alt="Whether awesome-gpui lists saga"></a>
 </p>
 
 **Your agent says it's done. Saga checks.**
