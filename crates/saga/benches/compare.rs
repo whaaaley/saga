@@ -20,8 +20,8 @@ use std::time::Duration;
 use serde_json::json;
 
 const TOOLS: [&str; 4] = ["saga", "conductor", "archon", "fabro"];
-const CONDUCTOR: &str = "v0.1.57";
-const ARCHON: &str = "v0.20.2";
+const CONDUCTOR: &str = "v0.1.59";
+const ARCHON: &str = "v0.21.2";
 const FABRO: &str = "v0.254.0";
 /// Goose is an agent, so it is tried apart from the runners, against a stand-in model that always answers "done".
 const GOOSE: &str = "v1.64.0";
@@ -159,6 +159,7 @@ impl Project {
   /// Fabro rewinds a run only in a repository with an origin, here a bare one beside the project.
   /// It also needs a server, so its best case is one that already runs, and the server's memory counts as Fabro's.
   fn ready(&self) {
+    self.must("saga init < /dev/null");
     self.must("git init -q -b main && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm 'chore: start'");
     let (origin, bare) = ("https://github.com/example/compared.git", format!("{}/origin.git", self.home.display()));
     self.must(&format!(
@@ -549,7 +550,7 @@ impl Trial {
     if tool != "saga" {
       return start;
     }
-    format!("saga status --list | while read -r old _; do saga end --reason next \"$old\" > /dev/null; done; {start}")
+    format!("for old in $(ls .saga/state 2> /dev/null); do saga end --reason next \"${{old%.toml}}\" > /dev/null; done; {start}")
   }
 
   /// Knows what a tool prints when it has no such feature. Any other run that starts no step is a mistake in the trial, never a "no".

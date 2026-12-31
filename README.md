@@ -57,10 +57,12 @@ saga --version
 
 If the last line says `command not found`, open a new terminal, or log out and in once.
 
-On a Mac with an Apple processor, run this. It asks for your password, as the folder is the system's:
+On a Mac with an Apple processor, run this. The third line lets your terminal find the folder:
 
 ```sh
-sudo mkdir -p /usr/local/bin && curl -fsSL https://github.com/whaaaley/saga/releases/latest/download/saga-macos-aarch64.tar.gz | sudo tar -xz -C /usr/local/bin saga saga-window
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/whaaaley/saga/releases/latest/download/saga-macos-aarch64.tar.gz | tar -xz -C ~/.local/bin saga saga-window
+printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> ~/.zprofile && . ~/.zprofile
 saga --version
 ```
 
@@ -89,11 +91,11 @@ check = { gate = "user_review" }
 
 The first step passes when the file really says `hello`. The second passes when you say so.
 
-**2. Start it.** In that folder, run `saga init`, press Enter once, then `saga start greeting` and `saga window`.
+**2. Start it.** In that folder, run `saga init`, press Enter once, then `saga start greeting`.
 
 **3. Tell your agent:** "Run `saga status`, do the step it prints, then run `saga go`. Repeat until it is complete."
 
-**4. Click the amber line** the window shows once a step waits for you, and press Accept. That finishes the saga, and your agent adds your next piece of work at its end.
+**4. Answer it.** Once a step waits for you, run `saga window`, click the amber line and press Accept. That finishes the saga, and your agent adds your next piece of work at its end.
 
 ### Build from source
 

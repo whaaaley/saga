@@ -26,7 +26,7 @@ Fabro stops at a failed command step only when the workflow routes around it.
 Fabro's server holds its questions: stop it, and the waiting run fails until you resume it.
 Choose one of them for branches, or for many agents at once.
 
-`cargo bench -p saga --bench compare -- table <folder>` tries every row on all four, with Conductor v0.1.57, Archon v0.20.2 and Fabro v0.254.0.
+`cargo bench -p saga --bench compare -- table <folder>` tries every row on all four, with Conductor v0.1.59, Archon v0.21.2 and Fabro v0.254.0.
 
 ## Goose
 
